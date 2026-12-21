@@ -15,12 +15,15 @@ import {
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { request, type Action, type Space, type Workbench } from './api'
-import { Reading } from './Reading'
+import { localDraft } from './drafts'
 import { Materials, Remove } from './Materials'
+import { Reading } from './Reading'
+import { Quiz } from './Quiz'
+import { Results } from './Results'
 import { Queue } from './Queue'
 import './styles.css'
 
-const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+const client = new QueryClient({ defaultOptions: { queries: { retry: false, networkMode: 'always' } } })
 const root = createRootRoute()
 const route = createRoute({
   getParentRoute: () => root,
@@ -179,127 +182,102 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
           type="空间"
           name={space.subject + ' · ' + space.chapter}
           path={'/' + space.id}
-          onRemoved={() => window.location.replace('/')}
+          onRemoved={async () => {
+            await localDraft(space.id, null).catch(() => {})
+            window.location.replace('/')
+          }}
         />
       </aside>
-      {questions.length > 0 && (
-        <nav className="panel question-index" aria-label="测验题号">
-          <h2>
-            <List aria-hidden />
-            测验题号
-          </h2>
-          <div>
-            {questions.map(({ id }, index) => (
-              <a key={id} aria-label={`第 ${index + 1} 题`} href={'#' + id}>
-                {index + 1}
-              </a>
-            ))}
-          </div>
-        </nav>
-      )}
-      <article className="panel" aria-label="学习区">
-        {!card && !questions.length && (
-          <>
-            <h1>{space.chapter}</h1>
-            <p>{space.study_mode === 'learn_then_test' ? '本章暂无讲解卡' : '本章暂无题目'}</p>
-          </>
-        )}
-        {card && (
-          <>
-            <div className="eyebrow">
-              本章精读 · 第 {position + 1} / {cards.length} 张
-            </div>
-            <h1 aria-live="polite">{card.title}</h1>
-            <p>{card.body}</p>
-            {card.comparison ? (
-              <table className="comparison">
-                <caption>{card.formula}</caption>
-                <thead>
-                  <tr>
-                    <th>结构</th>
-                    <th>规则</th>
-                    <th>取出顺序</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {card.comparison.map(([name, rule, order]) => (
-                    <tr key={name}>
-                      <th scope="row">{name}</th>
-                      <td>{rule}</td>
-                      <td>
-                        {[...order].map((letter) => (
-                          <span key={letter}>{letter}</span>
-                        ))}
-                      </td>
+      {space.result ? (
+        <Results space={space} result={space.result} pending={isPending} study={mutate} />
+      ) : space.draft ? (
+        <Quiz
+          key={space.draft.batch_token}
+          space={space}
+          pending={isPending}
+          back={() => mutate({ study_mode: 'learn_then_test' })}
+        />
+      ) : (
+        <article className="panel" aria-label="学习区">
+          {!card && !questions.length && (
+            <>
+              <h1>{space.chapter}</h1>
+              <p>{space.study_mode === 'learn_then_test' ? '本章暂无讲解卡' : '本章暂无题目'}</p>
+            </>
+          )}
+          {card && (
+            <>
+              <div className="eyebrow">
+                本章精读 · 第 {position + 1} / {cards.length} 张
+              </div>
+              <h1 aria-live="polite">{card.title}</h1>
+              <p>{card.body}</p>
+              {card.comparison ? (
+                <table className="comparison">
+                  <caption>{card.formula}</caption>
+                  <thead>
+                    <tr>
+                      <th>结构</th>
+                      <th>规则</th>
+                      <th>取出顺序</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <div className="formula">{card.formula}</div>
-            )}
-            <Reading
-              key={position}
-              citation={card.citation}
-              url={`/api/spaces/${space.id}/steps/${position}`}
-            />
-            <nav className="flex justify-between gap-2" aria-label="讲解卡">
-              <button
-                disabled={isPending || position === 0}
-                onClick={() => mutate({ position: position - 1 })}
-              >
-                <ArrowLeft aria-hidden />
-                上一张
-              </button>
-              {position < cards.length - 1 ? (
-                <button
-                  disabled={isPending}
-                  className="primary"
-                  onClick={() => mutate({ position: position + 1 })}
-                >
-                  下一张
-                  <ArrowRight aria-hidden />
-                </button>
+                  </thead>
+                  <tbody>
+                    {card.comparison.map(([name, rule, order]) => (
+                      <tr key={name}>
+                        <th scope="row">{name}</th>
+                        <td>{rule}</td>
+                        <td>
+                          {[...order].map((letter) => (
+                            <span key={letter}>{letter}</span>
+                          ))}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               ) : (
-                <button
-                  disabled={isPending}
-                  className="primary"
-                  onClick={() => mutate({ confirm_walkthrough: true })}
-                >
-                  学完本章，开始测验
-                </button>
+                <div className="formula">{card.formula}</div>
               )}
-            </nav>
-          </>
-        )}
-        {questions.length > 0 && (
-          <>
-            <div className="flex items-center justify-between gap-2">
-              <div className="eyebrow">单项选择 · {questions.length} 题</div>
-              <button onClick={() => mutate({ study_mode: 'learn_then_test' })} disabled={isPending}>
-                回到讲解
-              </button>
-            </div>
-            <h1>章节测验</h1>
-            {questions.map(({ id, prompt, options }, index) => (
-              <fieldset className="question" key={id} id={id} tabIndex={-1}>
-                <legend>
-                  {index + 1}. {prompt}
-                </legend>
-                {options.map((option, i) => (
-                  <label key={option}>
-                    <input type="radio" name={id} value={i} />
-                    {'ABCD'[i]} · {option}
-                  </label>
-                ))}
-              </fieldset>
-            ))}
-          </>
-        )}
-        {error && <p role="alert">{error.message}</p>}
-        {!questions.length && <Materials space={space.id} />}
-      </article>
-      {card && <Queue />}
+              <Reading
+                key={position}
+                citation={card.citation}
+                url={`/api/spaces/${space.id}/steps/${position}`}
+              />
+              <nav className="flex justify-between gap-2" aria-label="讲解卡">
+                <button
+                  disabled={isPending || position === 0}
+                  onClick={() => mutate({ position: position - 1 })}
+                >
+                  <ArrowLeft aria-hidden />
+                  上一张
+                </button>
+                {position < cards.length - 1 ? (
+                  <button
+                    disabled={isPending}
+                    className="primary"
+                    onClick={() => mutate({ position: position + 1 })}
+                  >
+                    下一张
+                    <ArrowRight aria-hidden />
+                  </button>
+                ) : (
+                  <button
+                    disabled={isPending}
+                    className="primary"
+                    onClick={() => mutate({ confirm_walkthrough: true })}
+                  >
+                    学完本章，开始测验
+                  </button>
+                )}
+              </nav>
+            </>
+          )}
+          <Materials space={space.id} />
+        </article>
+      )}
+      {error && <p role="alert">{error.message}</p>}
+      {space.diagram && <Queue {...space.diagram} />}
     </>
   )
 }
@@ -313,8 +291,15 @@ function App() {
     queryFn: () => request<Workbench>('/' + id),
     enabled: !!id,
   })
-  const space = study.data
   const error = catalog.error ?? study.error
+  const offline = useQuery({
+    queryKey: ['offline', selected],
+    enabled: !!error && !study.data,
+    queryFn: async () =>
+      (await localDraft(selected ?? '00000000-0000-4000-8000-000000000408'))?.space ?? null,
+  })
+  if (offline.isLoading) return <p role="status">正在恢复本机草稿…</p>
+  const space = study.data ?? (error && offline.data)
   if (!error && !selected && catalog.data?.length === 0)
     return (
       <main className="panel m-auto w-full max-w-lg">
@@ -322,7 +307,7 @@ function App() {
         <SpacePicker id="" catalog={[]} />
       </main>
     )
-  if (error || (catalog.data && !id))
+  if ((error && !space) || (catalog.data && !id))
     return (
       <main className="panel m-auto">
         <p role="alert">{error ? '无法打开学习空间，请检查连接后重试。' : '学习空间不存在'}</p>
@@ -331,13 +316,14 @@ function App() {
         </a>
       </main>
     )
-  if (!space || !catalog.data) return <p role="status">正在打开学习空间…</p>
+  if (!space) return <p role="status">正在打开学习空间…</p>
   return (
     <>
       <Scope space={space} />
       <main>
         <div className="workbench">
-          <Chapter key={space.id} space={space} catalog={catalog.data} />
+          {error && <p role="alert">离线作答中，连接恢复后可重试保存。</p>}
+          <Chapter key={space.id} space={space} catalog={catalog.data ?? [space]} />
         </div>
       </main>
     </>

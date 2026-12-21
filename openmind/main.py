@@ -9,7 +9,6 @@ from sqlalchemy import (
     Boolean,
     Column,
     Integer,
-    MetaData,
     Table,
     Text,
     Uuid,
@@ -22,14 +21,24 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from .curated import CARDS, QUESTIONS, STEPS
+from .curated import CARDS, DIAGRAM, STEPS, Citation, QueueDiagram
 from .materials import register_materials
+from .quiz import (
+    BatchResult,
+    ConfirmBatch,
+    DraftSubmission,
+    current_quiz,
+    metadata,
+    restart_batch,
+    save_draft,
+    submit_batch,
+)
 from .vault import HashFakeEmbedder, KnowledgeVault, OpenAICompatibleEmbedder
 
 CURATED_ID = UUID("00000000-0000-4000-8000-000000000408")
 spaces = Table(
     "spaces",
-    MetaData(),
+    metadata,
     Column("id", Uuid, primary_key=True),
     Column("subject", Text, nullable=False),
     Column("chapter", Text, nullable=False),
@@ -54,6 +63,10 @@ class ConfirmWalkthrough(BaseModel, extra="forbid"):
     confirm_walkthrough: StrictBool
 
 
+class RestartBatch(BaseModel, extra="forbid"):
+    restart_batch: UUID
+
+
 class Scope(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     subject: str = Field(pattern=r"^[^\x00-\x1f\x7f]+$", max_length=32)
@@ -62,13 +75,6 @@ class Scope(BaseModel):
 
 class SpaceSummary(Scope):
     id: UUID
-
-
-class Citation(TypedDict):
-    document: str
-    page: int
-    page_text: str
-    passage: str
 
 
 class Card(TypedDict):
@@ -92,10 +98,13 @@ class Workbench(SpaceSummary):
     walkthrough_confirmed: bool
     coverage: dict[str, list[str]]
     cards: list[Card]
-    questions: list[Question]
+    diagram: QueueDiagram | None = None
+    questions: list[Question] = []
+    draft: DraftSubmission | None = None
+    result: BatchResult | None = None
 
 
-def workbench(space) -> Workbench:
+async def workbench(db, space) -> Workbench:
     if space is None:
         raise HTTPException(404, "学习空间不存在")
     curated = space["id"] == CURATED_ID
@@ -108,7 +117,8 @@ def workbench(space) -> Workbench:
             else {space["subject"]: [space["chapter"]]}
         ),
         cards=CARDS if curated and not quiz else [],
-        questions=QUESTIONS if curated and quiz else [],
+        diagram=DIAGRAM if curated and not quiz else None,
+        **(await current_quiz(db, space["id"]) if curated and quiz else {}),
     )
 
 
@@ -148,15 +158,15 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
     async def create_space(scope: Scope) -> Workbench:
         async with engine.begin() as db:
             query = insert(spaces).values(id=uuid4(), **scope.model_dump()).returning(spaces)
-            return workbench((await db.execute(query)).mappings().one())
+            return await workbench(db, (await db.execute(query)).mappings().one())
 
     @app.get("/api/spaces/{space_id}")
     async def read_space(space_id: UUID) -> Workbench:
-        async with engine.connect() as db:
+        async with engine.begin() as db:
             space = (
                 (await db.execute(select(spaces).where(spaces.c.id == space_id))).mappings().first()
             )
-            return workbench(space)
+            return await workbench(db, space)
 
     async def current_step(space_id: UUID, position: int):
         state = await read_space(space_id)
@@ -168,13 +178,40 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
     async def explain_step(step: str = Depends(current_step)):
         yield ServerSentEvent(event="step", data=step)
 
+    @app.put("/api/spaces/{space_id}/draft")
+    async def edit_draft(space_id: UUID, draft: DraftSubmission) -> DraftSubmission:
+        async with engine.begin() as db:
+            if not await db.scalar(select(spaces.c.id).where(spaces.c.id == space_id)):
+                raise HTTPException(404, "学习空间不存在")
+            return await save_draft(db, space_id, draft)
+
+    @app.post("/api/spaces/{space_id}/submissions")
+    async def confirm_batch(space_id: UUID, batch: ConfirmBatch) -> BatchResult:
+        async with engine.begin() as db:
+            active = await db.scalar(
+                select((spaces.c.study_mode == "direct_test") | spaces.c.walkthrough_confirmed)
+                .where(spaces.c.id == space_id)
+                .with_for_update()
+            )
+            if active is None:
+                raise HTTPException(404, "学习空间不存在")
+            if not active:
+                raise HTTPException(409, "当前没有进行中的测验")
+            return await submit_batch(db, space_id, batch)
+
     @app.patch("/api/spaces/{space_id}")
     async def study(
-        space_id: UUID, action: ReadCard | ChooseMode | ConfirmWalkthrough
+        space_id: UUID, action: ReadCard | ChooseMode | ConfirmWalkthrough | RestartBatch
     ) -> Workbench:
         async with engine.begin() as db:
             current = select(spaces).where(spaces.c.id == space_id).with_for_update()
-            state = workbench((await db.execute(current)).mappings().first())
+            space = (await db.execute(current)).mappings().first()
+            state = await workbench(db, space)
+            if isinstance(action, RestartBatch):
+                if not state.result or state.result.attempts[0].batch_token != action.restart_batch:
+                    raise HTTPException(409, "只能重做已交卷的本次测验")
+                await restart_batch(db, space_id)
+                return await workbench(db, space)
             if isinstance(action, ReadCard):
                 if action.position >= len(state.cards):
                     raise HTTPException(422, "本章没有这张讲解卡")
@@ -186,7 +223,9 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
                     raise HTTPException(409, "请在最后一张讲解卡确认学完本章")
                 changes = {"walkthrough_confirmed": True}
             query = update(spaces).where(spaces.c.id == space_id).values(**changes)
-            return workbench((await db.execute(query.returning(spaces))).mappings().first())
+            return await workbench(
+                db, (await db.execute(query.returning(spaces))).mappings().first()
+            )
 
     register_materials(app, vault, read_space)
     return app

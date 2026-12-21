@@ -1,11 +1,9 @@
 import { ChevronLeft, ChevronRight, Orbit, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
 
-const path = [6, 7, 0]
-const captions = ['队内', '待写', '空闲', '空闲', '空闲', '保留', '队头', '队内']
-const notes = ['队头是第一个有效位置。', '再走一格，绕回下标 0。', '下一格是 rear，在这里停止。']
+import type { QueueDiagram } from './api'
 
-export function Queue() {
+export function Queue({ path, rear, captions, notes }: QueueDiagram) {
   const [step, setStep] = useState(0)
   const index = path[step]
   return (
@@ -15,8 +13,8 @@ export function Queue() {
         循环队列图解
       </figcaption>
       <div className="pointers">
-        <span>front = 6</span>
-        <span>rear = 1</span>
+        <span>front = {path[0]}</span>
+        <span>rear = {rear}</span>
       </div>
       <svg className="queue-diagram" viewBox="0 0 320 320" textAnchor="middle">
         <circle cx="160" cy="160" r="122" fill="none" stroke="#dde8e2" strokeWidth="3" />
@@ -29,7 +27,9 @@ export function Queue() {
                 key={i}
                 role="listitem"
                 transform={`translate(${160 + 122 * Math.sin(angle)},${160 - 122 * Math.cos(angle)})`}
-                className={i === index ? 'current' : path.includes(i) ? 'filled' : i === 1 ? 'rear' : 'empty'}
+                className={
+                  i === index ? 'current' : path.includes(i) ? 'filled' : i === rear ? 'rear' : 'empty'
+                }
               >
                 <rect x="-29" y="-29" width="58" height="58" rx="16" />
                 <text y="-1" fontSize="22" fontWeight="700">

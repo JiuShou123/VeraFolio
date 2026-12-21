@@ -19,7 +19,7 @@ function Step({ url }: { url: string }) {
   return <p role="status">{text || '正在展开这一步…'}</p>
 }
 
-export function Reading({ url, citation }: { url: string; citation: Citation }) {
+export function Reading({ url, citation }: { url?: string; citation: Citation }) {
   const [open, setOpen] = useState<'step' | 'citation' | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const scrollTop = useRef(0)
@@ -39,16 +39,18 @@ export function Reading({ url, citation }: { url: string; citation: Citation }) 
   return (
     <section className="reading">
       <div className="flex gap-2 flex-wrap">
-        <button aria-expanded={open === 'step'} onClick={(e) => toggle(e.currentTarget, 'step')}>
-          <Lightbulb aria-hidden />
-          这一步怎么来的？
-        </button>
+        {url && (
+          <button aria-expanded={open === 'step'} onClick={(e) => toggle(e.currentTarget, 'step')}>
+            <Lightbulb aria-hidden />
+            这一步怎么来的？
+          </button>
+        )}
         <button aria-expanded={open === 'citation'} onClick={(e) => toggle(e.currentTarget, 'citation')}>
           <BookMarked aria-hidden />
           回到原文
         </button>
       </div>
-      {open === 'step' && (
+      {open === 'step' && url && (
         <div className="detail">
           <Step url={url} />
           <button onClick={close}>收起这一步</button>

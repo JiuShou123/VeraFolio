@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test'
 
 const db = process.env.OPENMIND_TEST_DATABASE_URL
-if (!db || new URL(db).pathname !== '/openmind_test')
+if (!db || !['/openmind_test', '/openmind_test_mobile'].includes(new URL(db).pathname))
   throw new Error('Run uv run scripts/check.py to start an isolated test database')
 
 const api = process.env.OPENMIND_API_PORT ?? '58101'

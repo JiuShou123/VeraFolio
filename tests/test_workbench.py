@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -172,3 +174,198 @@ async def test_http_contract_describes_the_same_workbench_for_create_read_and_st
     fields = document["components"]["schemas"]["Workbench"]["properties"]
     assert fields["study_mode"]["enum"] == ["learn_then_test", "direct_test"]
     assert {"position", "cards", "questions", "coverage"} <= fields.keys()
+
+
+async def open_quiz(client):
+    sample = (await client.get("/api/spaces")).json()[0]["id"]
+    url = f"/api/spaces/{sample}"
+    response = await client.patch(url, json={"study_mode": "direct_test"})
+    return url, response.json()
+
+
+async def test_unsubmitted_quiz_only_exposes_ordered_prompts_and_an_empty_draft(client):
+    url, quiz = await open_quiz(client)
+    assert [q["id"] for q in quiz["questions"]] == [
+        "stack-order",
+        "queue-empty",
+        "queue-full",
+        "shared-stack",
+        "queue-length",
+    ]
+    last = quiz["questions"][-1]
+    assert "front = 6" in last["prompt"] and "rear = 1" in last["prompt"]
+    assert last["options"] == ["2", "3", "4", "5"]
+    assert quiz["draft"]["batch_token"]
+    assert quiz["draft"]["sheet"] == ""
+    assert quiz["result"] is None
+    assert (await client.get(url)).json() == quiz
+    assert (await client.get(url + "/steps/0")).status_code == 404
+
+
+async def test_saved_raw_draft_survives_restart_and_mode_switch_without_grading(
+    client, database_url
+):
+    url, quiz = await open_quiz(client)
+    edited = {**quiz["draft"], "sheet": "A,,?,跳,D,"}
+    saved = await client.put(url + "/draft", json=edited)
+    assert saved.status_code == 200
+    assert saved.json() == {**edited, "revision": 1}
+    reading = (await client.patch(url, json={"study_mode": "learn_then_test"})).json()
+    assert reading["draft"] is None and reading["result"] is None
+    restarted = create_app(database_url)
+    async with (
+        restarted.router.lifespan_context(restarted),
+        AsyncClient(transport=ASGITransport(app=restarted), base_url="http://test") as http,
+    ):
+        restored = (await http.patch(url, json={"study_mode": "direct_test"})).json()
+    assert restored == {**quiz, "draft": saved.json()}
+
+
+async def test_late_draft_edits_cannot_erase_more_recent_answers(client):
+    url, quiz = await open_quiz(client)
+    current = {**quiz["draft"], "sheet": "A,B?"}
+    saved = await client.put(url + "/draft", json=current)
+    retry = await client.put(url + "/draft", json=current)
+    assert retry.json() == saved.json()
+    stale = await client.put(url + "/draft", json={**current, "sheet": "A"})
+    assert stale.status_code == 409
+    assert (await client.get(url)).json()["draft"] == saved.json()
+
+
+async def test_unconfirmed_invalid_or_excess_answers_are_never_graded(client):
+    url, quiz = await open_quiz(client)
+    batch = {**quiz["draft"], "sheet": "A,B?,?,跳,D", "confirm_submission": True}
+    for changes in [
+        {"confirm_submission": False},
+        {"confirm_submission": 1},
+        {"confirm_blanks": "yes"},
+        {"sheet": "A,,?,跳,D"},
+        {"sheet": "A,B?,?,跳,D,"},
+        {"sheet": "A,?,E,跳,D"},
+        {"sheet": "A,B,√,跳,D"},
+        {"sheet": "A" * 2049},
+        {"answer": "A"},
+    ]:
+        response = await client.post(url + "/submissions", json={**batch, **changes})
+        assert response.status_code == 422
+        assert "解析" not in response.text
+    assert (await client.get(url)).json() == quiz
+
+
+async def test_concurrent_confirmation_and_retry_replay_one_batch_of_five_attempts(client):
+    url, quiz = await open_quiz(client)
+    batch = {**quiz["draft"], "sheet": "A, B?, ?, 跳, D", "confirm_submission": True}
+    replies = await asyncio.gather(
+        *(client.post(url + "/submissions", json=batch) for _ in range(5))
+    )
+    assert all(reply.status_code == 200 for reply in replies)
+    restored = (await client.get(url)).json()
+    assert restored["draft"] is None
+    result = restored["result"]
+    assert all(reply.json() == result for reply in replies)
+    assert (await client.post(url + "/submissions", json=batch)).json() == result
+    assert [a["confidence"] for a in result["attempts"]] == [
+        "confident",
+        "uncertain",
+        "unknown",
+        "self_skipped",
+        "confident",
+    ]
+    assert [a["correct"] for a in result["attempts"]] == [True, True, None, None, False]
+    assert {a["batch_token"] for a in result["attempts"]} == {batch["batch_token"]}
+    summary = result["summary"]
+    assert summary["counts"] == {"right": 2, "wrong": 1, "unknown": 1, "self_skipped": 1}
+    assert summary["mastery"]["共享栈"] == "unverified"
+    assert summary["queue"] == ["循环队列判满", "循环队列长度", "循环队列判空"]
+    assert summary["retest"]["total"] == summary["retest"]["not_started"] == 3
+
+
+async def test_cannot_confirm_a_different_space_stale_revision_or_inactive_quiz(client):
+    url, quiz = await open_quiz(client)
+    other = (await client.post("/api/spaces", json={"subject": "数学一", "chapter": "极限"})).json()
+    batch = {**quiz["draft"], "sheet": "A,B?,?,跳,D", "confirm_submission": True}
+    assert (
+        await client.post(f"/api/spaces/{other['id']}/submissions", json=batch)
+    ).status_code == 409
+    saved = await client.put(url + "/draft", json={**quiz["draft"], "sheet": "B"})
+    assert (await client.post(url + "/submissions", json=batch)).status_code == 409
+    await client.patch(url, json={"study_mode": "learn_then_test"})
+    current = {**batch, "revision": saved.json()["revision"]}
+    assert (await client.post(url + "/submissions", json=current)).status_code == 409
+    restored = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    assert restored["result"] is None
+    assert restored["draft"] == saved.json()
+
+
+async def test_confirmed_blanks_stay_unanswered_and_late_writes_cannot_replace_them(client):
+    url, quiz = await open_quiz(client)
+    batch = {
+        **quiz["draft"],
+        "sheet": "A,,?,跳,D",
+        "confirm_blanks": True,
+        "confirm_submission": True,
+    }
+    result = (await client.post(url + "/submissions", json=batch)).json()
+    assert result["attempts"][1]["confidence"] == "unanswered"
+    late = await client.put(url + "/draft", json={**quiz["draft"], "sheet": "B"})
+    assert late.status_code == 409
+    changed = {**batch, "sheet": "A,B?,?,跳,D"}
+    assert (await client.post(url + "/submissions", json=changed)).status_code == 409
+    assert (await client.get(url)).json()["result"] == result
+
+
+async def test_answer_key_and_wrap_explanation_arrive_only_after_confirmation(client):
+    url, quiz = await open_quiz(client)
+    sheet = {**quiz["draft"], "sheet": "A，Ｂ？，？\n跳,D"}
+    saved = (await client.put(url + "/draft", json=sheet)).json()
+    before = await client.get(url)
+    for hidden in ["answer", "explanation", "hint", "队列长度为", "6、7、0"]:
+        assert hidden not in before.text
+    result = await client.post(url + "/submissions", json={**saved, "confirm_submission": True})
+    feedback = result.json()["feedback"]
+    assert [item["answer"] for item in feedback] == ["A", "B", "D", "C", "B"]
+    assert "6、7、0" in feedback[4]["explanation"]
+    assert "(1 − 6 + 8) mod 8 = 3" in feedback[4]["explanation"]
+    assert feedback[4]["citation"]["page"] == 2
+    for item in feedback:
+        assert item["citation"]["passage"] in item["citation"]["page_text"]
+
+
+async def test_restart_requires_a_completed_batch_and_keeps_old_attempts_for_replay(client):
+    url, quiz = await open_quiz(client)
+    restart = {"restart_batch": quiz["draft"]["batch_token"]}
+    assert (await client.patch(url, json=restart)).status_code == 409
+    batch = {**quiz["draft"], "sheet": "A,B?,?,跳,D", "confirm_submission": True}
+    assert (await client.post(url + "/submissions", json=batch)).status_code == 200
+    next_quiz = (await client.patch(url, json=restart)).json()
+    assert next_quiz["draft"]["batch_token"] != restart["restart_batch"]
+    assert next_quiz["draft"]["sheet"] == ""
+    assert next_quiz["result"] is None
+    assert (await client.patch(url, json=restart)).status_code == 409
+    repeated = {**batch, **next_quiz["draft"], "sheet": "A,B,D,C,B"}
+    result = (await client.post(url + "/submissions", json=repeated)).json()
+    assert result["summary"]["mastery"]["循环队列长度"] == "needs_verification"
+
+
+async def test_worked_queue_path_only_available_in_the_lesson_or_confirmed_feedback(client):
+    sample = (await client.get("/api/spaces")).json()[0]["id"]
+    lesson = (await client.get(f"/api/spaces/{sample}")).json()
+    assert lesson["diagram"]["path"] == [6, 7, 0]
+    url, quiz = await open_quiz(client)
+    assert quiz["diagram"] is None
+    batch = {**quiz["draft"], "sheet": "A,B?,?,跳,D", "confirm_submission": True}
+    result = (await client.post(url + "/submissions", json=batch)).json()
+    assert result["diagram"] == lesson["diagram"]
+
+
+async def test_deleted_space_rejects_replayed_batches_and_late_draft_saves(client):
+    url, quiz = await open_quiz(client)
+    saved = (
+        await client.put(url + "/draft", json={**quiz["draft"], "sheet": "A,B?,?,跳,D"})
+    ).json()
+    batch = {**saved, "confirm_submission": True}
+    assert (await client.post(url + "/submissions", json=batch)).status_code == 200
+    assert (await client.delete(url)).status_code == 204
+    assert (await client.get(url)).status_code == 404
+    assert (await client.put(url + "/draft", json=saved)).status_code == 404
+    assert (await client.post(url + "/submissions", json=batch)).status_code == 404

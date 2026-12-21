@@ -1,0 +1,243 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { List } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { request, type BatchResult, type DraftSubmission, type Question, type Workbench } from './api'
+import { localDraft } from './drafts'
+
+function choices(question: Question) {
+  return question.options.join('') === '√×' ? '√×' : 'ABCD'
+}
+
+function preview(question: Question, raw = '') {
+  const value = raw
+    .trim()
+    .toUpperCase()
+    .replace(/[ＡＢＣＤ？]/g, (c) => 'ABCD?'['ＡＢＣＤ？'.indexOf(c)])
+  if (!value || value === '稍后') return { label: '未答' }
+  if (value === '?') return { label: '不会' }
+  if (value === '跳') return { label: '跳过' }
+  const [choice, flag] = value
+  if (!choices(question).includes(choice) || (value.length > 1 && value !== choice + '?'))
+    return { label: '无效' }
+  return { choice, uncertain: !!flag, label: flag ? choice + ' 不确定' : choice }
+}
+
+export function Quiz({ space, pending, back }: { space: Workbench; pending: boolean; back: () => void }) {
+  const { questions } = space
+  const [sheet, setSheet] = useState(space.draft?.sheet ?? '')
+  const saved = useRef(space.draft!)
+  const [status, setStatus] = useState('正在恢复…')
+  const syncing = useRef(Promise.resolve())
+  const version = useRef(0)
+  const [previous, setPrevious] = useState<string>()
+  const [conflict, setConflict] = useState(false)
+  const [confirmed, setConfirmed] = useState(false)
+  const client = useQueryClient()
+  const submit = useMutation({
+    networkMode: 'always',
+    mutationFn: async () => {
+      await syncing.current
+      return request<BatchResult>('/' + space.id + '/submissions', 'POST', {
+        ...saved.current,
+        sheet,
+        confirm_submission: true,
+        confirm_blanks: confirmed,
+      })
+    },
+    onSuccess: (result) => {
+      client.setQueryData(['space', space.id], { ...space, draft: null, result })
+    },
+  })
+  useEffect(() => {
+    localDraft(space.id)
+      .then(async (local) => {
+        const draft = local?.space.draft
+        if (local?.pending && draft?.batch_token === saved.current.batch_token) {
+          setConflict(draft.revision < saved.current.revision && saved.current.sheet !== draft.sheet)
+          setSheet(draft.sheet)
+          setStatus('尚未保存')
+        } else {
+          await localDraft(space.id, { space, pending: false })
+          setStatus('已保存')
+        }
+      })
+      .catch(() => setStatus('尚未保存，本机存储不可用。请保留页面并重试。'))
+  }, [space.id])
+  const tokens = sheet.split(/\r\n|[,，\r\n]/)
+  const answers = questions.map((q, i) => preview(q, tokens[i]))
+  const blanks = answers.some((answer) => answer.label === '未答')
+  const invalid = answers.findIndex((answer) => answer.label === '无效')
+  const error =
+    tokens.length > questions.length
+      ? `第 ${questions.length + 1} 项超出题数`
+      : invalid >= 0
+        ? `第 ${invalid + 1} 项无法识别`
+        : ''
+
+  function edit(value: string, undo = false) {
+    setConflict(false)
+    setPrevious(undo ? undefined : sheet)
+    setSheet(value)
+    setConfirmed(false)
+    const editNumber = ++version.current
+    setStatus('正在保存…')
+    const local = localDraft(space.id, {
+      space: { ...space, draft: { ...saved.current, sheet: value } },
+      pending: true,
+    }).then(
+      () => true,
+      () => false,
+    )
+    syncing.current = syncing.current
+      .then(async () => {
+        if (!(await local)) throw new Error('本机存储不可用')
+        if (version.current !== editNumber) return
+        saved.current = await request<DraftSubmission>('/' + space.id + '/draft', 'PUT', {
+          ...saved.current,
+          sheet: value,
+        })
+        if (version.current === editNumber) {
+          await localDraft(space.id, { space: { ...space, draft: saved.current }, pending: false })
+          if (version.current === editNumber) setStatus('已保存')
+        }
+      })
+      .catch((error) => {
+        if (version.current !== editNumber) return
+        const reason = error instanceof TypeError ? '请检查网络连接。' : error.message
+        setStatus('尚未保存，' + reason)
+      })
+  }
+
+  function pick(index: number, value: string) {
+    tokens[index] = value
+    edit(tokens.join(','))
+  }
+
+  if (status === '正在恢复…') return <p role="status">{status}</p>
+  return (
+    <>
+      <nav className="panel question-index" aria-label="测验题号">
+        <div className="flex justify-between items-center">
+          <h2>
+            <List aria-hidden />
+            答题卡
+          </h2>
+          <button
+            disabled={submit.isPending || previous === undefined}
+            onClick={() => edit(previous!, true)}
+          >
+            撤销
+          </button>
+        </div>
+        <label htmlFor="sheet">批量作答</label>
+        <textarea
+          id="sheet"
+          disabled={submit.isPending || conflict}
+          value={sheet}
+          maxLength={2048}
+          rows={2}
+          onChange={(e) => edit(e.target.value)}
+        />
+        <p role="status">{status}</p>
+        {conflict ? (
+          <>
+            <p role="alert" className="whitespace-pre-wrap wrap-anywhere">
+              另一设备已更新，已同步答案为 {saved.current.sheet || '全空'}。请核对后选择。
+            </p>
+            <button onClick={() => edit(saved.current.sheet)}>采用已同步答案</button>
+            <button onClick={() => edit(sheet)}>保留本机答案并同步</button>
+          </>
+        ) : (
+          status.startsWith('尚未保存') && <button onClick={() => edit(sheet)}>重试保存</button>
+        )}
+        <p>用逗号或换行分隔。选项后加 ? 表示不确定，单写 ? 表示不会，跳表示跳过。</p>
+        <h3>作答预览 · 点击题号定位</h3>
+        {questions.map(({ id }, i) => (
+          <a
+            key={id}
+            aria-label={`第 ${i + 1} 题`}
+            aria-describedby={'answer-' + id}
+            href={'#' + id}
+            className={['未答', '无效'].includes(answers[i].label) ? 'blank' : ''}
+          >
+            <span>{i + 1}</span>
+            <strong id={'answer-' + id}>{answers[i].label}</strong>
+          </a>
+        ))}
+        {error && <p role="alert">{error}</p>}
+        {blanks && (
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+            确认留空
+          </label>
+        )}
+        {submit.error && <p role="alert">未收到交卷结果，答案已保留。请再次确认交卷。</p>}
+        <button
+          className="primary"
+          onClick={() => submit.mutate()}
+          disabled={pending || submit.isPending || conflict || !!error || (blanks && !confirmed)}
+        >
+          {submit.isPending ? '正在交卷…' : '确认交卷'}
+        </button>
+      </nav>
+      <article className="panel" aria-label="学习区">
+        <div className="flex items-center justify-between gap-2">
+          <div className="eyebrow">自编样题 · {questions.length} 题</div>
+          <button onClick={back} disabled={pending || submit.isPending}>
+            回到讲解
+          </button>
+        </div>
+        <h1>章节测验</h1>
+        {questions.map((question, index) => (
+          <fieldset
+            className="question"
+            disabled={submit.isPending || conflict}
+            key={question.id}
+            id={question.id}
+            tabIndex={-1}
+          >
+            <legend>
+              {index + 1}. {question.prompt}
+            </legend>
+            {question.options.map((option, i) => {
+              const key = choices(question)[i]
+              return (
+                <label key={option}>
+                  <input
+                    type="radio"
+                    name={question.id}
+                    value={key}
+                    checked={answers[index].choice === key}
+                    onChange={() => pick(index, key)}
+                  />
+                  {key === option ? key : key + ' · ' + option}
+                </label>
+              )
+            })}
+            <div className="answer-flags">
+              <button
+                disabled={!answers[index].choice}
+                aria-pressed={answers[index].uncertain ?? false}
+                onClick={() => pick(index, answers[index].choice! + (answers[index].uncertain ? '' : '?'))}
+              >
+                不确定
+              </button>
+              {Object.entries({ 不会: '?', 跳过: '跳', 稍后: '' }).map(([label, value]) => (
+                <button
+                  key={label}
+                  aria-pressed={answers[index].label === label}
+                  onClick={() => pick(index, value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+        ))}
+        <a href="#sheet" className="inline-block py-3 mt-4 underline">
+          回到答题卡
+        </a>
+      </article>
+    </>
+  )
+}
