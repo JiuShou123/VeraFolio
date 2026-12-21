@@ -56,9 +56,14 @@ export type Workbench = Space & {
 export async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
   const response = await fetch('/api/spaces' + path, {
     method,
-    headers: body && { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    headers: body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined,
+    body: body instanceof FormData ? body : JSON.stringify(body),
   })
-  if (!response.ok) throw new Error('无法打开学习空间，请检查连接后重试。')
+  if (!response.ok) {
+    const detail = (await response.json().catch(() => null))?.detail
+    if (typeof detail === 'string') throw new Error(detail)
+    throw new Error(response.status === 422 ? '请检查填写内容。' : '无法打开学习空间，请检查连接后重试。')
+  }
+  if (response.status === 204) return undefined as T
   return response.json()
 }

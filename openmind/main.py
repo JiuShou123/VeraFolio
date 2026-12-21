@@ -12,6 +12,7 @@ from sqlalchemy import (
     Table,
     Text,
     Uuid,
+    inspect,
     select,
     text,
     update,
@@ -21,6 +22,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from .curated import CARDS, DIAGRAM, STEPS, Citation, QueueDiagram
+from .materials import register_materials
 from .quiz import (
     BatchResult,
     ConfirmBatch,
@@ -31,6 +33,7 @@ from .quiz import (
     save_draft,
     submit_batch,
 )
+from .vault import HashFakeEmbedder, KnowledgeVault, OpenAICompatibleEmbedder
 
 CURATED_ID = UUID("00000000-0000-4000-8000-000000000408")
 spaces = Table(
@@ -119,22 +122,29 @@ async def workbench(db, space) -> Workbench:
     )
 
 
-def create_app(database_url: str) -> FastAPI:
-    engine = create_async_engine(make_url(database_url).set(drivername="postgresql+psycopg"))
+def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None = None) -> FastAPI:
+    engine = create_async_engine(
+        make_url(database_url).set(drivername="postgresql+psycopg"), hide_parameters=True
+    )
+    vault = KnowledgeVault(engine, embedder or HashFakeEmbedder())
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         try:
             async with engine.begin() as db:
                 await db.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+                initialized = await db.run_sync(lambda conn: inspect(conn).has_table("spaces"))
                 await db.run_sync(spaces.metadata.create_all)
-                seed = insert(spaces).values(id=CURATED_ID, subject="408", chapter="栈与队列")
-                await db.execute(seed.on_conflict_do_nothing())
+                await vault.initialize(db)
+                if not initialized:
+                    seed = insert(spaces).values(id=CURATED_ID, subject="408", chapter="栈与队列")
+                    await db.execute(seed.on_conflict_do_nothing())
             yield
         finally:
             await engine.dispose()
 
     app = FastAPI(title="OpenMind", lifespan=lifespan)
+    app.state.vault = vault
 
     @app.get("/api/spaces")
     async def list_spaces() -> list[SpaceSummary]:
@@ -216,4 +226,5 @@ def create_app(database_url: str) -> FastAPI:
                 db, (await db.execute(query.returning(spaces))).mappings().first()
             )
 
+    register_materials(app, vault, read_space)
     return app

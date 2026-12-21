@@ -16,6 +16,7 @@ import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { request, type Action, type Space, type Workbench } from './api'
 import { localDraft } from './drafts'
+import { Materials, Remove } from './Materials'
 import { Reading } from './Reading'
 import { Quiz } from './Quiz'
 import { Results } from './Results'
@@ -66,7 +67,7 @@ function Scope({ space }: { space: Workbench }) {
 function SpacePicker({ id, catalog }: { id: string; catalog: Space[] }) {
   const navigate = route.useNavigate()
   const open = (space: string) => navigate({ search: { space } })
-  const [creating, setCreating] = useState(false)
+  const [creating, setCreating] = useState(!id)
   const create = useMutation({
     mutationFn: (scope: FormData) => request<Workbench>('', 'POST', Object.fromEntries(scope)),
     onSuccess: async (space) => {
@@ -84,6 +85,7 @@ function SpacePicker({ id, catalog }: { id: string; catalog: Space[] }) {
         </h2>
         <button
           aria-label={creating ? '取消新建' : '新建空间'}
+          hidden={!id}
           aria-expanded={creating}
           onClick={() => setCreating(!creating)}
           disabled={create.isPending}
@@ -93,6 +95,7 @@ function SpacePicker({ id, catalog }: { id: string; catalog: Space[] }) {
       </div>
       <select
         aria-label="切换学习空间"
+        hidden={!id}
         value={id}
         onChange={(e) => open(e.target.value)}
         disabled={create.isPending}
@@ -175,6 +178,12 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
             ))}
           </nav>
         )}
+        <Remove
+          type="空间"
+          name={space.subject + ' · ' + space.chapter}
+          path={'/' + space.id}
+          onRemoved={() => window.location.replace('/')}
+        />
       </aside>
       {space.result ? (
         <Results space={space} result={space.result} pending={isPending} study={mutate} />
@@ -261,6 +270,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
               </nav>
             </>
           )}
+          <Materials space={space.id} />
         </article>
       )}
       {error && <p role="alert">{error.message}</p>}
@@ -287,6 +297,13 @@ function App() {
   })
   if (offline.isLoading) return <p role="status">正在恢复本机草稿…</p>
   const space = study.data ?? (error && offline.data)
+  if (!error && !selected && catalog.data?.length === 0)
+    return (
+      <main className="panel m-auto w-full max-w-lg">
+        <h1>新建学习空间</h1>
+        <SpacePicker id="" catalog={[]} />
+      </main>
+    )
   if ((error && !space) || (catalog.data && !id))
     return (
       <main className="panel m-auto">
