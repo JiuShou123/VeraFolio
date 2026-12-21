@@ -30,9 +30,9 @@ export function Sprint({
           {!plan.covered.length ? (
             <>
               <strong>只回看一条要点 · 未复测</strong>
-              <p>{space.cards[space.position]?.body ?? '下标从 0 开始，数组长度为 N 时，最后一格的下标是 N − 1。'}</p>
+              <p>{space.cards[space.position]?.body ?? '先回想「' + (plan.deferred[0]?.topic ?? space.chapter) + '」的解题步骤，待时间充足再独立复测。'}</p>
             </>
-          ) : <strong>{plan.brief ? '只练一张卡' : '预计覆盖'} · 数据结构</strong>}
+          ) : <strong>{plan.brief ? '只练一张卡' : '预计覆盖'} · {space.subject}</strong>}
           {!plan.brief && !plan.minutes && <p>只按优先级排序，不预估每天用时。</p>}
           {plan.covered.map(({ topic, minutes, reason }) => (
             <div key={topic}>

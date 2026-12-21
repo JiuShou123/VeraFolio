@@ -216,7 +216,7 @@ export function Results({
                 study={study}
               />
               {grade && <p>{grade.explanation}</p>}
-              {question.id === 'queue-length' && result.diagram && (
+              {grade?.diagram_type === 'circular_queue' && result.diagram && (
                 <details>
                   <summary>看下标回绕图</summary>
                   <Queue key={result.conflict?.active} {...result.diagram} />

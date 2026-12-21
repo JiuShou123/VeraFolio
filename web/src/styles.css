@@ -13,14 +13,15 @@
 header { background: white; border-bottom: 1px solid var(--line); }
 .scope, .workbench { width: min(1344px, 94%); margin: auto; }
 .scope, .brand, .subject, .coverage, .coverage li { display: flex; align-items: center; }
-.scope { padding: 20px 0; gap: 32px; }
+.scope { padding: 20px 0; gap: 16px 32px; flex-wrap: wrap; max-height: 30dvh; overflow-y: auto; }
 .brand { font-weight: 750; font-size: 23px; letter-spacing: -.7px; gap: 10px; }
 .brand svg { color: white; background: var(--green); width: 38px; height: 38px; padding: 7px; border-radius: 11px; }
 .subject { gap: 12px; min-width: 0; }
 .subject strong, .subject span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .badge { background: #e0f3e8; color: #155745; font-size: 13px; font-weight: 600; border-radius: 6px; padding: 4px 9px; flex-shrink: 0; }
-.coverage { margin-left: auto; gap: 16px; color: var(--muted); font-size: 14px; }
-.coverage li { gap: 5px; white-space: nowrap; }
+.coverage { margin-left: auto; gap: 16px; flex-wrap: wrap; min-width: 0; color: var(--muted); font-size: 14px; }
+.coverage li { gap: 5px; overflow-wrap: anywhere; max-width: 100%; }
+.coverage svg { flex-shrink: 0; }
 .coverage .included, .eyebrow { font-weight: 600; color: var(--green); }
 .coverage svg { width: 15px; height: 15px; }
 main { overflow-y: auto; flex: 1; }
@@ -36,7 +37,11 @@ h2 svg, figcaption svg { width: 19px; height: 19px; color: var(--green); }
 .picker select, .picker input { width: 100%; border: 1px solid #cbd9d3; padding: 10px; min-height: 44px; border-radius: 10px; font-size: 15px; margin-top: 10px; }
 .picker form { display: grid; gap: 14px; margin-top: 16px; }
 .picker label { font-size: 14px; }
-h1 { overflow-wrap: anywhere; }
+.scope-editor { font-size: 14px; margin-bottom: 12px; }
+.scope-editor summary { padding-block: 12px; cursor: pointer; color: var(--green); font-weight: 600; }
+.scope-editor form, .scope-editor fieldset { display: grid; min-width: 0; gap: 10px; }
+.scope-editor input, .scope-editor textarea { display: block; margin-top: 4px; border: 1px solid #cbd9d3; padding: 8px; border-radius: 8px; width: 100%; min-height: 44px; }
+h1, .panel { overflow-wrap: anywhere; }
 [role=alert] { color: #a63024; }
 .settings p { margin-top: 12px; color: var(--muted); font-size: 14px; line-height: 1.7; }
 .mode { display: grid; grid-template-columns: 1fr 1fr; margin-top: 15px; padding: 4px; border-radius: 12px; background: #eef2ef; }

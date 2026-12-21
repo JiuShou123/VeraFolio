@@ -246,3 +246,76 @@ test('disputing a scored variant updates the visible first retest while preservi
   await button(page, '回到讲解').click()
   await expect(page.getByRole('figure')).toBeVisible()
 })
+
+
+test('custom scope keeps the user’s units and chapter names after a reload', async ({page, request}) => {
+  const { id } = await (await request.post('/api/spaces', {data: {subject: '数学一', chapter: '导数'}})).json()
+  try {
+    await page.goto('/?space=' + id)
+    await expect(page.getByText('调整学习范围')).toBeVisible()
+    await page.getByText('调整学习范围').click()
+    await page.getByLabel('单元名称 1').fill('微积分')
+    await page.getByLabel('所含章节 1').fill('导数\n定积分')
+    await button(page, '添加单元').click()
+    await page.getByLabel('单元名称 2').fill('线性代数')
+    await page.getByLabel('所含章节 2').fill('矩阵')
+    await button(page, '保存学习范围').press('Enter')
+    const coverage = page.getByRole('list', {name: '学科覆盖范围'})
+    await expect(coverage).toContainText('微积分')
+    await page.reload()
+    for (const label of ['微积分', '导数', '定积分', '线性代数', '矩阵']) await expect(coverage).toContainText(label)
+    await expect(page.getByRole('figure')).toHaveCount(0)
+    await expect(page.getByRole('banner')).not.toContainText('408')
+    expect(await page.locator('body').evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+  } finally {
+    await request.delete('/api/spaces/' + id)
+  }
+})
+
+
+test('personal notes sprint stays inside this subject with a citation and no invented grade', async ({page,request},info) => {
+  const { id } = await (await request.post('/api/spaces', {data: {subject: '数学一', chapter: '导数'}})).json()
+  try {
+    await page.goto('/?space=' + id)
+    const materials = page.getByRole('region', { name: '学习资料' })
+    await materials.getByRole('button', { name: '粘贴文字' }).click()
+    await materials.getByLabel('资料名称').fill('微积分讲义')
+    await materials.getByLabel('资料正文').fill('导数\n变化率\nf′(x) = 2x\n\n单调性\n\n极值')
+    await materials.getByRole('button', {name:'导入文字'}).click()
+    const ledger = page.getByRole('complementary',{name:'学习记录'})
+    await expect(ledger).toContainText('待补题')
+    await expect(page.getByRole('figure')).toHaveCount(0)
+    const article = page.getByRole('article')
+    await expect(article).toContainText('f′(x) = 2x')
+    await button(page,'回到原文').click()
+    await expect(page.getByRole('region',{name:'原文证据'})).toContainText('微积分讲义 · 第 1 页')
+    await button(page,'收起原文').click()
+    await button(page,'下一张').click()
+    await button(page,'下一张').click()
+    await expect(article).toContainText('极值')
+    await button(page,'还剩 10 分钟').click()
+    const preview = page.getByRole('region',{name:'冲刺预览'})
+    await expect(preview).toContainText('数学一')
+    await expect(preview).toContainText('回看资料 · 待补题')
+    await expect(preview).toContainText('微积分讲义 第 3 页 · 时间不足')
+    await button(page,'开始冲刺').click()
+    await expect(ledger).toContainText('第 1 / 2 张')
+    await button(page,'下一张').click()
+    await expect(ledger).toContainText('第 2 / 2 张')
+    await page.reload()
+    await expect(ledger).toContainText('第 2 / 2 张')
+    await expect(article).toContainText('单调性')
+    for (const panel of [article, ledger, page.getByRole('banner')]) {
+      await expect(panel).not.toContainText(/数据结构|队列|共享栈|考研408/)
+    }
+    await expect(page.getByRole('figure')).toHaveCount(0)
+    expect(await page.getByRole('main').evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true)
+    await article.scrollIntoViewIfNeeded()
+    await page.screenshot({path: info.outputPath('personal-sprint.png')})
+    await button(page,'退出冲刺').click()
+    await expect(ledger).toContainText('第 3 / 3 张')
+    await expect(article).toContainText('极值')
+  } finally {
+    await request.delete('/api/spaces/' + id)
+  }
+})

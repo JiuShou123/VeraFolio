@@ -39,29 +39,66 @@ class EndSprint(BaseModel, extra="forbid"):
 
 
 async def preview_sprint(db, state, request):
+    estimates = {card["topic"]: 3 for card in state.cards} if state.reading_only else ESTIMATES
+    if not estimates:
+        raise HTTPException(409, "请先添加范围内的可读资料")
     specified = request.important | request.estimates.keys()
     if request.focus is not None:
         specified.add(request.focus)
-    if specified - ESTIMATES.keys():
+    if specified - estimates.keys():
         raise HTTPException(422, "请在本章范围内选择考点")
-    history = await read_history(db, state.id)
-    token = state.result.attempts[0].batch_token if state.result else state.id
-    session = await read_session(db, state.id, token)
-    pool = available_variants(history, session)
-    summary = state.result.summary if state.result else practice_summary(history, token, state.review)
+    if state.reading_only:
+        missing = set()
+        summary = replay([], state.id)
+    else:
+        history = await read_history(db, state.id)
+        token = state.result.attempts[0].batch_token if state.result else state.id
+        session = await read_session(db, state.id, token)
+        missing = estimates.keys() - available_variants(history, session).keys()
+        summary = state.result.summary if state.result else practice_summary(history, token, state.review)
     if state.draft:
         entries = re.split(r"\r\n|[,，\r\n]", state.draft.sheet)
         skipped = {q["topic"] for q, item in zip(QUESTIONS, entries) if item.strip() == "跳"}
         summary = replace(summary, skipped=summary.skipped | skipped)
-    return plan_sprint(
-        ESTIMATES | request.estimates,
+    plan = plan_sprint(
+        estimates | request.estimates,
         summary,
         minutes=request.minutes,
         brief=request.brief,
         focus=request.focus,
         important=request.important,
-        missing=ESTIMATES.keys() - pool.keys(),
+        missing=missing,
     )
+    if state.reading_only:
+        return replace(plan, covered=[
+            replace(item, reason=item.reason.replace("尚未验证", "回看资料 · 待补题"))
+            for item in plan.covered
+        ])
+    return plan
+
+
+def page_key(card):
+    citation = card["citation"]
+    return f'{citation["document_id"]}:{citation["page"]}'
+
+
+async def reading_overlay(db, space_id, cards):
+    session = await read_session(db, space_id, space_id)
+    plan = session.get("sprint")
+    if not plan:
+        return {}
+    available = {page_key(card): card for card in cards}
+    current = [available[i["topic"]] for i in plan["covered"] if i["topic"] in available]
+    cards[:] = current
+    for group in ("covered", "deferred"):
+        plan[group] = [
+            {**i, "topic": available[i["topic"]]["topic"]} for i in plan[group] if i["topic"] in available
+        ]
+    return {
+        "position": next((n for n, card in enumerate(cards) if page_key(card) == session["topic"]), 0),
+        "sprint": plan,
+        "sprint_started_at": session["sprint_started_at"],
+    }
 
 
 class OpenPractice(BaseModel, extra="forbid"):
@@ -159,6 +196,8 @@ async def save_session(db, space_id, data):
 
 
 async def practice(db, state, action):
+    if state.reading_only and not isinstance(action, (StartSprint, EndSprint)):
+        raise HTTPException(409, "当前空间没有练习题")
     if not (
         state.result
         or state.sprint
@@ -204,6 +243,15 @@ async def practice(db, state, action):
         data["sprint"] = asdict(plan)
         data["sprint_started_at"] = datetime.now(UTC).isoformat()
         data["sprint_done"] = []
+        if state.reading_only:
+            # Keep only page identities so exclusions and deletion take effect on every read.
+            keys = {card["topic"]: page_key(card) for card in state.cards}
+            for group in ("covered", "deferred"):
+                for item in data["sprint"][group]:
+                    item["topic"] = keys[item["topic"]]
+            data["topic"] = keys[plan.covered[0].topic]
+            await save_session(db, state.id, data)
+            return
         action = OpenPractice(practice=plan.covered[0].topic, round_token=token)
     if data.get("sprint"):
         eligible = {item["topic"] for item in data["sprint"]["covered"]} - set(data["sprint_done"])

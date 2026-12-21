@@ -119,6 +119,7 @@ class Grade(BaseModel):
 
 
 class Feedback(Grade):
+    diagram_type: Literal["circular_queue"] | None = None
     explanation: str
     citation: Citation
 
@@ -284,7 +285,9 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
             if name in TAIL_ANSWERS or name in review.corrections
         }
         keys.update({name: q["answer"] for name, q in variants.items()})
-        diagram = TAIL_DIAGRAM if conflict and conflict.active == "tail" else DIAGRAM
+        diagram = None
+        if not suspended and any(q.get("diagram_type") == "circular_queue" for q in questions.values()):
+            diagram = TAIL_DIAGRAM if conflict and conflict.active == "tail" else DIAGRAM
         return BatchResult(
             attempts=current,
             summary=replay(
@@ -304,7 +307,7 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
                 and a.question_id in questions
                 and (feedback := review.feedback(a, questions[a.question_id]))
             ],
-            diagram=None if suspended else diagram,
+            diagram=diagram,
             conflict=conflict,
             missing_topics=missing,
             retests=[

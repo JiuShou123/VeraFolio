@@ -1,6 +1,8 @@
 from typing import NotRequired, TypedDict
 from uuid import UUID
 
+SEED_COVERAGE = {"数据结构": ["栈与队列"], "计算机组成原理": [], "操作系统": [], "计算机网络": []}
+
 
 class Citation(TypedDict):
     document_id: NotRequired[UUID]
@@ -67,6 +69,7 @@ def citation(page: int, paragraph: int) -> Citation:
 CARDS = [
     {
         "topic": "进出顺序",
+        "diagram_type": "circular_queue",
         "title": "栈和队列，谁先离开？",
         "body": "想象一摞书和一列等车的人。书从顶端放，也从顶端取。排队时，新人站在队尾，队头的人先上车。判断顺序，先看入口和出口。",
         "formula": "依次加入 A、B、C",
@@ -75,6 +78,7 @@ CARDS = [
     },
     {
         "topic": "指针回绕",
+        "diagram_type": "circular_queue",
         "title": "队尾走到尽头，下一格在哪？",
         "body": "把数组首尾相接。front 指向最先出队的元素，rear 指向下一次写入的空位。写完最后一格，rear 就会绕回下标 0。",
         "formula": "rear ← (rear + 1) mod N",
@@ -82,6 +86,7 @@ CARDS = [
     },
     {
         "topic": "队列长度",
+        "diagram_type": "circular_queue",
         "title": "跨过下标 0，队长怎么算？",
         "body": "从 front 出发，走到 rear 前停下。图中的有效下标依次是 6、7、0，共 3 个元素。下标 1 还没有写入，不计入队长。",
         "formula": "(rear − front + N) mod N",
@@ -89,6 +94,7 @@ CARDS = [
     },
     {
         "topic": "判空判满",
+        "diagram_type": "circular_queue",
         "title": "为什么要留一个空位？",
         "body": "两指针重合时，约定队列为空。为避免装满一圈后再次重合，让 rear 永远停在追上 front 的前一步。长度为 8 的数组最多装 7 项。",
         "formula": "(rear + 1) mod N = front",
@@ -151,6 +157,7 @@ QUESTIONS = [
     },
     {
         "id": "queue-length",
+        "diagram_type": "circular_queue",
         "verification_status": "curated",
         "topic": "循环队列长度",
         "prompt": "循环队列的数组长度为 8，留一个空位。front = 6 指向队头，rear = 1 指向下一写入位。队内有几个元素？",

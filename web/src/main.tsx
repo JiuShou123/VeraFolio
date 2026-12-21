@@ -58,19 +58,64 @@ function Scope({ space }: { space: Workbench }) {
           <span className="badge">{modes[space.study_mode]}</span>
           {space.sprint && <span className="badge">{space.sprint.brief ? '单卡' : space.sprint.minutes ? space.sprint.minutes + ' 分钟' : '冲刺'}</span>}
         </div>
-        {Object.keys(space.coverage).length > 1 && (
           <ul className="coverage" aria-label="学科覆盖范围">
             {Object.entries(space.coverage).map(([name, chapters]) => (
               <li key={name} className={chapters.length ? 'included' : ''}>
                 {chapters.length ? <CircleCheck aria-hidden /> : <CircleDashed aria-hidden />}
                 <span className="sr-only">{chapters.length ? '已覆盖' : '未覆盖'}</span>
-                {name}
+                <span>{name}{chapters.length ? ' · ' + chapters.join('、') : ''}</span>
               </li>
             ))}
           </ul>
-        )}
       </div>
     </header>
+  )
+}
+
+function ScopeEditor({ space, pending, study }: {
+  space: Workbench
+  pending: boolean
+  study: (action: Action) => void
+}) {
+  const [units, setUnits] = useState(() =>
+    Object.entries(space.coverage).map(([name, chapters]) => ({ name, chapters: chapters.join('\n') }))
+  )
+  const [error, setError] = useState('')
+  return (
+    <details className="scope-editor">
+      <summary>调整学习范围</summary>
+      <form onSubmit={event => {
+        event.preventDefault()
+        const coverage = Object.fromEntries(units.map(({name, chapters}) =>
+          [name.trim(), chapters.split('\n').map(chapter => chapter.trim()).filter(Boolean)]))
+        if (Object.keys(coverage).length !== units.length) {
+          setError('请为各单元填写不同的名称。')
+          return
+        }
+        setError('')
+        study({coverage})
+      }}>
+        <p>每行一章，需保留当前章节「{space.chapter}」。章节留空表示暂未覆盖。</p>
+        {units.map((unit, i) => (
+          <fieldset key={i}>
+            <label>单元名称 {i+1}
+              <input required maxLength={80} pattern=".*\S.*" value={unit.name}
+                onChange={e => setUnits(units.map((u,j) => j === i ? {...unit, name:e.target.value} : u))} />
+            </label>
+            <label>所含章节 {i+1}
+              <textarea rows={2} value={unit.chapters}
+                onChange={e => setUnits(units.map((u,j) => j === i ? {...unit, chapters:e.target.value} : u))} />
+            </label>
+            {units.length > 1 && <button type="button" onClick={() => setUnits(units.filter((_,j) => i !== j))}>
+              移除单元 {i + 1}
+            </button>}
+          </fieldset>
+        ))}
+        <button type="button" onClick={() => setUnits([...units, {name:'',chapters:''}])}>添加单元</button>
+        <button className="primary" disabled={pending}>保存学习范围</button>
+        {error && <p role="alert">{error}</p>}
+      </form>
+    </details>
   )
 }
 
@@ -152,6 +197,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
     <>
       <aside className="panel settings" aria-label="学习设置">
         <SpacePicker id={space.id} catalog={catalog} />
+        {!space.sprint && <ScopeEditor key={JSON.stringify(space.coverage)} space={space} pending={isPending} study={mutate} />}
         {space.sprint ? (
           <section className="sprint">
             <strong>{space.sprint.brief ? '单卡练习' : space.sprint.minutes ? '冲刺中 · ' + space.sprint.minutes + ' 分钟' : '按优先级冲刺'}</strong>
@@ -176,9 +222,9 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
             </button>
           ))}
         </div>
-        <p>{space.study_mode === 'learn_then_test' ? '先读完讲解，再统一测验。' :
+        <p>{space.reading_only ? '本空间暂无已核验题。可先回看学习范围内的资料。' : space.study_mode === 'learn_then_test' ? '先读完讲解，再统一测验。' :
           space.study_mode === 'direct_test' ? '直接进入本章测验。' : '每次只练一题，提交后核对解析。'}</p>
-        {Object.keys(space.coverage).length > 1 && <Sprint space={space} study={mutate} pending={isPending} />}
+        {(!space.reading_only || card) && <Sprint key={JSON.stringify(space.coverage)} space={space} study={mutate} pending={isPending} />}
         {card && (
           <nav className="outline-chapter" aria-label="本章目录">
             <h2>
@@ -252,10 +298,10 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
           {card && (
             <>
               <div className="eyebrow">
-                本章精读 · 第 {position + 1} / {cards.length} 张
+                {space.reading_only ? '资料回看' : '本章精读'} · 第 {position + 1} / {cards.length} 张
               </div>
               <h1 aria-live="polite">{card.title}</h1>
-              <p>{card.body}</p>
+              <p className="whitespace-pre-line">{card.body}</p>
               {card.comparison ? (
                 <table className="comparison">
                   <caption>{card.formula}</caption>
@@ -281,12 +327,12 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
                   </tbody>
                 </table>
               ) : (
-                <div className="formula">{card.formula}</div>
+                card.formula && <div className="formula">{card.formula}</div>
               )}
               <Reading
-                key={position + '-' + space.conflict?.active}
+                key={card.topic + '-' + space.conflict?.active}
                 citation={card.citation}
-                url={`/api/spaces/${space.id}/steps/${position}`}
+                url={space.reading_only ? undefined : `/api/spaces/${space.id}/steps/${position}`}
               />
               <nav className="flex justify-between gap-2" aria-label="讲解卡">
                 <button
@@ -305,6 +351,8 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
                     下一张
                     <ArrowRight aria-hidden />
                   </button>
+                ) : space.reading_only ? (
+                  <span className="eyebrow">已到最后一张</span>
                 ) : (
                   <button
                     disabled={isPending}
@@ -317,11 +365,23 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
               </nav>
             </>
           )}
-          <Materials space={space.id} />
+          {!space.sprint && <Materials space={space.id} />}
         </article>
       )}
       {error && <p role="alert">{error.message}</p>}
-      {space.diagram && !space.sprint && <Queue key={space.conflict?.active} {...space.diagram} />}
+      {card?.diagram_type === 'circular_queue' && space.diagram && !space.sprint && <Queue key={space.conflict?.active} {...space.diagram} />}
+      {card && space.reading_only && (
+        <aside className="panel question-index" aria-label="学习记录">
+          <h2>学习记录</h2>
+          <strong>{card.citation.document} · 第 {card.citation.page} 页</strong>
+          <p>阅读位置 · 第 {position + 1} / {cards.length} 张</p>
+          <p>待补题 · 回看原文不计独立复测。</p>
+          {space.sprint && <>
+            <h3>本轮未覆盖</h3>
+            {space.sprint.deferred.map(({topic,reason}) => <p key={topic}>{topic} · {reason}</p>)}
+          </>}
+        </aside>
+      )}
     </>
   )
 }

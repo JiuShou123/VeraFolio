@@ -6,6 +6,7 @@ export type ConventionConflict = {
   active: 'tail' | 'next_slot' | null
 }
 export type Card = {
+  diagram_type?: 'circular_queue'
   topic: string
   title: string
   body: string
@@ -26,7 +27,7 @@ export type Attempt = {
   hints_used: number
   solution_viewed: boolean
 }
-type Feedback = Grade & { explanation: string; citation: Citation }
+type Feedback = Grade & { explanation: string; citation: Citation; diagram_type: 'circular_queue' | null }
 export type PracticeCard = Question & {
   topic: string
   round_token: string
@@ -67,6 +68,7 @@ export type BatchResult = {
   diagram: QueueDiagram | null
 }
 export type Action =
+  | { coverage: Workbench['coverage'] }
   | { batch_token: string; question_id: string; disputed: boolean; corrected_answer?: string }
   | { active_convention: 'tail' | 'next_slot' }
   | { position: number }
@@ -97,6 +99,7 @@ export type SprintOverlay = {
   review_minutes: number
 }
 export type Workbench = Space & {
+  reading_only: boolean
   conflict: ConventionConflict | null
   study_mode: 'learn_then_test' | 'direct_test' | 'practice_one_by_one'
   coverage: Record<string, string[]>

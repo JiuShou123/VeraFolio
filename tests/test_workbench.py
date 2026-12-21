@@ -1033,3 +1033,124 @@ async def test_sprint_clock_survives_process_restart_and_ends_without_forced_sub
         assert restored["sprint_started_at"] == entered["sprint_started_at"]
         exited = (await http.patch(url, json={"end_sprint": True})).json()
         assert exited == quiz and exited["sprint_started_at"] is None
+
+
+async def test_scope_keeps_configured_units_and_chapters_after_restart(client, database_url):
+    coverage = {"微积分": ["极限", "导数"], "矩阵": ["特征向量"], "概率": []}
+    response = await client.post(
+        "/api/spaces", json={"subject": "数学一", "chapter": "极限", "coverage": coverage}
+    )
+    assert response.status_code == 201
+    space = response.json()
+    assert space["coverage"] == coverage
+    url = f"/api/spaces/{space['id']}"
+    coverage["概率"] = ["贝叶斯定理"]
+    edited = (await client.patch(url, json={"coverage": coverage})).json()
+    assert edited["coverage"] == coverage and edited["chapter"] == "极限"
+    restarted = create_app(database_url)
+    async with (
+        restarted.router.lifespan_context(restarted),
+        AsyncClient(transport=ASGITransport(app=restarted), base_url="http://test") as http,
+    ):
+        actual = (await http.get(url)).json()
+        assert list(actual["coverage"].items()) == list(coverage.items())
+        assert actual["diagram"] is None and not actual["questions"]
+        assert "数据结构" not in json.dumps(actual, ensure_ascii=False)
+
+
+@pytest.mark.parametrize(
+    "coverage",
+    [{}, {" ": ["极限"]}, {"讲义": ["极限", " "]}, {"讲义": ["导数"]}, {"讲义": ["极限", "极限"]}],
+)
+async def test_invalid_coverage_never_erases_active_chapter_or_other_units(client, coverage):
+    scope = {"subject": "数学一", "chapter": "极限"}
+    rejected = await client.post("/api/spaces", json={**scope, "coverage": coverage})
+    assert rejected.status_code == 422
+    created = (await client.post("/api/spaces", json=scope)).json()
+    url = f"/api/spaces/{created['id']}"
+    assert (await client.patch(url, json={"coverage": coverage})).status_code == 422
+    assert (await client.get(url)).json() == created
+
+
+async def test_reading_cards_use_only_in_scope_visible_pages_in_this_space(client):
+    space = (await client.post("/api/spaces", json={"subject": "数学一", "chapter": "导数"})).json()
+    url = f"/api/spaces/{space['id']}"
+    pages = {"name": "微积分讲义", "text": "导数\n导数是变化率\nf′(x) = 2x\n\n不参与复习\n\n求导法则"}
+    document = (await client.post(url + "/documents", json=pages)).json()
+    await client.patch(
+        url + "/documents/" + document["id"],
+        json={"chapter": "导数", "topics": ["变化率"], "excluded_pages": [2]},
+    )
+    await client.post(url + "/documents", json={"name": "积分", "text": "积分\n定积分"})
+    other = (await client.post("/api/spaces", json={"subject": "数学二", "chapter": "导数"})).json()
+    await client.post(
+        f"/api/spaces/{other['id']}/documents", json={"name": "私有资料", "text": "导数\n私有例题"}
+    )
+    state = (await client.get(url)).json()
+    assert [card["citation"]["page"] for card in state["cards"]] == [1, 3]
+    assert state["cards"][0]["formula"] == "f′(x) = 2x"
+    assert state["cards"][0]["citation"]["document_id"] == document["id"]
+    assert state["diagram"] is None and not state["questions"] and not state["draft"]
+    step = json.loads((await client.get(url + "/steps/0")).text.split("data: ")[1])
+    assert "变化率" in step
+    for absent in ["私有资料", "不参与复习", "定积分", "队列", "栈顶"]:
+        assert absent not in step + json.dumps(state, ensure_ascii=False)
+    expanded = await client.patch(url, json={"coverage": {"微积分": ["导数", "积分"]}})
+    assert len(expanded.json()["cards"]) == 3
+    moved = (await client.patch(url, json={"position": 2})).json()
+    assert moved["position"] == 2
+    await client.delete(url + "/documents/" + document["id"])
+    remaining = (await client.get(url)).json()
+    assert remaining["position"] == 0 and len(remaining["cards"]) == 1
+    assert "定积分" in remaining["cards"][0]["body"]
+
+
+async def test_review_sprint_uses_own_scope_and_restores_position_without_inventing_grades(client):
+    space = (await client.post("/api/spaces", json={"subject": "英语", "chapter": "时态"})).json()
+    url = f"/api/spaces/{space['id']}"
+    source = await client.post(
+        url + "/documents", json={"name": "语法笔记", "text": "时态\n现在时\n\n过去时\n\n将来时"}
+    )
+    original = (await client.patch(url, json={"position": 2})).json()
+    topics = [card["topic"] for card in original["cards"]]
+    request = {"minutes": 10, "estimates": dict.fromkeys(topics, 4), "focus": topics[1]}
+    preview = await client.post(url + "/sprint", json=request)
+    assert preview.status_code == 200
+    plan = preview.json()
+    assert [item["topic"] for item in plan["covered"]] == [topics[1], topics[0]]
+    assert [item["topic"] for item in plan["deferred"]] == [topics[2]]
+    assert all("待补题" in item["reason"] for item in plan["covered"])
+    assert (await client.get(url)).json() == original
+    active = (await client.patch(url, json={"start_sprint": request})).json()
+    assert active["sprint"] == plan and active["sprint_started_at"]
+    assert active["position"] == 0 and len(active["cards"]) == 2
+    assert "过去时" in active["cards"][0]["body"]
+    assert not active["practice"] and not active["result"] and not active["diagram"]
+    assert (await client.patch(url, json={"coverage": {"新范围": ["时态"]}})).status_code == 409
+    assert (await client.patch(url, json={"position": 2})).status_code == 422
+    await client.patch(url, json={"position": 1})
+    assert (await client.get(url)).json()["position"] == 1
+    assert (await client.patch(url, json={"end_sprint": True})).json() == original
+    await client.patch(url, json={"start_sprint": request})
+    await client.delete(url + "/documents/" + source.json()["id"])
+    after_delete = (await client.get(url)).json()
+    assert not after_delete["cards"] and "语法笔记" not in json.dumps(after_delete, ensure_ascii=False)
+    assert not (await client.patch(url, json={"end_sprint": True})).json()["sprint"]
+
+
+async def test_only_declared_cards_and_confirmed_feedback_offer_the_queue_diagram(client):
+    seed = (await client.get("/api/spaces")).json()[0]
+    lesson = (await client.get("/api/spaces/" + seed["id"])).json()
+    assert lesson["cards"][lesson["position"]]["diagram_type"] == "circular_queue"
+    assert lesson["diagram"]["path"] == [6, 7, 0]
+    url, quiz = await open_quiz(client)
+    assert quiz["diagram"] is None and all("diagram_type" not in q for q in quiz["questions"])
+    batch = {**quiz["draft"], "sheet": "A,B?,?,跳,D", "confirm_submission": True}
+    result = (await client.post(url + "/submissions", json=batch)).json()
+    types = [item.get("diagram_type") for item in result["feedback"]]
+    assert types == [None, None, None, None, "circular_queue"]
+    custom = (await client.post("/api/spaces", json={"subject": "408", "chapter": "栈与队列"})).json()
+    local_url = "/api/spaces/" + custom["id"]
+    await client.post(local_url + "/documents", json={"name": "自编", "text": "栈与队列\n队列长度"})
+    own = (await client.get(local_url)).json()
+    assert not own["cards"][0].get("diagram_type") and own["diagram"] is None
