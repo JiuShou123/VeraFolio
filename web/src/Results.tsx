@@ -202,11 +202,13 @@ export function Results({
         {attempts.map((attempt, i) => {
           const question = space.questions[i]
           const grade = feedback[i]
-          const previous = result.previous.filter((p) => p.attempt.question_id === question.id)
           const { topic } = attempt
           const records = result.retests.filter((r) => r.attempt.topic === topic)
           const evidence = summary.evidence[topic] ?? []
           const mastered = mastery[topic] === 'provisionally_mastered'
+          const previous = result.previous.filter(
+            (p) => p.attempt.question_id === attempt.question_id && p.attempt.topic === attempt.topic,
+          )
           return (
             <section className="review" key={attempt.question_id} id={attempt.question_id}>
               <h2>
