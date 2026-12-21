@@ -19,7 +19,8 @@ export function Practice({
   const [sheet, setSheet] = useState(card.sheet)
   const article = useRef<HTMLElement>(null)
   useEffect(() => {
-    article.current?.focus()
+    article.current?.focus({ preventScroll: true })
+    article.current?.scrollIntoView({ block: 'start' })
   }, [attempt?.batch_token])
   function pick(selection: string) {
     setSheet(selection)
