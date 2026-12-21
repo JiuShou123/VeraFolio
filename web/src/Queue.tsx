@@ -46,14 +46,16 @@ export function Queue() {
           有效下标
         </text>
         <text x="160" y="170" fontSize="23" fontWeight="700" fill="#174f43">
-          6 → 7 → 0
+          {path.join(' → ')}
         </text>
         <text x="160" y="197" fontSize="15" fill="#526b61">
-          队长 3
+          队长 {path.length}
         </text>
       </svg>
       <p role="status">
-        <strong>当前下标 {index}</strong>
+        <strong>
+          当前下标 {index} · 已计数 {step + 1} / {path.length}
+        </strong>
         {notes[step]}
       </p>
       <div className="controls">
