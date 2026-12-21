@@ -1,12 +1,31 @@
 # OpenMind
 
-进入首页即可阅读 408 数据结构「栈与队列」的四张讲解卡。先学后测在末卡确认后打开五道单选题，直接测则立即显示题目。可在学习空间旁点加号，创建其他学科和章节。每个空间分别保存学习模式和阅读卡位。
+OpenMind 是一个学科无关的自适应学习工作台，面向个人讲义、教材、论文与技术文档，支持 Web、Windows 与 Android 三端共用同一套客户端代码与后端服务。系统将资料检索、客观判分、掌握度推导与生成式讲解分离：程序负责确定性的状态计算与溯源边界，模型负责讲解、追问与变式出题。
 
-当前样例使用自编的《OpenMind 数据结构讲义》。新空间初始为空。测验已支持选项操作和题号跳转，暂未接入交卷、评分和草稿恢复。
+仓库自带一组轻量演示数据（计算机数据结构「栈与队列」样例），方便拉取代码后无需额外准备资料即可直接运行并验证完整链路；用户可随时新建任意学科的独立学习空间（`Space`）并导入自有文档。
 
-## 准备
+## 核心设计
 
-在仓库根目录使用 uv、Python 3.12、Node 24、pnpm 和运行中的 Docker。以下命令适用于 PowerShell。
+- **空间强隔离与混合检索（`KnowledgeVault`）**：每个学习空间独立管理资料、章节范围（`Scope`）、排除页（`ExcludedPage`）与作答历史。基于 PostgreSQL `pgvector`（`1024` 维）与 `jieba` 分词 `tsvector` 的单 SQL RRF 混合检索，在排序前强制执行空间隔离与排除页过滤，返回带页码的原文证据（`Citation`）；删除空间时级联清理正文、索引与记录。
+- **事件重放式掌握账本（`LearningLedger`）**：支持行内按钮点选与批量速填（如 `A, B?, ?, 跳, D`），保留空位对齐、拦截超长输入、按批次幂等交卷，并通过 IndexedDB 与服务端双端保留未交卷草稿。考点掌握状态（`MasteryState`）不存可变计数器，而是由有效作答、争议标记（`Dispute`）与空间生效约定（`ActiveConvention`）重放推导。
+- **可信边界与冲突处理**：同一空间的多份资料出现定义冲突时，系统自动挂起受影响考点的计分并并列展示双份原文，待用户选定生效约定后按历史记录重算；AI 生成的变式题须通过无网受限 Docker 验算沙箱核验后，方可进入计分复测队列。
+
+## 当前分支实现状态（`feat/p0-adaptive-workbench`）
+
+| 模块 | 当前状态 | 已验证能力 |
+|---|---|---|
+| 多空间工作台与讲解流（工单 01） | 已合入 | 任意学科独立空间创建与切换、学习模式切换、单步推导展开、桌面三栏（`1440 × 900`）与窄屏单栏（`360 × 800`）自适应布局 |
+| 批量答题、判分与重放账本（工单 02） | 已合入 | 批量答题卡空位对齐与超长拦截、幂等交卷、IndexedDB/服务端草稿恢复、事件重放掌握状态与补弱队列 |
+| 资料导入、排除页与混合检索（工单 04） | 已合入 | 文本型 PDF/正文导入、无文本层扫描页识别与补录、排除页硬过滤、带页码 RRF 检索与空间级联删除 |
+| 教材约定冲突与题目异议（工单 05） | 代码已合入，待收口核验 | 同空间定义冲突挂起计分、双原文对照选定生效约定、单题异议剥离与重算 |
+| 离线补弱变式与 10 分钟冲刺（工单 03） | 开发中 | 两步提示（`TwoStepHint`）、未见变式题独立复测与非破坏性限时冲刺视图 |
+| 无网 Docker 验算沙箱（工单 06） | 待开发 | Python/`SymPy` 受限容器确定性验算 AI 变式题 |
+| LangGraph 流式编排与评测集（工单 07） | 待开发 | Postgres Checkpointer 流式会话、空间级外发隐私授权（`OutboundConsent`）与自动化黄金评测套件 |
+| Tauri v2 跨端封装（工单 08） | 待开发 | Windows 与 Android 打包配置、后端地址配置与双视口全链路验收 |
+
+## 环境准备
+
+在仓库根目录准备 `uv`、Python 3.12、Node 24、`pnpm` 与运行中的 Docker。以下命令适用于 PowerShell：
 
 ```powershell
 uv sync --locked
@@ -15,20 +34,20 @@ pnpm --dir web install --frozen-lockfile
 
 ## 隔离验证
 
-已安装 Google Chrome 时可直接使用本机浏览器。若使用 Playwright 自带的 Chromium，先运行 `pnpm --dir web exec playwright install chromium --only-shell` 并省略下面的频道设置。
+本机已安装 Google Chrome 时可直接复用。若改用 Playwright 自带 Chromium，先执行 `pnpm --dir web exec playwright install chromium --only-shell`，并省略下面的 `PLAYWRIGHT_CHANNEL` 设置：
 
 ```powershell
 $env:PLAYWRIGHT_CHANNEL = 'chrome'
 uv run --locked scripts/check.py
 ```
 
-每次运行会创建独立的 `pgvector/pgvector:pg17` 容器，随机分配本地数据库、API 和 Web 端口，在退出时移除本次容器。不同工作树可并行执行。后端 HTTP 和 SSE 用例分别使用临时数据库。前端先执行 TypeScript 检查和 Vite 构建，再以 Playwright 访问构建产物和真实 API，覆盖 1440 × 900 与 360 × 800。布局截图保存在 `web/test-results/`。
+每次运行会启动独立的 `pgvector/pgvector:pg17` 容器，随机分配数据库、API 与 Web 端口，退出时自动移除容器，支持多工作树并行测试。后端 HTTP 与 SSE 用例使用独立临时库；前端依次执行 TypeScript 检查、Vite 构建与 Playwright 验证（覆盖 `1440 × 900` 与 `360 × 800`）。布局截图保存在 `web/test-results/`。
 
-单独运行可在命令末尾加 `backend` 或 `web`。测试启动器自动设置 `OPENMIND_TEST_DATABASE_URL`，不需要开发库凭据。
+单独验证后端或前端时，在命令末尾追加 `backend` 或 `web`。测试脚本自动注入 `OPENMIND_TEST_DATABASE_URL`，不依赖本地开发库凭据。
 
 ## 本地开发
 
-在本地设置独立的数据库密码，建议使用密码管理器生成仅含字母和数字的值，以便在连接地址中直接使用。相同工作树再次启动时应使用原密码。下面的开发库使用持久卷，和上述临时测试库分开。
+为开发库设置独立密码（建议使用仅含字母和数字的随机串，便于直接拼入连接地址）；同一工作树再次启动时沿用原密码。该开发库挂载持久卷，与测试临时库隔离：
 
 ```powershell
 $env:OPENMIND_DB_PASSWORD = Read-Host '本地数据库密码' -MaskInput
@@ -38,6 +57,13 @@ $env:OPENMIND_DATABASE_URL = "postgresql://openmind:${env:OPENMIND_DB_PASSWORD}@
 uv run --locked python -m openmind
 ```
 
-在另一终端运行 `pnpm --dir web dev` 后打开 [工作台](http://127.0.0.1:5173/)。[FastAPI 文档](http://127.0.0.1:8000/docs) 提供空间、模式、讲解卡和 SSE 接口。验证静态构建时，可依次使用 `pnpm --dir web build` 和 `pnpm --dir web exec vite preview`。
+在另一终端执行 `pnpm --dir web dev` 后，访问 [工作台](http://127.0.0.1:5173/)。[FastAPI 文档](http://127.0.0.1:8000/docs) 列出空间、资料、测验与 SSE 接口。验证静态构建时，可依次运行 `pnpm --dir web build` 与 `pnpm --dir web exec vite preview`。
 
-并行开发时，给每个工作树分配不同的 `COMPOSE_PROJECT_NAME` 和 `OPENMIND_DB_PORT`。两终端的 `OPENMIND_API_PORT` 需一致，默认值为 8000。前端的 `OPENMIND_WEB_PORT` 默认值为 5173。结束后关闭两个进程，再在原数据库终端执行 `docker compose down`，保留开发数据卷。
+多工作树并行开发时，为每个工作树分配不同的 `COMPOSE_PROJECT_NAME` 与 `OPENMIND_DB_PORT`。前后端终端的 `OPENMIND_API_PORT` 须保持一致（默认 `8000`），前端 `OPENMIND_WEB_PORT` 默认为 `5173`。结束开发后关闭前后端进程，并在原数据库终端运行 `docker compose down`（数据卷保持不变）。
+
+## 文档索引
+
+- 领域术语表：[GLOSSARY.md](GLOSSARY.md)
+- 架构决策记录：[ADR-0001](docs/adr/0001-vite-spa-and-tauri-over-nextjs-ssr.md)（React/Vite + Tauri 三端选型）、[ADR-0002](docs/adr/0002-postgres-hybrid-rag-over-llamaindex.md)（PostgreSQL 混合检索）、[ADR-0003](docs/adr/0003-event-replay-mastery-and-sandbox-verified-variants.md)（事件重放与沙箱核验）
+- 产品需求与验收基线（`R01–R10`、`T01–T08`）：[docs/product-requirements.md](docs/product-requirements.md)
+- 工程协作与测试接缝规范：[AGENTS.md](AGENTS.md)
