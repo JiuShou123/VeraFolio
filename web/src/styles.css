@@ -41,6 +41,7 @@ h1 { overflow-wrap: anywhere; }
 .settings p { margin-top: 12px; color: var(--muted); font-size: 14px; line-height: 1.7; }
 .mode { display: grid; grid-template-columns: 1fr 1fr; margin-top: 15px; padding: 4px; border-radius: 12px; background: #eef2ef; }
 .mode button { border: none; border-radius: 8px; padding-inline: 4px; }
+.mode button:last-child { grid-column: 1 / -1; }
 .mode [aria-pressed=true] { color: var(--green); background: white; box-shadow: 0 1px 4px #1e3c3024; }
 .outline-chapter { margin-top: 22px; padding-top: 22px; border-top: 1px solid var(--line); display: grid; gap: 7px; }
 .outline-chapter h2 { margin-bottom: 8px; }
@@ -77,6 +78,9 @@ button:disabled { opacity: .45; cursor: default; }
 .review .reading { margin: 0; border: 0; padding: 0; }
 .review summary { font-weight: 600; color: var(--green); cursor: pointer; padding: 10px 0; }
 .review .queue { padding: 10px; max-width: 360px; }
+.practice { display: grid; gap: 12px; line-height: 1.8; }
+.practice :is(h1, .detail, .reading, .question) { margin: 0; }
+.practice .detail strong { color: var(--green); }
 .question { margin-top: 28px; display: grid; gap: 8px; min-width: 0; scroll-margin-top: 20px; }
 .question legend { font-weight: 600; padding-bottom: 12px; line-height: 1.8; }
 .question label { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }

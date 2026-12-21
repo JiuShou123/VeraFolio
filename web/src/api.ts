@@ -11,20 +11,36 @@ export type Card = {
 export type Question = { id: string; prompt: string; options: string[] }
 export type DraftSubmission = { batch_token: string; sheet: string; revision: number }
 export type QueueDiagram = { path: number[]; rear: number; captions: string[]; notes: string[] }
+export type Attempt = {
+  batch_token: string
+  question_id: string
+  topic: string
+  choice: string | null
+  confidence: 'confident' | 'uncertain' | 'unknown' | 'self_skipped' | 'unanswered'
+  correct: boolean | null
+  hints_used: number
+  solution_viewed: boolean
+}
+type Feedback = { answer: string; explanation: string; citation: Citation }
+export type PracticeCard = Question & {
+  topic: string
+  round_token: string
+  batch_token: string
+  sheet: string
+  hints: string[]
+  attempt: Attempt | null
+  feedback: Feedback | null
+}
 export type BatchResult = {
-  attempts: {
-    batch_token: string
-    question_id: string
-    topic: string
-    choice: string | null
-    confidence: 'confident' | 'uncertain' | 'unknown' | 'self_skipped' | 'unanswered'
-    correct: boolean | null
-  }[]
-  feedback: { answer: string; explanation: string; citation: Citation }[]
+  attempts: Attempt[]
+  feedback: Feedback[]
+  missing_topics: string[]
+  retests: { prompt: string; options: string[]; attempt: Attempt; feedback: Feedback }[]
   summary: {
     counts: Record<string, number>
     mastery: Record<string, string>
     queue: string[]
+    evidence: Record<string, Attempt[]>
     retest: {
       total: number
       passed: number
@@ -42,8 +58,15 @@ export type Action =
   | { confirm_walkthrough: true }
   | { study_mode: Workbench['study_mode'] }
   | { restart_batch: string }
+  | { practice: string; round_token: string }
+  | { practice_token: string; hint: number }
+  | { practice_token: string; response: string }
+  | { practice_token: string; selection: string }
+  | { practice_token: string; reveal: true }
+  | { pause_practice: string }
+export type SprintItem = { topic: string; minutes: number; reason: string }
 export type Workbench = Space & {
-  study_mode: 'learn_then_test' | 'direct_test'
+  study_mode: 'learn_then_test' | 'direct_test' | 'practice_one_by_one'
   coverage: Record<string, string[]>
   position: number
   cards: Card[]
@@ -51,6 +74,8 @@ export type Workbench = Space & {
   questions: Question[]
   draft: DraftSubmission | null
   result: BatchResult | null
+  practice: PracticeCard | null
+  recommendations: SprintItem[]
 }
 
 export async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {

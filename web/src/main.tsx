@@ -20,6 +20,7 @@ import { Materials, Remove } from './Materials'
 import { Reading } from './Reading'
 import { Quiz } from './Quiz'
 import { Results } from './Results'
+import { Practice } from './Practice'
 import { Queue } from './Queue'
 import './styles.css'
 
@@ -35,6 +36,12 @@ const route = createRoute({
 })
 const router = createRouter({ routeTree: root.addChildren([route]) })
 
+const modes = {
+  learn_then_test: '先学后测',
+  direct_test: '直接测',
+  practice_one_by_one: '练一题看一题',
+}
+
 function Scope({ space }: { space: Workbench }) {
   return (
     <header>
@@ -46,7 +53,7 @@ function Scope({ space }: { space: Workbench }) {
         <div className="subject">
           <span>{space.subject}</span>
           <strong>{space.chapter}</strong>
-          <span className="badge">{space.study_mode === 'learn_then_test' ? '先学后测' : '直接测'}</span>
+          <span className="badge">{modes[space.study_mode]}</span>
         </div>
         {Object.keys(space.coverage).length > 1 && (
           <ul className="coverage" aria-label="学科覆盖范围">
@@ -147,18 +154,19 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
           学习模式
         </h2>
         <div className="mode" role="group" aria-label="学习模式">
-          {(['learn_then_test', 'direct_test'] as const).map((mode) => (
+          {(Object.keys(modes) as Workbench['study_mode'][]).map((mode) => (
             <button
               key={mode}
               aria-pressed={mode === space.study_mode}
               disabled={isPending}
               onClick={() => mutate({ study_mode: mode })}
             >
-              {mode === 'learn_then_test' ? '先学后测' : '直接测'}
+              {modes[mode]}
             </button>
           ))}
         </div>
-        <p>{space.study_mode === 'learn_then_test' ? '先读完讲解，再统一测验。' : '直接进入本章测验。'}</p>
+        <p>{space.study_mode === 'learn_then_test' ? '先读完讲解，再统一测验。' :
+          space.study_mode === 'direct_test' ? '直接进入本章测验。' : '每次只练一题，提交后核对解析。'}</p>
         {card && (
           <nav className="outline-chapter" aria-label="本章目录">
             <h2>
@@ -190,6 +198,22 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
       </aside>
       {space.result ? (
         <Results space={space} result={space.result} pending={isPending} study={mutate} />
+      ) : space.practice ? (
+        <>
+          <Practice key={space.practice.batch_token} card={space.practice} space={space}
+            pending={isPending} study={mutate} />
+          <nav className="panel question-index" aria-label="单题练习">
+            <h2>本章练习</h2>
+            {space.recommendations.map(({ topic, minutes, reason }) => (
+              <button className="grid gap-1" key={topic} disabled={isPending}
+                aria-label={'练习 · ' + topic}
+                onClick={() => mutate({ practice: topic, round_token: space.practice!.round_token })}>
+                <span>{topic} · {minutes} 分钟</span>
+                <small>{reason}</small>
+              </button>
+            ))}
+          </nav>
+        </>
       ) : space.draft ? (
         <Quiz
           key={space.draft.batch_token}

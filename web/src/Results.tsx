@@ -1,8 +1,9 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import type { Action, BatchResult, Workbench } from './api'
 import { localDraft } from './drafts'
 import { Queue } from './Queue'
 import { Reading } from './Reading'
+import { Practice } from './Practice'
 
 const states: Record<string, string> = {
   unverified: '未验证',
@@ -32,10 +33,13 @@ export function Results({
   study: (action: Action) => void
 }) {
   const { attempts, summary, feedback } = result
+  const card = space.practice
+  const summaryRef = useRef<HTMLElement>(null)
   const { counts, queue, mastery, retest } = summary
   const { right = 0, wrong = 0, unknown = 0, self_skipped = 0, unanswered = 0 } = counts
   useEffect(() => {
     void localDraft(space.id, null).catch(() => {})
+    if (!card) summaryRef.current?.focus()
   }, [space.id])
   return (
     <>
@@ -43,7 +47,7 @@ export function Results({
         className="panel question-index summary"
         aria-label="交卷摘要"
         tabIndex={-1}
-        ref={(el) => el?.focus()}
+        ref={summaryRef}
       >
         <h2>交卷摘要</h2>
         <strong>
@@ -56,6 +60,12 @@ export function Results({
         {!queue.length && <p>本轮暂无待补项</p>}
         {queue.map((topic) => {
           const index = attempts.findIndex((a) => a.topic === topic)
+          if (card) return (
+            <button key={topic} disabled={pending || result.missing_topics.includes(topic)}
+              onClick={() => study({ practice: topic, round_token: card.round_token })}>
+              {topic} · {result.missing_topics.includes(topic) ? '待补题' : states[mastery[topic]]}
+            </button>
+          )
           return (
             <a key={topic} href={'#' + attempts[index].question_id}>
               <span>
@@ -71,6 +81,7 @@ export function Results({
             <strong>
               独立通过 {retest.passed}/{retest.total}
             </strong>
+            <p>首道新题 · 复测题供给 {retest.total - retest.missing}/{retest.total}</p>
             <p>
               未开始 {retest.not_started} · 辅助完成 {retest.assisted} · 缺题 {retest.missing} · 放弃{' '}
               {retest.abandoned} · 未通过 {retest.failed}
@@ -84,6 +95,9 @@ export function Results({
         </button>
         <p>重做原题不会增加独立正确记录。</p>
       </section>
+      {card ? (
+        <Practice key={card.batch_token} card={card} space={space} study={study} pending={pending} />
+      ) : (
       <article className="panel" aria-label="学习区">
         <div className="flex items-center justify-between gap-2">
           <div className="eyebrow">自编样题 · 已交卷</div>
@@ -95,6 +109,10 @@ export function Results({
         {attempts.map((attempt, i) => {
           const question = space.questions[i]
           const { answer, explanation } = feedback[i]
+          const { topic } = attempt
+          const records = result.retests.filter((r) => r.attempt.topic === topic)
+          const evidence = summary.evidence[topic] ?? []
+          const mastered = mastery[topic] === 'provisionally_mastered'
           const option = (key: string) => key + ' · ' + question.options['ABCD'.indexOf(key)]
           return (
             <section className="review" key={attempt.question_id} id={attempt.question_id}>
@@ -116,10 +134,36 @@ export function Results({
                 </details>
               )}
               <Reading citation={feedback[i].citation} />
+              {records.length > 0 && (
+                <details>
+                  <summary>{mastered ? '展开两次独立正确记录' : '查看复测记录'}</summary>
+                  <section aria-label={mastered ? '掌握证据' : '复测记录'}>
+                    {records.map(({ attempt: a, prompt, options }) => {
+                      const independent = evidence.some((e) => e.batch_token === a.batch_token)
+                      if (mastered && !independent) return null
+                      return (
+                        <div className="detail" key={a.batch_token}>
+                          <p>{prompt}</p>
+                          <strong>{a.solution_viewed ? '已看解析' : independent ? '首次独立答对' : outcome(a)}</strong>
+                          {a.choice && <p>你的选择 {a.choice} · {options['ABCD'.indexOf(a.choice)]} · 提示 {a.hints_used} 次</p>}
+                        </div>
+                      )
+                    })}
+                  </section>
+                </details>
+              )}
+              {(queue.includes(topic) || (records.length > 0 && mastery[topic] === 'verified_once')) &&
+                (result.missing_topics.includes(topic) ? <p>待补题 · 暂无未见过的已核验变式。</p> : (
+                  <button className="primary" disabled={pending}
+                    onClick={() => study({ practice: topic, round_token: attempt.batch_token })}>
+                    补弱 · {topic}
+                  </button>
+                ))}
             </section>
           )
         })}
       </article>
+      )}
     </>
   )
 }
