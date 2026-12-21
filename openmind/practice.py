@@ -23,6 +23,7 @@ Minutes = Annotated[int, Field(strict=True, ge=1, le=1440)]
 
 class SprintRequest(BaseModel, extra="forbid"):
     minutes: Minutes | None = None
+    brief: StrictBool = False
     important: set[str] = set()
     focus: str | None = None
     estimates: dict[str, Minutes] = {}
@@ -55,6 +56,7 @@ async def preview_sprint(db, state, request):
         ESTIMATES | request.estimates,
         summary,
         minutes=request.minutes,
+        brief=request.brief,
         focus=request.focus,
         important=request.important,
         missing=ESTIMATES.keys() - pool.keys(),

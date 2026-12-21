@@ -64,7 +64,23 @@ export type Action =
   | { practice_token: string; selection: string }
   | { practice_token: string; reveal: true }
   | { pause_practice: string }
+  | { start_sprint: SprintRequest }
+  | { end_sprint: true }
 export type SprintItem = { topic: string; minutes: number; reason: string }
+export type SprintRequest = {
+  minutes: number | null
+  brief?: boolean
+  focus?: string
+  important?: string[]
+  estimates?: Record<string, number>
+}
+export type SprintOverlay = {
+  brief: boolean
+  minutes: number | null
+  covered: SprintItem[]
+  deferred: SprintItem[]
+  review_minutes: number
+}
 export type Workbench = Space & {
   study_mode: 'learn_then_test' | 'direct_test' | 'practice_one_by_one'
   coverage: Record<string, string[]>
@@ -76,6 +92,8 @@ export type Workbench = Space & {
   result: BatchResult | null
   practice: PracticeCard | null
   recommendations: SprintItem[]
+  sprint: SprintOverlay | null
+  sprint_done: string[]
 }
 
 export async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {

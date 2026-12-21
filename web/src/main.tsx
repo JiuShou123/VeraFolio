@@ -21,6 +21,7 @@ import { Reading } from './Reading'
 import { Quiz } from './Quiz'
 import { Results } from './Results'
 import { Practice } from './Practice'
+import { Sprint } from './Sprint'
 import { Queue } from './Queue'
 import './styles.css'
 
@@ -54,6 +55,7 @@ function Scope({ space }: { space: Workbench }) {
           <span>{space.subject}</span>
           <strong>{space.chapter}</strong>
           <span className="badge">{modes[space.study_mode]}</span>
+          {space.sprint && <span className="badge">{space.sprint.brief ? '单卡' : space.sprint.minutes ? space.sprint.minutes + ' 分钟' : '冲刺'}</span>}
         </div>
         {Object.keys(space.coverage).length > 1 && (
           <ul className="coverage" aria-label="学科覆盖范围">
@@ -149,6 +151,14 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
     <>
       <aside className="panel settings" aria-label="学习设置">
         <SpacePicker id={space.id} catalog={catalog} />
+        {space.sprint ? (
+          <section className="sprint">
+            <strong>{space.sprint.brief ? '单卡练习' : space.sprint.minutes ? '冲刺中 · ' + space.sprint.minutes + ' 分钟' : '按优先级冲刺'}</strong>
+            <p>原进度已保留，时间到后不会自动交卷。</p>
+            <button disabled={isPending} onClick={() => mutate({ end_sprint: true })}>退出冲刺</button>
+          </section>
+        ) : (
+          <>
         <h2>
           <SlidersHorizontal aria-hidden />
           学习模式
@@ -167,6 +177,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
         </div>
         <p>{space.study_mode === 'learn_then_test' ? '先读完讲解，再统一测验。' :
           space.study_mode === 'direct_test' ? '直接进入本章测验。' : '每次只练一题，提交后核对解析。'}</p>
+        {Object.keys(space.coverage).length > 1 && <Sprint space={space} study={mutate} pending={isPending} />}
         {card && (
           <nav className="outline-chapter" aria-label="本章目录">
             <h2>
@@ -186,6 +197,8 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
             ))}
           </nav>
         )}
+          </>
+        )}
         <Remove
           type="空间"
           name={space.subject + ' · ' + space.chapter}
@@ -196,22 +209,27 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
           }}
         />
       </aside>
-      {space.result ? (
+      {space.result && !space.sprint ? (
         <Results space={space} result={space.result} pending={isPending} study={mutate} />
       ) : space.practice ? (
         <>
           <Practice key={space.practice.batch_token} card={space.practice} space={space}
             pending={isPending} study={mutate} />
           <nav className="panel question-index" aria-label="单题练习">
-            <h2>本章练习</h2>
-            {space.recommendations.map(({ topic, minutes, reason }) => (
-              <button className="grid gap-1" key={topic} disabled={isPending}
+            <h2>{space.sprint ? '冲刺队列' : '本章练习'}</h2>
+            {(space.sprint?.covered ?? space.recommendations).map(({ topic, minutes, reason }) => (
+              <button className="flex-col" key={topic} disabled={isPending || space.sprint_done.includes(topic)}
                 aria-label={'练习 · ' + topic}
                 onClick={() => mutate({ practice: topic, round_token: space.practice!.round_token })}>
                 <span>{topic} · {minutes} 分钟</span>
-                <small>{reason}</small>
+                <small>{space.sprint_done.includes(topic) ? '已记录' : reason}</small>
               </button>
             ))}
+            {space.sprint && <>
+              {space.sprint.review_minutes > 0 && <p>留 {space.sprint.review_minutes} 分钟复盘。</p>}
+              <h3>本轮未覆盖</h3>
+              {space.sprint.deferred.map(({ topic, reason }) => <p key={topic}>{topic} · {reason}</p>)}
+            </>}
           </nav>
         </>
       ) : space.draft ? (
@@ -301,7 +319,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
         </article>
       )}
       {error && <p role="alert">{error.message}</p>}
-      {space.diagram && <Queue {...space.diagram} />}
+      {space.diagram && !space.sprint && <Queue {...space.diagram} />}
     </>
   )
 }

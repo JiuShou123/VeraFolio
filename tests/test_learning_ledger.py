@@ -281,3 +281,16 @@ def test_sprint_can_use_a_short_budget_for_one_complete_retest_but_never_overrun
     assert tight.review_minutes == 0
     tiny = ledger.plan_sprint(estimates, summary, minutes=1)
     assert tiny.covered == [] and len(tiny.deferred) == 2 and tiny.review_minutes == 0
+
+
+def test_low_burden_sprint_keeps_one_complete_item_and_defers_the_rest():
+    plan = ledger.plan_sprint(
+        {"栈的先进后出": 3, "共享栈": 3, "循环队列判空": 3},
+        ledger.replay([], uuid4()),
+        minutes=None,
+        brief=True,
+        focus="共享栈",
+    )
+    assert [item.topic for item in plan.covered] == ["共享栈"]
+    assert [item.topic for item in plan.deferred] == ["栈的先进后出", "循环队列判空"]
+    assert plan.deferred[0].reason == "单卡暂缓" and plan.review_minutes == 0

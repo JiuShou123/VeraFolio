@@ -24,7 +24,9 @@ export function Practice({
   const state = result?.summary.mastery[topic]
   const mastered = state === 'provisionally_mastered'
   const available = space.recommendations.map((item) => item.topic)
-  const next = available.find((candidate) => candidate !== topic && (!result || result.summary.queue.includes(candidate)))
+  const next = space.sprint ? space.sprint.covered.find((item) =>
+    item.topic !== topic && !space.sprint_done.includes(item.topic))?.topic :
+    available.find((candidate) => candidate !== topic && (!result || result.summary.queue.includes(candidate)))
   const skipped = attempt?.confidence === 'self_skipped'
   const uncertain = sheet.length === 2 && sheet.endsWith('?')
   return (
@@ -45,7 +47,7 @@ export function Practice({
             <p>{feedback.explanation}</p>
           </div>
           <Reading citation={feedback.citation} />
-          {!mastered && !skipped && (!available.includes(topic) ?
+          {!space.sprint && !mastered && !skipped && (!available.includes(topic) ?
             <p>待补题 · 暂无未见过的已核验变式。</p> :
             <button className="primary" disabled={pending}
               onClick={() => study({ practice: topic, round_token: card.round_token })}>
@@ -92,7 +94,7 @@ export function Practice({
       )}
       {next && <button disabled={pending}
         onClick={() => study({ practice: next, round_token: card.round_token })}>换一个</button>}
-      {result && <button disabled={pending} onClick={() => study({ pause_practice: practice_token })}>
+      {result && !space.sprint && <button disabled={pending} onClick={() => study({ pause_practice: practice_token })}>
         回到逐题回顾
       </button>}
     </section>

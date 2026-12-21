@@ -42,6 +42,16 @@ h1 { overflow-wrap: anywhere; }
 .mode { display: grid; grid-template-columns: 1fr 1fr; margin-top: 15px; padding: 4px; border-radius: 12px; background: #eef2ef; }
 .mode button { border: none; border-radius: 8px; padding-inline: 4px; }
 .mode button:last-child { grid-column: 1 / -1; }
+.sprint, .sprint-plan { display: grid; gap: 10px; margin-top: 12px; font-size: 14px; }
+.sprint-plan { background: #f3f7f4; padding: 14px; border-radius: 12px; }
+.sprint-plan > strong { color: var(--green); }
+.settings .sprint p { margin: 0; }
+.sprint-actions, .sprint form { display: grid; gap: 8px; }
+.sprint summary { cursor: pointer; color: var(--green); font-weight: 600; padding-block: 12px; }
+.sprint select, .sprint input[type=number] { width: 100%; border: 1px solid #cbd9d3; background: white; border-radius: 8px; min-height: 44px; padding: 4px; }
+.sprint input[type=number] { width: 52px; }
+.sprint form label { padding: 4px 0; }
+.sprint input[type=checkbox] { accent-color: var(--green); }
 .mode [aria-pressed=true] { color: var(--green); background: white; box-shadow: 0 1px 4px #1e3c3024; }
 .outline-chapter { margin-top: 22px; padding-top: 22px; border-top: 1px solid var(--line); display: grid; gap: 7px; }
 .outline-chapter h2 { margin-bottom: 8px; }
@@ -133,6 +143,7 @@ article p { font-size: 17px; line-height: 1.95; }
   .coverage { width: 100%; }
 }
 @media (max-width: 640px) {
+  .sprint-actions { grid-template-columns: 1fr 1fr; }
   .scope, .workbench { width: calc(100% - 24px); }
   .brand { font-size: 0; gap: 0; }
   .brand svg { width: 32px; height: 32px; }

@@ -194,6 +194,7 @@ class SprintOverlay:
     deferred: list[SprintItem]
     review_minutes: int
     minutes: int | None
+    brief: bool
 
 
 def plan_sprint(
@@ -202,6 +203,7 @@ def plan_sprint(
     *,
     minutes: int | None,
     focus: str | None = None,
+    brief: bool = False,
     important: AbstractSet[str] = frozenset(),
     missing: AbstractSet[str] = frozenset(),
 ) -> SprintOverlay:
@@ -231,6 +233,8 @@ def plan_sprint(
             deferred.append(SprintItem(topic, cost, "本轮跳过"))
         elif topic in missing:
             deferred.append(SprintItem(topic, cost, "待补题"))
+        elif brief and covered:
+            deferred.append(SprintItem(topic, cost, "单卡暂缓"))
         elif left is not None and cost + (2 if covered else 0) > left:
             deferred.append(SprintItem(topic, cost, "时间不足"))
         else:
@@ -239,5 +243,5 @@ def plan_sprint(
             if left is not None:
                 left -= cost
     return SprintOverlay(
-        covered, deferred, 2 if covered and left is not None and left >= 2 else 0, minutes
+        covered, deferred, 2 if covered and left is not None and left >= 2 else 0, minutes, brief
     )

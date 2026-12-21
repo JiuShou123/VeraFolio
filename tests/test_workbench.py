@@ -702,3 +702,21 @@ async def test_single_practice_recommendations_include_reasons_minutes_and_round
     wrong = {"practice_token": nxt["batch_token"], "response": "A"}
     plan = (await client.patch(url, json=wrong)).json()["recommendations"]
     assert plan[0]["topic"] == "共享栈" and "答错" in plan[0]["reason"]
+
+
+async def test_one_card_sprint_is_scoped_to_available_materials_and_restores_reading_position(client):
+    sample = (await client.get("/api/spaces")).json()[0]["id"]
+    url = f"/api/spaces/{sample}"
+    reading = (await client.patch(url, json={"position": 2})).json()
+    options = {"brief": True, "important": ["共享栈"], "estimates": {"共享栈": 6}}
+    plan = (await client.post(url + "/sprint", json=options)).json()
+    assert plan["brief"] and plan["minutes"] is None
+    assert plan["covered"] == [{"topic": "共享栈", "minutes": 6, "reason": "重要 · 尚未验证"}]
+    entered = (await client.patch(url, json={"start_sprint": options})).json()
+    assert entered["sprint"] == plan and entered["practice"]["topic"] == "共享栈"
+    assert (await client.patch(url, json={"end_sprint": True})).json() == reading
+    other = (await client.post("/api/spaces", json={"subject": "数学一", "chapter": "极限"})).json()
+    path = f"/api/spaces/{other['id']}"
+    assert (await client.post(path + "/sprint", json=options)).status_code == 409
+    assert (await client.patch(path, json={"start_sprint": options})).status_code == 409
+    assert (await client.get(path)).json() == other
