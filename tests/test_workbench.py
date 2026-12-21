@@ -4,6 +4,7 @@ import json
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from openmind.curated import QUESTIONS
 from openmind.main import create_app
 
 
@@ -189,6 +190,117 @@ async def import_conflict(client, url):
         response = await client.post(url + "/documents", json={"name": name, "text": text})
         assert response.status_code == 201
     return response.json()["id"]
+
+
+async def old_quiz(client, monkeypatch):
+    # The original 408 set had no valid tail-element option for either condition.
+    with monkeypatch.context() as pool:
+        pool.setitem(
+            QUESTIONS[1], "options", ["rear = 0", "front = rear", "front = 0", "rear = front + 1"]
+        )
+        pool.setitem(
+            QUESTIONS[2],
+            "options",
+            [
+                "front = rear",
+                "rear = N − 1",
+                "(front + 1) mod N = rear",
+                "(rear + 1) mod N = front",
+            ],
+        )
+        return await open_quiz(client)
+
+
+async def test_upgraded_408_results_do_not_credit_new_answers_to_old_distractors(
+    client, monkeypatch
+):
+    url, old = await old_quiz(client, monkeypatch)
+    batch = {**old["draft"], "sheet": "A,D,B,C,C", "confirm_submission": True}
+    initial = (await client.post(url + "/submissions", json=batch)).json()
+    assert initial["summary"]["counts"] == {"right": 2, "wrong": 3}
+    await client.patch(url, json={"study_mode": "learn_then_test"})
+    await import_conflict(client, url)
+    _, paused = await open_quiz(client)
+    assert paused["result"]["summary"]["counts"] == {"right": 2}
+    tail = (await client.patch(url, json={"active_convention": "tail"})).json()
+    result = tail["result"]
+    assert result["summary"]["counts"] == {"right": 3}
+    assert result["summary"]["queue"] == []
+    assert result["summary"]["mastery"]["循环队列判空"] == "conflict_suspended"
+    assert result["summary"]["mastery"]["循环队列判满"] == "conflict_suspended"
+    assert result["feedback"][1:3] == [None, None]
+    assert result["attempts"] == initial["attempts"]
+    assert tail["questions"][1]["options"][3] == "rear = front + 1"
+    assert tail["questions"][2]["options"][1] == "rear = N − 1"
+    changed = (await client.patch(url, json={"active_convention": "next_slot"})).json()
+    assert changed["result"]["summary"] == initial["summary"]
+
+
+async def test_old_draft_keeps_original_options_and_no_initial_grade_for_missing_keys(
+    client, monkeypatch
+):
+    url, old = await old_quiz(client, monkeypatch)
+    draft = {**old["draft"], "sheet": "A,D,B,C,C"}
+    saved = (await client.put(url + "/draft", json=draft)).json()
+    await client.patch(url, json={"study_mode": "learn_then_test"})
+    await import_conflict(client, url)
+    await client.patch(url, json={"active_convention": "tail"})
+    _, restored = await open_quiz(client)
+    assert restored["draft"] == saved
+    assert restored["questions"][1]["options"][3] == "rear = front + 1"
+    assert restored["questions"][2]["options"][1] == "rear = N − 1"
+    batch = {**saved, "confirm_submission": True}
+    result = (await client.post(url + "/submissions", json=batch)).json()
+    assert [a["correct"] for a in result["attempts"]] == [True, None, None, True, True]
+    assert result["summary"]["counts"] == {"right": 3}
+    assert (await client.post(url + "/submissions", json=batch)).json() == result
+
+
+async def test_after_restarting_legacy_history_uses_its_own_prompt_options_and_key(
+    client, monkeypatch
+):
+    url, old = await old_quiz(client, monkeypatch)
+    batch = {**old["draft"], "sheet": "A,D,B,C,C", "confirm_submission": True}
+    initial = (await client.post(url + "/submissions", json=batch)).json()
+    await client.patch(url, json={"study_mode": "learn_then_test"})
+    await import_conflict(client, url)
+    await client.patch(url, json={"active_convention": "tail"})
+    await open_quiz(client)
+    restarted = (await client.patch(url, json={"restart_batch": batch["batch_token"]})).json()
+    repeat = {**batch, "batch_token": restarted["draft"]["batch_token"], "sheet": "A,跳,跳,C,C"}
+    result = (await client.post(url + "/submissions", json=repeat)).json()
+    assert result["summary"]["mastery"]["循环队列判空"] == "conflict_suspended"
+    assert result["summary"]["mastery"]["循环队列判满"] == "conflict_suspended"
+    empty, full = result["previous"][1:3]
+    assert empty["attempt"] == initial["attempts"][1]
+    assert full["attempt"] == initial["attempts"][2]
+    assert empty["feedback"] is None and full["feedback"] is None
+    assert empty["options"][3] == "rear = front + 1"
+    assert full["options"][1] == "rear = N − 1"
+    assert empty["prompt"] == old["questions"][1]["prompt"]
+    assert restarted["questions"][1]["options"][3] == "(rear + 1) mod N = front"
+    assert restarted["questions"][2]["options"][1] == "(rear + 2) mod N = front"
+    restored = (await client.patch(url, json={"active_convention": "next_slot"})).json()["result"]
+    assert restored["previous"][1]["feedback"]["correct"] is False
+    assert restored["previous"][2]["feedback"]["correct"] is False
+    assert restored["summary"]["mastery"]["循环队列判空"] == "needs_remediation"
+
+
+async def test_corrections_from_an_old_option_set_do_not_relabel_a_new_option(client, monkeypatch):
+    url, old = await old_quiz(client, monkeypatch)
+    batch = {**old["draft"], "sheet": "A,D,B,C,C", "confirm_submission": True}
+    await client.post(url + "/submissions", json=batch)
+    dispute = {"batch_token": batch["batch_token"], "question_id": "queue-empty", "disputed": True}
+    await client.patch(url, json=dispute)
+    corrected = {**dispute, "disputed": False, "corrected_answer": "D"}
+    assert (await client.patch(url, json=corrected)).json()["result"]["feedback"][1]["correct"]
+    restarted = (await client.patch(url, json={"restart_batch": batch["batch_token"]})).json()
+    repeat = {**batch, "batch_token": restarted["draft"]["batch_token"]}
+    result = (await client.post(url + "/submissions", json=repeat)).json()
+    assert result["previous"][1]["feedback"]["corrections"] == ["B", "D"]
+    assert result["feedback"][1]["corrections"] == []
+    assert result["feedback"][1]["answer"] == "B"
+    assert result["attempts"][1]["correct"] is False
 
 
 async def test_t05_conflict_withholds_grades_and_sources_until_the_proper_stage(client):

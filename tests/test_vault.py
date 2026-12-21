@@ -104,6 +104,21 @@ async def test_only_explicit_rear_definitions_form_conflicts_even_in_long_or_wra
     assert conflict.next_slot.passage in conflict.next_slot.page_text
 
 
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "约定数组长度为 8，留一个空位，front 指向队头，rear 指向下次写入位置。",
+        "rear 指向下一个空位.",
+    ],
+)
+async def test_rear_definitions_accept_the_sample_wording_and_ascii_period(vault, definition):
+    await vault.ingest(CURATED_ID, "甲", "rear 指向队尾元素。")
+    await vault.ingest(CURATED_ID, "乙", definition)
+    conflict = await vault.convention_conflict(CURATED_ID)
+    assert conflict is not None and conflict.active is None
+    assert conflict.next_slot.passage == definition
+
+
 async def test_excluding_or_deleting_a_conflict_source_revokes_its_choice_and_citations(vault):
     await vault.ingest(CURATED_ID, "笔记", "rear 指向下一写入位")
     scan = await vault.ingest(CURATED_ID, "教材", lecture_pdf())
