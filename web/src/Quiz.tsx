@@ -30,6 +30,7 @@ export function Quiz({ space, pending, back }: { space: Workbench; pending: bool
   const syncing = useRef(Promise.resolve())
   const version = useRef(0)
   const [previous, setPrevious] = useState<string>()
+  const [conflict, setConflict] = useState(false)
   const [confirmed, setConfirmed] = useState(false)
   const client = useQueryClient()
   const submit = useMutation({
@@ -52,6 +53,7 @@ export function Quiz({ space, pending, back }: { space: Workbench; pending: bool
       .then(async (local) => {
         const draft = local?.space.draft
         if (local?.pending && draft?.batch_token === saved.current.batch_token) {
+          setConflict(draft.revision < saved.current.revision && saved.current.sheet !== draft.sheet)
           setSheet(draft.sheet)
           setStatus('尚未保存')
         } else {
@@ -59,7 +61,7 @@ export function Quiz({ space, pending, back }: { space: Workbench; pending: bool
           setStatus('已保存')
         }
       })
-      .catch(() => setStatus('尚未保存'))
+      .catch(() => setStatus('尚未保存，本机存储不可用。请保留页面并重试。'))
   }, [space.id])
   const tokens = sheet.split(/\r\n|[,，\r\n]/)
   const answers = questions.map((q, i) => preview(q, tokens[i]))
@@ -73,6 +75,7 @@ export function Quiz({ space, pending, back }: { space: Workbench; pending: bool
         : ''
 
   function edit(value: string, undo = false) {
+    setConflict(false)
     setPrevious(undo ? undefined : sheet)
     setSheet(value)
     setConfirmed(false)
@@ -98,8 +101,10 @@ export function Quiz({ space, pending, back }: { space: Workbench; pending: bool
           if (version.current === editNumber) setStatus('已保存')
         }
       })
-      .catch(() => {
-        if (version.current === editNumber) setStatus('尚未保存')
+      .catch((error) => {
+        if (version.current !== editNumber) return
+        const reason = error instanceof TypeError ? '请检查网络连接。' : error.message
+        setStatus('尚未保存，' + reason)
       })
   }
 
@@ -127,14 +132,24 @@ export function Quiz({ space, pending, back }: { space: Workbench; pending: bool
         <label htmlFor="sheet">批量作答</label>
         <textarea
           id="sheet"
-          disabled={submit.isPending}
+          disabled={submit.isPending || conflict}
           value={sheet}
           maxLength={2048}
           rows={2}
           onChange={(e) => edit(e.target.value)}
         />
         <p role="status">{status}</p>
-        {status === '尚未保存' && <button onClick={() => edit(sheet)}>重试保存</button>}
+        {conflict ? (
+          <>
+            <p role="alert" className="whitespace-pre-wrap wrap-anywhere">
+              另一设备已更新，已同步答案为 {saved.current.sheet || '全空'}。请核对后选择。
+            </p>
+            <button onClick={() => edit(saved.current.sheet)}>采用已同步答案</button>
+            <button onClick={() => edit(sheet)}>保留本机答案并同步</button>
+          </>
+        ) : (
+          status.startsWith('尚未保存') && <button onClick={() => edit(sheet)}>重试保存</button>
+        )}
         <p>用逗号或换行分隔。选项后加 ? 表示不确定，单写 ? 表示不会，跳表示跳过。</p>
         <h3>作答预览 · 点击题号定位</h3>
         {questions.map(({ id }, i) => (
@@ -160,7 +175,7 @@ export function Quiz({ space, pending, back }: { space: Workbench; pending: bool
         <button
           className="primary"
           onClick={() => submit.mutate()}
-          disabled={pending || submit.isPending || !!error || (blanks && !confirmed)}
+          disabled={pending || submit.isPending || conflict || !!error || (blanks && !confirmed)}
         >
           {submit.isPending ? '正在交卷…' : '确认交卷'}
         </button>
@@ -176,7 +191,7 @@ export function Quiz({ space, pending, back }: { space: Workbench; pending: bool
         {questions.map((question, index) => (
           <fieldset
             className="question"
-            disabled={submit.isPending}
+            disabled={submit.isPending || conflict}
             key={question.id}
             id={question.id}
             tabIndex={-1}

@@ -356,3 +356,16 @@ async def test_worked_queue_path_only_available_in_the_lesson_or_confirmed_feedb
     batch = {**quiz["draft"], "sheet": "A,B?,?,跳,D", "confirm_submission": True}
     result = (await client.post(url + "/submissions", json=batch)).json()
     assert result["diagram"] == lesson["diagram"]
+
+
+async def test_deleted_space_rejects_replayed_batches_and_late_draft_saves(client):
+    url, quiz = await open_quiz(client)
+    saved = (
+        await client.put(url + "/draft", json={**quiz["draft"], "sheet": "A,B?,?,跳,D"})
+    ).json()
+    batch = {**saved, "confirm_submission": True}
+    assert (await client.post(url + "/submissions", json=batch)).status_code == 200
+    assert (await client.delete(url)).status_code == 204
+    assert (await client.get(url)).status_code == 404
+    assert (await client.put(url + "/draft", json=saved)).status_code == 404
+    assert (await client.post(url + "/submissions", json=batch)).status_code == 404

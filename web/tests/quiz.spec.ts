@@ -1,5 +1,86 @@
 import { expect, test } from '@playwright/test'
 
+test('an older offline draft cannot overwrite another device without an explicit choice', async ({
+  page,
+  browser,
+}) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '直接测' }).click()
+  const input = page.getByRole('textbox', { name: '批量作答' })
+  await input.fill('B,A')
+  await expect(page.getByRole('status')).toContainText('已保存')
+  await page.route('**/draft', (route) => route.abort('internetdisconnected'))
+  await input.fill('D,B,C,跳,D')
+  await expect(page.getByRole('status')).toContainText('尚未保存')
+  const other = await browser.newPage({ viewport: page.viewportSize()! })
+  try {
+    await other.goto(page.url())
+    await other.getByRole('textbox', { name: '批量作答' }).fill('A,?,跳,?,C')
+    await expect(other.getByRole('status')).toContainText('已保存')
+    await page.unroute('**/draft')
+    await page.reload()
+    await expect(input).toHaveValue('D,B,C,跳,D')
+    await expect(page.getByRole('alert')).toContainText('A,?,跳,?,C')
+    await expect(page.getByRole('button', { name: '确认交卷' })).toBeDisabled()
+    await page.getByRole('button', { name: '采用已同步答案' }).click()
+    await expect(input).toHaveValue('A,?,跳,?,C')
+    await expect(page.getByRole('status')).toContainText('已保存')
+  } finally {
+    await other.close()
+  }
+  await page.getByRole('button', { name: '回到讲解' }).click()
+  await expect(page.getByRole('figure')).toBeVisible()
+})
+
+test('denied storage explains the failure, preserves edits and allows an explicit save retry', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const original = indexedDB.open.bind(indexedDB)
+    let blocked = true
+    Object.defineProperty(indexedDB, 'open', {
+      value: (...args: Parameters<typeof indexedDB.open>) => {
+        if (blocked) throw new DOMException('Storage disabled', 'SecurityError')
+        return original(...args)
+      },
+    })
+    window.addEventListener('online', () => {
+      blocked = false
+    })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: '直接测' }).click()
+  const input = page.getByRole('textbox', { name: '批量作答' })
+  await input.fill('C,D,D')
+  await expect(page.getByRole('status')).toContainText('尚未保存')
+  await expect(page.getByRole('status')).toContainText('本机')
+  await expect(input).toHaveValue('C,D,D')
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await page.getByRole('button', { name: '重试保存' }).click()
+  await expect(page.getByRole('status')).toContainText('已保存')
+  await page.getByRole('button', { name: '回到讲解' }).click()
+  await expect(page.getByRole('figure')).toBeVisible()
+})
+
+test('a deleted quiz cannot reappear from a local draft on an offline refresh', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '直接测' }).click()
+  await page.getByRole('textbox', { name: '批量作答' }).fill('C,跳,A')
+  await expect(page.getByRole('status')).toContainText('已保存')
+  await page.getByRole('button', { name: '删除空间', exact: true }).click()
+  await page.route('**/api/**', async (route) => {
+    if (route.request().method() === 'DELETE') return route.fulfill({ status: 204 })
+    await route.abort('internetdisconnected')
+  })
+  await page.getByRole('button', { name: '永久删除空间' }).click()
+  await expect(page.getByRole('alert')).toContainText('无法打开学习空间')
+  await expect(page.getByRole('textbox', { name: '批量作答' })).toHaveCount(0)
+  await page.unroute('**/api/**')
+  await page.reload()
+  await page.getByRole('button', { name: '回到讲解' }).click()
+  await expect(page.getByRole('figure')).toBeVisible()
+})
+
 test('assessment bundle withholds the worked queue example on direct reload', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: '直接测' }).click()

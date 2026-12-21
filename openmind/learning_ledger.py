@@ -76,6 +76,7 @@ def submit(
             else None,
             question["verification_status"],
             question.get("variant", False),
+            solution_viewed=question["verification_status"] == "user_confirmed",
         )
         for question, a in zip(questions, answers, strict=True)
     ]

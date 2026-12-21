@@ -181,20 +181,21 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
     @app.put("/api/spaces/{space_id}/draft")
     async def edit_draft(space_id: UUID, draft: DraftSubmission) -> DraftSubmission:
         async with engine.begin() as db:
+            if not await db.scalar(select(spaces.c.id).where(spaces.c.id == space_id)):
+                raise HTTPException(404, "学习空间不存在")
             return await save_draft(db, space_id, draft)
 
     @app.post("/api/spaces/{space_id}/submissions")
     async def confirm_batch(space_id: UUID, batch: ConfirmBatch) -> BatchResult:
         async with engine.begin() as db:
-            active = (
-                select(spaces.c.id)
-                .where(
-                    spaces.c.id == space_id,
-                    (spaces.c.study_mode == "direct_test") | spaces.c.walkthrough_confirmed,
-                )
+            active = await db.scalar(
+                select((spaces.c.study_mode == "direct_test") | spaces.c.walkthrough_confirmed)
+                .where(spaces.c.id == space_id)
                 .with_for_update()
             )
-            if not await db.scalar(active):
+            if active is None:
+                raise HTTPException(404, "学习空间不存在")
+            if not active:
                 raise HTTPException(409, "当前没有进行中的测验")
             return await submit_batch(db, space_id, batch)
 

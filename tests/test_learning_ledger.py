@@ -76,6 +76,14 @@ def test_true_false_items_accept_only_judgments():
         ledger.submit(items, "A", uuid4())
 
 
+def test_a_student_confirmed_key_can_be_graded_without_becoming_independent_evidence():
+    token = uuid4()
+    imported = dict(QUESTIONS[0], verification_status="user_confirmed")
+    history = ledger.submit([imported], "A", token)
+    assert history[0].correct and history[0].solution_viewed
+    assert ledger.replay(history, token).mastery == {"栈的先进后出": "needs_verification"}
+
+
 def test_replay_prioritizes_wrong_and_unknown_before_uncertain_and_keeps_all_three():
     token = uuid4()
     history = ledger.submit(QUESTIONS, "A, B?, ?, 跳, D", token)

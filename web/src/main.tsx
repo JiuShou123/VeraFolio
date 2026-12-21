@@ -182,7 +182,10 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
           type="空间"
           name={space.subject + ' · ' + space.chapter}
           path={'/' + space.id}
-          onRemoved={() => window.location.replace('/')}
+          onRemoved={async () => {
+            await localDraft(space.id, null).catch(() => {})
+            window.location.replace('/')
+          }}
         />
       </aside>
       {space.result ? (
