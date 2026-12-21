@@ -19,6 +19,14 @@ Build **deep modules** (small interface, rich hidden implementation) and test **
 4. **`TutorWorkflow`** (*Seam 4 — FastAPI HTTP + SSE endpoints*): LangGraph session orchestration (`StudyMode` routing, quiz `interrupt`/resume, `TwoStepHint`, `OutboundConsent` gate) verified end-to-end across `T01–T08` and the golden evaluation suite.
 5. **`WorkbenchUI`** (*Seam 5 — Playwright E2E at `1440px` desktop 3-pane & `360px` mobile single-column*): responsive layout, IndexedDB `DraftSubmission` recovery (`T06`), inline `Citation` viewer, and interactive circular-queue diagram, keeping all action controls in normal document flow (never floating over content).
 
+## Coding Discipline: Ponytail (Full Mode)
+
+Write all code under **Ponytail (`full`)** rules alongside deep-module boundaries:
+- **Smallest complete change**: solve the whole requirement with the least new code; zero single-implementation interfaces, pass-through wrappers, unused config, or speculative `"for later"` hooks.
+- **Reuse platform & stdlib first**: add no dependency for work a few clear standard lines handle.
+- **Comments**: one-line *why* only when code cannot show it; tag any deliberate deferral with `shortcut: <the limit>, <when to upgrade>` so `/ponytail-debt` can harvest it.
+- **Checks & guardrails**: every non-trivial branch, parser, or state transition ships with a focused test at its pre-agreed seam; never cut boundary validation, data-loss prevention, security, or accessibility (`360px` readability, text+badge status, keyboard operation).
+
 ## Context Pointers
 
 - Product requirements, acceptance script (`T01–T08`), and quality baselines: read `docs/product-requirements.md` when scoping specs, tickets, or acceptance assertions.
