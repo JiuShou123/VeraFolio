@@ -132,8 +132,9 @@ def replay(
     skipped = set()
     for a in history:
         mastery.setdefault(a.topic, "unverified")
-        unseen = a.question_id not in seen
-        seen.add(a.question_id)
+        identity = (a.topic, a.question_id)
+        unseen = identity not in seen
+        seen.add(identity)
         if a.topic in suspended:
             mastery[a.topic] = "conflict_suspended"
             continue

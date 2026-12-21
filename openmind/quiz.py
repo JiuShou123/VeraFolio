@@ -153,15 +153,20 @@ async def read_session(db, space_id, token):
     data = await db.scalar(select(sessions.c.state).where(sessions.c.space_id == space_id))
     if data and data["round_token"] == str(token):
         return data
-    seen = data["seen"] + [card["id"] for card in data["cards"].values()] if data else []
+    seen = data["seen"] + [[topic, card["id"]] for topic, card in data["cards"].items()] if data else []
     return {"round_token": str(token), "cards": {}, "topic": None, "seen": seen}
 
 
 def available_variants(history, session):
-    seen = {a.question_id for a in history}.union(session["seen"])
+    seen = {(a.topic, a.question_id) for a in history}
+    seen.update(tuple(item) for item in session["seen"] if isinstance(item, list))
     pool = {}
     for q in VARIANTS:
-        if q["id"] not in seen and q["verification_status"] in ("curated", "rule_verified"):
+        if (
+            (q["topic"], q["id"]) not in seen
+            and q["id"] not in session["seen"]
+            and q["verification_status"] in ("curated", "rule_verified")
+        ):
             pool.setdefault(q["topic"], q)
     return pool
 

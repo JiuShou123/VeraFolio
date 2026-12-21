@@ -4,7 +4,7 @@ import json
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from openmind.curated import QUESTIONS
+from openmind.curated import QUESTIONS, VARIANTS
 from openmind.main import create_app
 
 
@@ -1305,3 +1305,36 @@ async def test_only_declared_cards_and_confirmed_feedback_offer_the_queue_diagra
     await client.post(local_url + "/documents", json={"name": "自编", "text": "栈与队列\n队列长度"})
     own = (await client.get(local_url)).json()
     assert not own["cards"][0].get("diagram_type") and own["diagram"] is None
+
+
+async def test_same_id_in_another_topic_does_not_consume_a_variant(client, monkeypatch):
+    with monkeypatch.context() as pool:
+        pool.setitem(QUESTIONS[0], "id", "queue-length-rear")
+        url, token, _ = await graded_quiz(client)
+    card = await start_practice(client, url, token)
+    assert card["id"] == "queue-length-rear"
+    done = await client.patch(url, json={"practice_token": card["batch_token"], "response": "C"})
+    assert done.json()["result"]["summary"]["retest"]["passed"] == 1
+
+
+async def test_variant_keeps_its_original_options_for_pending_and_regraded_attempts(client, monkeypatch):
+    url, token, _ = await graded_quiz(client)
+    with monkeypatch.context() as pool:
+        pool.setitem(VARIANTS[0], "options", ["1", "0", "3", "2"])
+        pool.setitem(VARIANTS[0], "answer", "D")
+        card = await start_practice(client, url, token)
+    assert card["options"] == ["1", "0", "3", "2"]
+    assert (await client.get(url)).json()["practice"] == card
+    action = {"practice_token": card["batch_token"], "response": "A"}
+    initial = (await client.patch(url, json=action)).json()
+    assert initial["result"]["summary"]["retest"]["failed"] == 1
+    await client.patch(url, json={"study_mode": "learn_then_test"})
+    await import_conflict(client, url)
+    await client.patch(url, json={"study_mode": "direct_test"})
+    changed = (await client.patch(url, json={"active_convention": "tail"})).json()
+    retest = changed["result"]["retests"][0]
+    assert retest["options"] == card["options"] and retest["prompt"] == card["prompt"]
+    assert not retest["attempt"]["correct"] and retest["feedback"]["correct"]
+    assert retest["feedback"]["answer"] == "A"
+    assert changed["result"]["summary"]["retest"]["passed"] == 1
+    assert changed["practice"]["feedback"] == retest["feedback"]

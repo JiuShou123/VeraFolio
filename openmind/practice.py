@@ -142,6 +142,12 @@ PracticeAction = (
 )
 
 
+def original_question(saved, topic):
+    return saved.get("question") or next(
+        q for q in VARIANTS if q["id"] == saved["id"] and q["topic"] == topic
+    )
+
+
 class PracticeCard(BaseModel):
     round_token: UUID
     id: str
@@ -156,9 +162,9 @@ class PracticeCard(BaseModel):
     feedback: Feedback | None = None
 
     @classmethod
-    def restore(cls, saved, review):
+    def restore(cls, saved, review, topic):
         snapshot = review.snapshots.get((UUID(saved["batch_token"]), saved["id"]))
-        q = review.question(snapshot or next(raw for raw in VARIANTS if raw["id"] == saved["id"]))
+        q = review.question(snapshot or original_question(saved, topic))
         card = cls(**(q | saved | {"hints": q["hints"][:saved["hints_used"]]}))
         if card.attempt:
             card.feedback = review.feedback(card.attempt, q)
@@ -182,7 +188,7 @@ async def current_practice(db, space_id, result, single, review):
         plan = plan_sprint(ESTIMATES, summary, minutes=None, missing=ESTIMATES.keys() - pool.keys())
         saved = session["cards"].get(session["topic"])
         return {
-            "practice": PracticeCard.restore(saved, review)
+            "practice": PracticeCard.restore(saved, review, session["topic"])
             if saved and session["topic"] not in review.suspended else None,
             "recommendations": plan.covered,
             "sprint": session.get("sprint"),
@@ -265,14 +271,16 @@ async def practice(db, state, action):
             raise HTTPException(409, "该考点不在本轮补弱队列中")
         saved = data["cards"].get(action.practice)
         if saved and not saved["attempt"]:
-            card = PracticeCard.restore(saved, state.review)
+            data["topic"] = action.practice
+            await save_session(db, state.id, data)
+            return
         else:
-            question = available_variants(await read_history(db, state.id), data).get(
+            raw = available_variants(await read_history(db, state.id), data).get(
                 action.practice
             )
-            if question is None:
+            if raw is None:
                 raise HTTPException(409, "待补题")
-            card = PracticeCard(**{**question, "hints": []}, batch_token=uuid4(), round_token=token)
+            card = PracticeCard(**{**raw, "hints": []}, batch_token=uuid4(), round_token=token)
     else:
         if not card or card.batch_token != action.practice_token:
             raise HTTPException(409, "练习已切换，请刷新")
@@ -287,7 +295,7 @@ async def practice(db, state, action):
             raise HTTPException(409, "这道练习已经结束")
         if card.topic not in eligible:
             raise HTTPException(409, "该考点不在本轮补弱队列中")
-        raw = next(q for q in VARIANTS if q["id"] == card.id)
+        raw = original_question(data["cards"][card.topic], card.topic)
         question = state.review.question(raw)
         if isinstance(action, SelectPractice):
             card.sheet = action.selection
@@ -314,6 +322,7 @@ async def practice(db, state, action):
             if state.sprint:
                 data["sprint_done"].append(card.topic)
     data["cards"][card.topic] = {
+        "question": raw,
         **card.model_dump(mode="json", include={"id", "batch_token", "round_token", "sheet", "attempt"}),
         "hints_used": len(card.hints),
     }
