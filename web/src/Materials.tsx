@@ -1,0 +1,321 @@
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { ChevronDown, Files, Search, Text, Upload } from 'lucide-react'
+import { useState } from 'react'
+import { request, type Citation } from './api'
+import './materials.css'
+
+type SourceDocument = {
+  id: string
+  name: string
+  page_count: number
+  chapter: string
+  topics: string[]
+  excluded_pages: number[]
+  scan_pages: number[]
+}
+
+export function Remove({
+  type,
+  name,
+  path,
+  onRemoved,
+}: {
+  type: '资料' | '空间'
+  name: string
+  path: string
+  onRemoved: () => void
+}) {
+  const [confirming, setConfirming] = useState(false)
+  const remove = useMutation({
+    mutationFn: () => request<void>(path, 'DELETE'),
+    onSuccess: onRemoved,
+  })
+  return (
+    <div className="remove">
+      {confirming ? (
+        <>
+          <p>
+            将永久删除「{name}」及{type === '空间' ? '全部资料和学习记录' : '正文和索引'}，无法撤销。
+          </p>
+          <div className="flex gap-2 flex-wrap">
+            <button disabled={remove.isPending} onClick={() => setConfirming(false)}>
+              取消删除
+            </button>
+            <button disabled={remove.isPending} className="danger" onClick={() => remove.mutate()}>
+              永久删除{type}
+            </button>
+          </div>
+          {remove.error && <p role="alert">删除失败，请检查连接后重试。</p>}
+        </>
+      ) : (
+        <button className="danger" onClick={() => setConfirming(true)}>
+          删除{type}
+        </button>
+      )}
+    </div>
+  )
+}
+
+export function Materials({ space }: { space: string }) {
+  const path = '/' + space + '/documents'
+  const documents = useQuery({
+    queryKey: ['documents', space],
+    queryFn: () => request<SourceDocument[]>(path),
+    gcTime: 0,
+  })
+  const [importing, setImporting] = useState<'pdf' | 'text' | null>(null)
+  const [editing, setEditing] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState('')
+  const [failure, setFailure] = useState('')
+  const [searching, setSearching] = useState(false)
+  const [result, setResult] = useState<{
+    sources: SourceDocument[] | undefined
+    hits: (Citation & { document_id: string })[]
+  }>()
+
+  async function search(query: string) {
+    setSearching(true)
+    setFailure('')
+    setResult(undefined)
+    try {
+      const hits = await request<(Citation & { document_id: string })[]>('/' + space + '/search', 'POST', {
+        query,
+      })
+      setResult({ sources: documents.data, hits })
+    } catch {
+      setFailure('无法检索资料，请检查连接后重试。')
+    } finally {
+      setSearching(false)
+    }
+  }
+
+  async function save(suffix: string, method: string, body: object) {
+    setSaving(true)
+    setResult(undefined)
+    setMessage('')
+    setFailure('')
+    try {
+      const added = await request<SourceDocument | undefined>(path + suffix, method, body)
+      if (added) {
+        setEditing(added.id)
+        setImporting(null)
+      }
+      await documents.refetch()
+      setMessage(added ? '已导入，请核对学习范围。' : '已保存。')
+    } catch (error) {
+      setFailure(
+        '尚未保存。' +
+          (error instanceof Error && !(error instanceof TypeError) ? error.message : '请检查连接后重试。'),
+      )
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="materials" aria-label="学习资料">
+      <h2>
+        <Files aria-hidden />
+        学习资料
+      </h2>
+      <p>仅在本地检索，资料不会发送给外部模型。</p>
+      {documents.error && <p role="alert">无法读取资料，请刷新重试。</p>}
+      <fieldset disabled={saving || searching}>
+        <div className="flex gap-2 flex-wrap">
+          <button
+            aria-expanded={importing === 'pdf'}
+            onClick={() => setImporting(importing === 'pdf' ? null : 'pdf')}
+          >
+            <Upload aria-hidden />
+            上传 PDF
+          </button>
+          <button
+            aria-expanded={importing === 'text'}
+            onClick={() => setImporting(importing === 'text' ? null : 'text')}
+          >
+            <Text aria-hidden />
+            粘贴文字
+          </button>
+        </div>
+        {importing === 'pdf' && (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              save('/pdf', 'POST', new FormData(event.currentTarget))
+            }}
+          >
+            <label>
+              选择 PDF 文件
+              <input name="file" type="file" accept=".pdf,application/pdf" required />
+            </label>
+            <button className="primary">导入 PDF</button>
+          </form>
+        )}
+        {importing === 'text' && (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              save('', 'POST', Object.fromEntries(new FormData(event.currentTarget)))
+            }}
+          >
+            <label>
+              资料名称
+              <input name="name" required maxLength={255} pattern=".*\S.*" />
+            </label>
+            <label>
+              资料正文
+              <textarea name="text" required rows={5} placeholder="空行分隔的段落各计为一页" />
+            </label>
+            <button className="primary">导入文字</button>
+          </form>
+        )}
+        {!documents.error &&
+          documents.data?.map((doc) => (
+            <div className="source" key={doc.id}>
+              <button
+                className="source-title"
+                aria-expanded={editing === doc.id}
+                onClick={() => setEditing(editing === doc.id ? '' : doc.id)}
+              >
+                <strong>{doc.name}</strong>
+                <span>共 {doc.page_count} 页</span>
+                <ChevronDown aria-hidden />
+              </button>
+              {doc.scan_pages.length ? (
+                <p className="scan">第 {doc.scan_pages.join('、')} 页未解析，请展开资料补录扫描页文字。</p>
+              ) : (
+                <span className="badge">全部已解析</span>
+              )}
+              {doc.excluded_pages.length > 0 && <p>已排除第 {doc.excluded_pages.join('、')} 页</p>}
+              {editing === doc.id &&
+                doc.scan_pages.map((page) => (
+                  <form
+                    key={page}
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      save(
+                        '/' + doc.id + '/pages/' + page,
+                        'PUT',
+                        Object.fromEntries(new FormData(event.currentTarget)),
+                      )
+                    }}
+                  >
+                    <label>
+                      补录第 {page} 页<textarea name="text" required rows={3} />
+                    </label>
+                    <button>保存补录</button>
+                  </form>
+                ))}
+              {editing === doc.id && (
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    const values = new FormData(event.currentTarget)
+                    save('/' + doc.id, 'PATCH', {
+                      chapter: values.get('chapter'),
+                      topics: String(values.get('topics'))
+                        .split('\n')
+                        .map((item) => item.trim())
+                        .filter(Boolean),
+                      excluded_pages: values.getAll('excluded').map(Number),
+                    })
+                  }}
+                >
+                  <label>
+                    章节草稿
+                    <input name="chapter" defaultValue={doc.chapter} required maxLength={80} />
+                  </label>
+                  <label>
+                    考点草稿（每行一个）
+                    <textarea name="topics" defaultValue={doc.topics.join('\n')} rows={3} />
+                  </label>
+                  <fieldset>
+                    <legend>排除页不会出现在检索或引用中</legend>
+                    <div className="pages">
+                      {Array.from({ length: doc.page_count }, (_, i) => i + 1).map((number) => (
+                        <label key={number}>
+                          <input
+                            type="checkbox"
+                            name="excluded"
+                            value={number}
+                            defaultChecked={doc.excluded_pages.includes(number)}
+                          />
+                          排除第 {number} 页
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                  <button className="primary">保存范围</button>
+                </form>
+              )}
+              {editing === doc.id && (
+                <Remove
+                  type="资料"
+                  name={doc.name}
+                  path={path + '/' + doc.id}
+                  onRemoved={() => {
+                    setResult(undefined)
+                    setEditing('')
+                    setMessage('已删除资料。')
+                    documents.refetch()
+                  }}
+                />
+              )}
+            </div>
+          ))}
+        {!documents.error && !!documents.data?.length && (
+          <form
+            className="follow-up"
+            onSubmit={(event) => {
+              event.preventDefault()
+              search(String(new FormData(event.currentTarget).get('query')))
+            }}
+          >
+            <label>
+              追问资料
+              <input
+                name="query"
+                placeholder="例如 rear 指向哪里？"
+                required
+                maxLength={500}
+                pattern=".*\S.*"
+              />
+            </label>
+            <button className="primary">
+              <Search aria-hidden />
+              查原文
+            </button>
+          </form>
+        )}
+      </fieldset>
+      {failure && <p role="alert">{failure}</p>}
+      <p role="status">{saving ? '正在保存…' : searching ? '正在检索…' : message}</p>
+      {!documents.error &&
+        result &&
+        result.sources === documents.data &&
+        (result.hits.length ? (
+          result.hits.map((hit) => (
+            <section key={hit.document_id + hit.page} className="detail" aria-label="资料原文证据">
+              <h3>
+                {hit.document} · 第 {hit.page} 页
+              </h3>
+              {/\bmod\b|[=＋+−×÷∑∫]/i.test(hit.passage) ? (
+                <mark className="passage-formula" tabIndex={0}>
+                  {hit.passage}
+                </mark>
+              ) : (
+                <mark>{hit.passage}</mark>
+              )}
+              <details>
+                <summary>查看整页</summary>
+                <p className="whitespace-pre-wrap">{hit.page_text}</p>
+              </details>
+            </section>
+          ))
+        ) : (
+          <p role="status">当前资料无法确认，请换个关键词或补充原文。</p>
+        ))}
+    </section>
+  )
+}

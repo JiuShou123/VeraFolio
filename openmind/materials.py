@@ -1,0 +1,95 @@
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Response, UploadFile
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
+
+from .vault import (
+    Citation,
+    ConsentRequired,
+    InvalidMaterial,
+    KnowledgeVault,
+    MissingMaterial,
+    SourceDocument,
+)
+
+Heading = Annotated[str, Field(pattern=r"^[^\x00-\x1f\x7f]+$", max_length=80)]
+
+
+class Supplement(BaseModel, extra="forbid"):
+    text: str
+
+
+class Paste(Supplement):
+    name: str = Field(min_length=1, max_length=255)
+
+
+class Draft(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    chapter: Heading
+    topics: list[Heading]
+    excluded_pages: list[StrictInt]
+
+
+class FollowUp(BaseModel, extra="forbid", str_strip_whitespace=True):
+    query: str = Field(min_length=1, max_length=500, pattern=r"^[^\x00]+$")
+
+
+def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
+    async def allow_materials(space_id: UUID):
+        if (await read_space(space_id)).questions:
+            raise HTTPException(409, "统一测验中暂不提供资料，请先返回讲解")
+
+    router = APIRouter(prefix="/api/spaces/{space_id}", dependencies=[Depends(allow_materials)])
+
+    @app.exception_handler(ConsentRequired)
+    async def denied(request, error):
+        return JSONResponse(
+            status_code=403,
+            content={"detail": str(error), "preview": jsonable_encoder(error.preview)},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.exception_handler(MissingMaterial)
+    @app.exception_handler(InvalidMaterial)
+    async def invalid(request, error):
+        status = 404 if isinstance(error, MissingMaterial) else 422
+        return JSONResponse(status_code=status, content={"detail": str(error)})
+
+    @app.delete("/api/spaces/{space_id}", status_code=204)
+    async def delete_space(space_id: UUID):
+        await vault.delete_space(space_id)
+
+    @app.delete("/api/spaces/{space_id}/documents/{document_id}", status_code=204)
+    async def delete_document(space_id: UUID, document_id: UUID):
+        await vault.delete_document(space_id, document_id)
+
+    @router.get("/documents")
+    async def list_documents(space_id: UUID, response: Response) -> list[SourceDocument]:
+        response.headers["Cache-Control"] = "no-store"
+        return await vault.documents(space_id)
+
+    @router.post("/documents", status_code=201)
+    async def paste(space_id: UUID, material: Paste) -> SourceDocument:
+        return await vault.ingest(space_id, material.name, material.text)
+
+    @router.post("/documents/pdf", status_code=201)
+    async def upload(space_id: UUID, file: UploadFile) -> SourceDocument:
+        return await vault.ingest(space_id, file.filename or "讲义.pdf", await file.read())
+
+    @router.put("/documents/{document_id}/pages/{page}", status_code=204)
+    async def supplement(space_id: UUID, document_id: UUID, page: int, material: Supplement):
+        await vault.supplement(space_id, document_id, page, material.text)
+
+    @router.patch("/documents/{document_id}", status_code=204)
+    async def save_draft(space_id: UUID, document_id: UUID, draft: Draft):
+        await vault.revise(space_id, document_id, **draft.model_dump())
+
+    @router.post("/search")
+    async def search(space_id: UUID, question: FollowUp, response: Response) -> list[Citation]:
+        response.headers["Cache-Control"] = "no-store"
+        return await vault.search(space_id, question.query)
+
+    app.include_router(router)
