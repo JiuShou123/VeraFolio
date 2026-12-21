@@ -368,11 +368,11 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
                 data["topic"] = page_key(state.cards[action.position])
                 await save_session(db, space_id, data)
                 return await workbench(db, space, vault)
+            if isinstance(action, Dispute):
+                await record_dispute(db, state, action)
+                return await workbench(db, space, vault)
             if state.sprint:
                 raise HTTPException(409, "请先退出冲刺，原进度会保留")
-            if isinstance(action, Dispute):
-                await record_dispute(db, space_id, action, state.result)
-                return await workbench(db, space, vault)
             if isinstance(action, ChooseConvention):
                 if state.draft:
                     raise HTTPException(409, "请先交卷或回到讲解核对约定")

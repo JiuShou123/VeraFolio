@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
-import type { Action, Attempt, BatchResult, Grade, Workbench } from './api'
+import type { Action, BatchResult, Workbench } from './api'
+import { AttemptGrade } from './AttemptGrade'
 import { Conventions } from './Conventions'
 import { localDraft } from './drafts'
 import { Queue, ReservedSlot } from './Queue'
@@ -15,92 +16,6 @@ const states: Record<string, string> = {
   conflict_suspended: '暂停计分',
 }
 
-function outcome(attempt: Attempt, grade: Grade) {
-  if (grade.disputed) return '异议处理中，暂不计分'
-  if (attempt.solution_viewed) return '已看解析'
-  if (attempt.confidence === 'unknown') return '不会'
-  if (attempt.confidence === 'self_skipped') return '跳过'
-  if (attempt.confidence === 'unanswered') return '未答'
-  if (!grade.correct) return '答错'
-  return attempt.confidence === 'uncertain' ? '答对但不确定' : '答对'
-}
-
-function AttemptGrade({
-  attempt,
-  grade,
-  options,
-  paused,
-  pending,
-  study,
-}: {
-  attempt: Attempt
-  grade: Grade | null
-  options: string[]
-  paused: string
-  pending: boolean
-  study: (action: Action) => void
-}) {
-  const { batch_token, question_id, choice, correct } = attempt
-  const option = (key: string) => key + ' · ' + options['ABCD'.indexOf(key)]
-  return (
-    <div className="detail wrap-anywhere">
-      <strong aria-live="polite">{grade ? outcome(attempt, grade) : paused + '，暂停计分'}</strong>
-      {choice && <p>你的选择 {option(choice)}</p>}
-      {grade && <p>标准答案 {option(grade.answer)}</p>}
-      {choice && grade && (
-        <>
-          {(correct !== grade.correct || grade.corrections.length > 0) && (
-            <p>交卷时{correct === null ? '未判分' : correct ? '判为答对' : '判为答错'}</p>
-          )}
-          {grade.corrections.length > 0 && <p>答案更正记录 {grade.corrections.join(' → ')}</p>}
-          <button
-            disabled={pending}
-            onClick={() => study({ batch_token, question_id, disputed: !grade.disputed })}
-          >
-            {grade.disputed ? '撤回异议' : '提出异议'}
-          </button>
-          {grade.disputed && (
-            <form
-              className="mt-4"
-              onSubmit={(event) => {
-                event.preventDefault()
-                const corrected_answer = String(new FormData(event.currentTarget).get('answer'))
-                study({ batch_token, question_id, disputed: false, corrected_answer })
-              }}
-            >
-              <label>
-                更正答案
-                <select
-                  className="mt-2 block min-h-11 w-full rounded-lg border bg-white px-2"
-                  name="answer"
-                  defaultValue=""
-                  disabled={pending}
-                  required
-                >
-                  <option value="" disabled>
-                    选择核对后的答案
-                  </option>
-                  {[...'ABCD']
-                    .filter((key) => key !== grade.answer)
-                    .map((key) => (
-                      <option key={key} value={key}>
-                        {option(key)}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <p>将按新答案重算本空间同一约定下的这道题，保留原作答。</p>
-              <button className="primary" disabled={pending}>
-                确认更正
-              </button>
-            </form>
-          )}
-        </>
-      )}
-    </div>
-  )
-}
-
 export function Results({
   space,
   result,
@@ -113,6 +28,8 @@ export function Results({
   study: (action: Action) => void
 }) {
   const { attempts, summary, feedback } = result
+  const round = attempts[0].batch_token
+  const prior = result.retests.filter(({ attempt }) => attempt.round_token !== round)
   const card = space.practice
   const summaryRef = useRef<HTMLElement>(null)
   const { counts, queue, mastery, retest } = summary
@@ -186,18 +103,7 @@ export function Results({
         <p>重做原题不会增加独立正确记录。</p>
       </section>
       {card ? (
-        <Practice key={card.batch_token} card={card} space={space} study={study} pending={pending}>
-          {card.attempt && (
-            <AttemptGrade
-              attempt={card.attempt}
-              grade={card.feedback}
-              options={card.options}
-              paused={paused}
-              pending={pending}
-              study={study}
-            />
-          )}
-        </Practice>
+        <Practice key={card.batch_token} card={card} space={space} study={study} pending={pending} />
       ) : (
         <article className="panel" aria-label="学习区">
           <div className="flex items-center justify-between gap-2">
@@ -208,11 +114,34 @@ export function Results({
           </div>
           <h1>逐题回顾</h1>
           {result.conflict && <Conventions conflict={result.conflict} pending={pending} study={study} />}
+          {prior.length > 0 && (
+            <details>
+              <summary>查看往期变式（{prior.length} 次）</summary>
+              {prior.map(({ attempt, prompt, options, feedback }) => (
+                <section key={attempt.batch_token} role="group" aria-label="往期变式" className="review">
+                  <h2>{attempt.topic}</h2>
+                  <p>{prompt}</p>
+                  <p>提示 {attempt.hints_used} 次</p>
+                  <AttemptGrade
+                    attempt={attempt}
+                    grade={feedback}
+                    options={options}
+                    paused={paused}
+                    pending={pending}
+                    study={study}
+                  />
+                  {feedback && <Reading citation={feedback.citation} />}
+                </section>
+              ))}
+            </details>
+          )}
           {attempts.map((attempt, i) => {
             const question = space.questions[i]
             const grade = feedback[i]
             const { topic } = attempt
-            const records = result.retests.filter((r) => r.attempt.topic === topic)
+            const records = result.retests.filter(
+              (r) => r.attempt.topic === topic && r.attempt.round_token === round,
+            )
             const evidence = summary.evidence[topic] ?? []
             const mastered = mastery[topic] === 'provisionally_mastered'
             const previous = result.previous.filter(

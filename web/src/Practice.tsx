@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { AttemptGrade } from './AttemptGrade'
 import type { Action, Workbench, PracticeCard } from './api'
 import { Reading } from './Reading'
 
@@ -7,19 +8,18 @@ export function Practice({
   space,
   study,
   pending,
-  children,
 }: {
   card: PracticeCard
   space: Workbench
   study: (action: Action) => void
   pending: boolean
-  children?: ReactNode
 }) {
   const { batch_token: practice_token, topic, hints, attempt, feedback } = card
   const [sheet, setSheet] = useState(card.sheet)
   const article = useRef<HTMLElement>(null)
   useEffect(() => {
-    article.current?.focus()
+    article.current?.focus({ preventScroll: true })
+    article.current?.scrollIntoView({ block: 'start' })
   }, [attempt?.batch_token])
   function pick(selection: string) {
     setSheet(selection)
@@ -44,18 +44,14 @@ export function Practice({
       {attempt && feedback ? (
         <>
           <p>{card.prompt}</p>
-          {children ?? (
-            <div className="detail">
-              {attempt.choice && (
-                <p>
-                  你的选择 {attempt.choice} · {card.options['ABCD'.indexOf(attempt.choice)]}
-                </p>
-              )}
-              <p>
-                标准答案 {feedback.answer} · {card.options['ABCD'.indexOf(feedback.answer)]}
-              </p>
-            </div>
-          )}
+          <AttemptGrade
+            attempt={attempt}
+            grade={feedback}
+            options={card.options}
+            paused="待核对约定"
+            pending={pending}
+            study={study}
+          />
           {!feedback.disputed && (
             <div role="status">
               <strong>

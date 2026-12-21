@@ -289,6 +289,13 @@ async def practice(db, state, action):
     cards = data["sprint_cards" if data.get("sprint") else "cards"]
     if data.get("sprint"):
         eligible = {item["topic"] for item in data["sprint"]["covered"]} - set(data["sprint_done"])
+    elif state.result:
+        # Finishing a sprint can promote a topic while its original card is still open.
+        eligible.update(
+            topic
+            for topic, saved in cards.items()
+            if not saved["attempt"] and summary.mastery.get(topic) == "provisionally_mastered"
+        )
     eligible -= state.review.suspended
     if isinstance(action, OpenPractice):
         if token != action.round_token:
