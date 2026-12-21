@@ -8,15 +8,49 @@ export type Card = {
   comparison?: string[][]
   citation: Citation
 }
-type Question = { id: string; prompt: string; options: string[] }
+export type Question = { id: string; prompt: string; options: string[] }
+export type DraftSubmission = { batch_token: string; sheet: string; revision: number }
+export type QueueDiagram = { path: number[]; rear: number; captions: string[]; notes: string[] }
+export type BatchResult = {
+  attempts: {
+    batch_token: string
+    question_id: string
+    topic: string
+    choice: string | null
+    confidence: 'confident' | 'uncertain' | 'unknown' | 'self_skipped' | 'unanswered'
+    correct: boolean | null
+  }[]
+  feedback: { answer: string; explanation: string; citation: Citation }[]
+  summary: {
+    counts: Record<string, number>
+    mastery: Record<string, string>
+    queue: string[]
+    retest: {
+      total: number
+      passed: number
+      not_started: number
+      assisted: number
+      missing: number
+      failed: number
+      abandoned: number
+    }
+  }
+  diagram: QueueDiagram
+}
 export type Action =
-  { position: number } | { confirm_walkthrough: true } | { study_mode: Workbench['study_mode'] }
+  | { position: number }
+  | { confirm_walkthrough: true }
+  | { study_mode: Workbench['study_mode'] }
+  | { restart_batch: string }
 export type Workbench = Space & {
   study_mode: 'learn_then_test' | 'direct_test'
   coverage: Record<string, string[]>
   position: number
   cards: Card[]
+  diagram: QueueDiagram | null
   questions: Question[]
+  draft: DraftSubmission | null
+  result: BatchResult | null
 }
 
 export async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {

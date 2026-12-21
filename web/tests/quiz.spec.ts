@@ -1,0 +1,257 @@
+import { expect, test } from '@playwright/test'
+
+test('assessment bundle withholds the worked queue example on direct reload', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '直接测' }).click()
+  await expect(page.getByRole('heading', { name: '章节测验' })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('heading', { name: '章节测验' })).toBeVisible()
+  const scripts = await page
+    .locator('script[src]')
+    .evaluateAll((nodes) => nodes.map((n) => (n as HTMLScriptElement).src))
+  expect(scripts.length).toBeGreaterThan(0)
+  const payload = (
+    await Promise.all(scripts.map(async (src) => (await page.request.get(src)).text()))
+  ).join('')
+  expect(
+    payload.match(/下一格是 rear，在这里停止|占用的位置是 6、7、0|有效下标依次是 6、7、0/)?.[0],
+  ).toBeUndefined()
+  await page.getByRole('button', { name: '回到讲解' }).click()
+  await expect(page.getByRole('figure')).toBeVisible()
+})
+
+test('50 local selections give visible feedback and an in-flow route back to the sheet', async ({
+  page,
+}, info) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '直接测' }).click()
+  const preview = page.getByRole('navigation', { name: '测验题号' })
+  const last = page.getByRole('group', { name: /^5\./ })
+  await expect(last).toBeVisible()
+  await last.scrollIntoViewIfNeeded()
+  const times = []
+  for (let i = 0; i < 50; i++) {
+    const radio = last.getByRole('radio').nth(i % 2)
+    const start = await page.evaluate(() => performance.now())
+    await radio.check()
+    await expect(preview.getByRole('link').last()).toHaveText(i % 2 ? '5B' : '5A')
+    const end = await page.evaluate(
+      () => new Promise<number>((resolve) => requestAnimationFrame(() => resolve(performance.now()))),
+    )
+    times.push(end - start)
+  }
+  console.log(
+    `${info.project.name} · ${times.filter((t) => t < 200).length}/50 under 200ms · max ${Math.max(...times).toFixed(1)}ms`,
+  )
+  expect(times.filter((t) => t < 200).length).toBeGreaterThanOrEqual(48)
+  await expect(page.getByRole('status')).toContainText('已保存')
+  const back = page.getByRole('link', { name: '回到答题卡' })
+  await expect(back).toBeVisible()
+  await back.press('Enter')
+  await expect(preview).toBeInViewport()
+  await page.getByRole('button', { name: '回到讲解' }).click()
+  await expect(page.getByRole('figure')).toBeVisible()
+})
+
+test('compact sheet previews positional blanks and blocks malformed or excess entries', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '直接测' }).click()
+  const input = page.getByRole('textbox', { name: '批量作答' })
+  await expect(input).toBeVisible()
+  await input.fill('A,,?,跳,D')
+  const preview = page.getByRole('navigation', { name: '测验题号' })
+  await expect(preview.getByRole('link')).toHaveText(['1A', '2未答', '3不会', '4跳过', '5D'])
+  const submit = page.getByRole('button', { name: '确认交卷' })
+  await expect(submit).toBeDisabled()
+  await page.getByRole('checkbox', { name: '确认留空' }).check()
+  await expect(submit).toBeEnabled()
+  await input.fill('A,B?,?,跳,D,')
+  const error = preview.getByRole('alert')
+  await expect(error).toContainText('第 6 项超出题数')
+  await expect(error).toHaveCSS('color', 'rgb(166, 48, 36)')
+  await expect(submit).toBeDisabled()
+  await input.fill('A,√,?,跳,D')
+  await expect(error).toContainText('第 2 项无法识别')
+  await expect(submit).toBeDisabled()
+  await input.fill('Ａ，Ｂ？\n？，跳,D')
+  await expect(preview.getByRole('link').nth(1)).toHaveText('2B 不确定')
+  await expect(page.getByRole('group', { name: /^2\./ }).getByRole('radio').nth(1)).toBeChecked()
+  await expect(submit).toBeEnabled()
+  await expect(page.getByText(/标准答案|解析|提示|6、7、0/)).toHaveCount(0)
+  await page.getByRole('button', { name: '回到讲解' }).click()
+  await expect(page.getByRole('figure')).toBeVisible()
+})
+
+test('button picks keep blank positions and support uncertainty, editing and undo', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '直接测' }).click()
+  const sheet = page.getByRole('textbox', { name: '批量作答' })
+  await sheet.fill('')
+  const second = page.getByRole('group', { name: /^2\./ })
+  const unsure = second.getByRole('button', { name: '不确定' })
+  await expect(unsure).toBeDisabled()
+  await second.getByRole('radio').nth(1).press('Space')
+  await unsure.press('Enter')
+  await expect(sheet).toHaveValue(',B?')
+  await second.getByRole('button', { name: '不会' }).click()
+  await expect(sheet).toHaveValue(',?')
+  await second.getByRole('button', { name: '跳过' }).click()
+  await expect(sheet).toHaveValue(',跳')
+  await second.getByRole('button', { name: '稍后' }).click()
+  await expect(sheet).toHaveValue(',')
+  await page.getByRole('button', { name: '撤销' }).click()
+  await expect(sheet).toHaveValue(',跳')
+  await page.getByRole('button', { name: '回到讲解' }).click()
+  await expect(page.getByRole('figure')).toBeVisible()
+})
+
+test('saved draft restores the identical prompts, options and partial picks in a fresh browser', async ({
+  page,
+  browser,
+}) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '直接测' }).click()
+  const input = page.getByRole('textbox', { name: '批量作答' })
+  await input.fill('A，B?\nC')
+  await expect(page.getByRole('status')).toContainText('已保存')
+  const prompts = await page.locator('legend').allTextContents()
+  const options = await page.locator('fieldset label').allTextContents()
+  const other = await browser.newPage({ viewport: page.viewportSize()! })
+  try {
+    await other.goto(page.url())
+    await expect(other.getByRole('textbox', { name: '批量作答' })).toHaveValue('A，B?\nC')
+    await expect(other.locator('legend')).toHaveText(prompts)
+    await expect(other.locator('fieldset label')).toHaveText(options)
+    await expect(other.locator('input[type=radio]:checked')).toHaveCount(3)
+    await expect(other.getByText('交卷摘要')).toHaveCount(0)
+  } finally {
+    await other.close()
+  }
+  await page.getByRole('button', { name: '回到讲解' }).click()
+  await expect(page.getByRole('figure')).toBeVisible()
+})
+
+test('unsynced edits survive reload locally, stay ungraded and can be retried', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '直接测' }).click()
+  const input = page.getByRole('textbox', { name: '批量作答' })
+  await page.route('**/draft', (route) => route.abort('internetdisconnected'))
+  await input.fill('D,,A？，跳')
+  await expect(page.getByRole('status')).toContainText('尚未保存')
+  const options = await page.locator('fieldset label').allTextContents()
+  await page.reload()
+  await expect(input).toHaveValue('D,,A？，跳')
+  await expect(page.locator('fieldset label')).toHaveText(options)
+  await expect(page.getByRole('status')).toContainText('尚未保存')
+  await expect(page.getByText('交卷摘要')).toHaveCount(0)
+  await page.unroute('**/draft')
+  await page.getByRole('button', { name: '重试保存' }).click()
+  await expect(page.getByRole('status')).toContainText('已保存')
+  await page.getByRole('button', { name: '回到讲解' }).click()
+  await expect(page.getByRole('figure')).toBeVisible()
+})
+
+test('unreachable backend keeps the last local quiz usable across refresh', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '直接测' }).click()
+  const input = page.getByRole('textbox', { name: '批量作答' })
+  await input.fill('A,B?,C')
+  await expect(page.getByRole('status')).toContainText('已保存')
+  const options = await page.locator('fieldset label').allTextContents()
+  await page.route('**/api/**', (route) => route.abort('internetdisconnected'))
+  await page.reload()
+  await expect(input).toHaveValue('A,B?,C')
+  await expect(page.locator('fieldset label')).toHaveText(options)
+  await expect(page.getByText(/离线/)).toBeVisible()
+  await input.fill('A,B?,C,跳')
+  await expect(page.getByRole('status')).toContainText('尚未保存')
+  await page.unroute('**/api/**')
+  await page.reload()
+  await expect(input).toHaveValue('A,B?,C,跳')
+  await page.getByRole('button', { name: '重试保存' }).click()
+  await expect(page.getByRole('status')).toContainText('已保存')
+  await page.getByRole('button', { name: '回到讲解' }).click()
+  await expect(page.getByRole('figure')).toBeVisible()
+})
+
+test('lost confirmation receipt can be retried without duplicating the five graded attempts', async ({
+  page,
+}, info) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '直接测' }).click()
+  const input = page.getByRole('textbox', { name: '批量作答' })
+  await input.fill('A,,?,跳,D')
+  const second = page.getByRole('group', { name: /^2\./ })
+  await second.getByRole('radio').nth(1).press('Space')
+  await second.getByRole('button', { name: '不确定' }).press('Enter')
+  await expect(input).toHaveValue('A,B?,?,跳,D')
+  await expect(page.getByRole('status')).toContainText('已保存')
+  const submit = page.getByRole('button', { name: '确认交卷' })
+  await submit.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: info.outputPath('sheet.png') })
+  await page.route(
+    '**/submissions',
+    async (route) => {
+      const result = await route.fetch()
+      expect(result.ok()).toBeTruthy()
+      await route.abort('internetdisconnected')
+    },
+    { times: 1 },
+  )
+  await submit.press('Enter')
+  await expect(page.getByRole('alert')).toContainText('未收到交卷结果')
+  await expect(input).toHaveValue('A,B?,?,跳,D')
+  await submit.press('Enter')
+  const summary = page.getByRole('region', { name: '交卷摘要' })
+  await expect(summary).toContainText('共 5 题，有效选项 3 题')
+  await expect(summary).toContainText(/答对 2.*答错 1.*不会 1.*跳过 1/)
+  await expect(summary).toContainText('独立通过 0/3')
+  await expect(summary).toContainText('未开始 3')
+  await expect(summary.getByRole('link')).toHaveText([
+    /第 3 题.*循环队列判满.*待补/,
+    /第 5 题.*循环队列长度.*待补/,
+    /第 2 题.*循环队列判空.*待独立验证/,
+  ])
+  const review = page.getByRole('article')
+  await expect(review).toContainText(/栈的先进后出.*独立正确 1 次/)
+  await expect(review).toContainText('答对但不确定')
+  await expect(review).toContainText(/共享栈.*未验证/)
+  await expect(review).toContainText('标准答案 B · 3')
+  await expect(review).toContainText('(1 − 6 + 8) mod 8 = 3')
+  await page.screenshot({ path: info.outputPath('summary.png') })
+  await page.reload()
+  await expect(summary).toContainText('独立通过 0/3')
+  await expect(input).toHaveCount(0)
+  await page.getByRole('button', { name: '重新作答' }).click()
+  await expect(input).toHaveValue('')
+  await expect(summary).toHaveCount(0)
+  await page.getByRole('button', { name: '回到讲解' }).click()
+  await expect(page.getByRole('figure')).toBeVisible()
+})
+
+test('confirmed blanks have no retest denominator and can inspect the source and diagram after grading', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '直接测' }).click()
+  await page.getByRole('textbox', { name: '批量作答' }).fill('稍后,,跳,跳,')
+  await page.getByRole('checkbox', { name: '确认留空' }).check()
+  await page.getByRole('button', { name: '确认交卷' }).click()
+  const summary = page.getByRole('region', { name: '交卷摘要' })
+  await expect(summary).toContainText('未答 3')
+  await expect(summary).toContainText('不适用')
+  const last = page.getByRole('button', { name: '回到原文' }).last()
+  await expect(last).toBeVisible()
+  await last.press('Enter')
+  await expect(page.getByRole('region', { name: '原文证据' })).toContainText('第 2 页')
+  await page.getByRole('button', { name: '收起原文' }).press('Enter')
+  await expect(last).toBeFocused()
+  await page.getByText('看下标回绕图').click()
+  await expect(page.getByRole('figure')).toContainText('6 → 7 → 0')
+  await page.getByRole('button', { name: '重新作答' }).click()
+  await expect(page.getByRole('textbox', { name: '批量作答' })).toHaveValue('')
+  await page.getByRole('button', { name: '回到讲解' }).click()
+  await expect(page.getByRole('figure')).toBeVisible()
+})

@@ -1,3 +1,28 @@
+from typing import TypedDict
+
+
+class Citation(TypedDict):
+    document: str
+    page: int
+    page_text: str
+    passage: str
+
+
+class QueueDiagram(TypedDict):
+    path: list[int]
+    rear: int
+    captions: list[str]
+    notes: list[str]
+
+
+DIAGRAM: QueueDiagram = {
+    "path": [6, 7, 0],
+    "rear": 1,
+    "captions": ["队内", "待写", "空闲", "空闲", "空闲", "保留", "队头", "队内"],
+    "notes": ["队头是第一个有效位置。", "再走一格，绕回下标 0。", "下一格是 rear，在这里停止。"],
+}
+
+
 PAGES = {
     1: (
         "线性表可以限制插入和删除发生的位置。",
@@ -12,10 +37,11 @@ PAGES = {
         "若没有额外的计数器，队满和队空都可能出现两指针重合的情形。",
         "约定留出一个空位，则 front = rear 表示队空，(rear + 1) mod N = front 表示队满。有效容量为 N − 1。",
     ),
+    4: ("两个栈共用一个数组，从两端向中间增长。两栈顶下标相邻时，中间已没有可分配的空间。",),
 }
 
 
-def citation(page: int, paragraph: int) -> dict:
+def citation(page: int, paragraph: int) -> Citation:
     return {
         "document": "OpenMind 数据结构讲义",
         "page": page,
@@ -66,26 +92,28 @@ STEPS = [
 QUESTIONS = [
     {
         "id": "stack-order",
+        "verification_status": "curated",
+        "topic": "栈的先进后出",
         "prompt": "空栈依次压入 甲、乙、丙，随后连续出栈。出栈顺序是？",
         "options": ["丙、乙、甲", "甲、乙、丙", "乙、甲、丙", "丙、甲、乙"],
+        "answer": "A",
+        "explanation": "丙最后入栈，位于栈顶。先取丙，再取乙，最后取甲。",
+        "citation": citation(1, 2),
     },
     {
-        "id": "queue-order",
-        "prompt": "空队列依次入队 3、5，出队一次，再入队 7。此时队头元素是？",
-        "options": ["3", "5", "7", "队列已空"],
-    },
-    {
-        "id": "queue-wrap",
-        "prompt": "长度为 10 的循环队列中，rear 指向下一写入位。若 rear = 9，成功入队后 rear 是？",
-        "options": ["8", "9", "0", "1"],
-    },
-    {
-        "id": "queue-length",
-        "prompt": "数组长度为 12，保留一个空位。front = 9 指向队头，rear = 2 指向下一写入位。队长是？",
-        "options": ["7", "4", "5", "6"],
+        "id": "queue-empty",
+        "verification_status": "curated",
+        "topic": "循环队列判空",
+        "prompt": "循环队列保留一个空位，front 指向队头，rear 指向下一写入位。何时队空？",
+        "options": ["rear = 0", "front = rear", "front = 0", "rear = front + 1"],
+        "answer": "B",
+        "explanation": "队头与下一写入位重合时，没有等待出队的元素，所以 front = rear。",
+        "citation": citation(3, 2),
     },
     {
         "id": "queue-full",
+        "verification_status": "curated",
+        "topic": "循环队列判满",
         "prompt": "用长度为 N 的数组实现循环队列，保留一个空位。front 指向队头，rear 指向下一写入位。何时队满？",
         "options": [
             "front = rear",
@@ -93,5 +121,28 @@ QUESTIONS = [
             "(front + 1) mod N = rear",
             "(rear + 1) mod N = front",
         ],
+        "answer": "D",
+        "explanation": "再写一个元素就会让 rear 追上 front，与队空混淆。因此提前一格判满。",
+        "citation": citation(3, 2),
+    },
+    {
+        "id": "shared-stack",
+        "verification_status": "curated",
+        "topic": "共享栈",
+        "prompt": "两个栈从数组两端相向增长，top1、top2 分别指向各自栈顶。何时共享栈满？",
+        "options": ["top1 = top2", "top1 = 0", "top1 + 1 = top2", "top1 + 2 = top2"],
+        "answer": "C",
+        "explanation": "两栈顶相邻时没有空位，即 top1 + 1 = top2。",
+        "citation": citation(4, 1),
+    },
+    {
+        "id": "queue-length",
+        "verification_status": "curated",
+        "topic": "循环队列长度",
+        "prompt": "循环队列的数组长度为 8，留一个空位。front = 6 指向队头，rear = 1 指向下一写入位。队内有几个元素？",
+        "options": ["2", "3", "4", "5"],
+        "answer": "B",
+        "explanation": "沿出队顺序，占用的位置是 6、7、0。下一个写入位置 1 不计入。队列长度为 (rear − front + N) mod N = (1 − 6 + 8) mod 8 = 3。",
+        "citation": citation(2, 2),
     },
 ]

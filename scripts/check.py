@@ -68,7 +68,24 @@ def main():
                 os.environ["OPENMIND_WEB_PORT"] = str(web.getsockname()[1])
             pnpm = shutil.which("pnpm") or "pnpm"
             subprocess.run([pnpm, "--dir", "web", "build"], check=True)
-            subprocess.run([pnpm, "--dir", "web", "test"], check=True)
+            # A first attempt on desktop must not turn the same mobile quiz into a repeat.
+            with psycopg.connect(url, autocommit=True) as db:
+                db.execute("CREATE DATABASE openmind_test_mobile")
+            for project, database in (("desktop", url), ("mobile", url + "_mobile")):
+                subprocess.run(
+                    [
+                        pnpm,
+                        "--dir",
+                        "web",
+                        "test",
+                        "--project",
+                        project,
+                        "--output",
+                        f"test-results/{project}",
+                    ],
+                    env={**os.environ, "OPENMIND_TEST_DATABASE_URL": database},
+                    check=True,
+                )
     finally:
         subprocess.run(["docker", "rm", "-f", "-v", container], check=True)
 
