@@ -33,7 +33,7 @@ export type Grade = {
 export type BatchResult = {
   attempts: Attempt[]
   feedback: ((Grade & { explanation: string; citation: Citation }) | null)[]
-  previous: { attempt: Attempt; feedback: Grade }[]
+  previous: { attempt: Attempt; feedback: Grade | null; prompt: string; options: string[] }[]
   conflict: ConventionConflict | null
   summary: {
     counts: Record<string, number>

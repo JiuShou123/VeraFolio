@@ -74,6 +74,7 @@ def submit(
             question["topic"],
             a.choice == question["answer"]
             if a.choice
+            and question["answer"] is not None
             and question["verification_status"] != "unverified"
             and question["topic"] not in suspended
             else None,
@@ -110,7 +111,7 @@ def replay(
     *,
     missing: AbstractSet[str] = frozenset(),
     suspended: AbstractSet[str] = frozenset(),
-    answer_keys: Mapping[str, str] | None = None,
+    answer_keys: Mapping[tuple[UUID, str], str | None] | None = None,
     disputed: AbstractSet[tuple[UUID, str]] = frozenset(),
 ) -> Replay:
     counts = Counter()
@@ -125,7 +126,8 @@ def replay(
         if a.topic in suspended:
             mastery[a.topic] = "conflict_suspended"
             continue
-        if (a.batch_token, a.question_id) in disputed:
+        key = (a.batch_token, a.question_id)
+        if key in disputed:
             if mastery[a.topic] == "unverified":
                 mastery[a.topic] = "conflict_suspended"
             continue
@@ -133,8 +135,14 @@ def replay(
             if a.batch_token == batch_token:
                 counts["unverified"] += 1
             continue
-        if a.choice and answer_keys and a.question_id in answer_keys:
-            a = replace(a, correct=a.choice == answer_keys[a.question_id])
+        if answer_keys and key in answer_keys:
+            answer = answer_keys[key]
+            if answer is None:
+                if mastery[a.topic] == "unverified":
+                    mastery[a.topic] = "conflict_suspended"
+                continue
+            if a.choice:
+                a = replace(a, correct=a.choice == answer)
         if a.choice and a.correct is None:
             mastery[a.topic] = "conflict_suspended"
             continue

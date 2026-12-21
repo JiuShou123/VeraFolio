@@ -143,9 +143,9 @@ class ConventionConflict(BaseModel):
 _REAR = re.compile(
     r"(?<![a-z])rear\s*(?:指针\s*)?(?:指向|表示|指的是|为|[:：→])\s*"
     r"(?:(?P<next>(?:队?尾(?:\s*元素)?的?\s*)?"
-    r"(?:下一(?:个|次)?(?:可?写入|插入)?的?(?:空位|位置|位|空格)|后一(?:个位置|位)))"
+    r"(?:(?:下一(?:个|次)?|下次)(?:可?写入|插入)?的?(?:空位|位置|位|空格)|后一(?:个位置|位)))"
     r"|(?:队?尾(?:\s*元素)?|最后一个元素))"
-    r"[ \t]*(?:[。；;]|(?=[，,、）)\n\r]|$))",
+    r"[ \t]*(?:[。.；;]|(?=[，,、）)\n\r]|$))",
     re.IGNORECASE,
 )
 
@@ -256,7 +256,7 @@ class KnowledgeVault:
                     key = "next_slot" if match["next"] else "tail"
                     if key in citations:
                         continue
-                    start = 1 + max(body.rfind(c, 0, match.start()) for c in "。；;！？\r\n")
+                    start = 1 + max(body.rfind(c, 0, match.start()) for c in "。.；;！？\r\n")
                     citations[key] = Citation(**row, passage=body[start : match.end()].strip())
                     if len(citations) == 2:
                         conflict = ConventionConflict(**citations)

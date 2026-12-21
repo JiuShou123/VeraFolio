@@ -161,22 +161,22 @@ QUESTIONS = [
     },
 ]
 
-REAR_TOPICS = {q["topic"] for q in QUESTIONS if q["id"].startswith("queue-")}
-
 TAIL_ANSWERS = {
-    "queue-empty": (
-        "D",
+    ("queue-empty", "循环队列判空"): (
+        "(rear + 1) mod N = front",
         "队尾的下一格是写入位。它与队头重合时队空，因此 (rear + 1) mod N = front。",
     ),
-    "queue-full": (
-        "B",
+    ("queue-full", "循环队列判满"): (
+        "(rear + 2) mod N = front",
         "队尾之后只剩一个保留空位，再往前一格就是队头，因此 (rear + 2) mod N = front。",
     ),
-    "queue-length": (
-        "C",
+    ("queue-length", "循环队列长度"): (
+        "4",
         "队尾元素也计入队长。下标依次是 6、7、0、1，队长为 (1 − 6 + 1 + 8) mod 8 = 4。",
     ),
 }
+
+REAR_TOPICS = {topic for _, topic in TAIL_ANSWERS}
 
 TAIL_CARDS = [
     {
