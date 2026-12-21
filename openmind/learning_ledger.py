@@ -106,7 +106,6 @@ def replay(
 ) -> Replay:
     counts = Counter()
     mastery = {}
-    active = {}
     seen = set()
     last_pass = {}
     weak = {}
@@ -122,7 +121,9 @@ def replay(
             outcome = a.confidence if a.correct is None else "right" if a.correct else "wrong"
             counts[outcome] += 1
         deferred = a.confidence in ("unanswered", "self_skipped")
-        independent = a.confidence == "confident" and not (a.hints_used or a.solution_viewed)
+        independent = (
+            unseen and a.confidence == "confident" and not (a.hints_used or a.solution_viewed)
+        )
         if a.variant and unseen and weak.get(a.topic) in ("missing", "not_started"):
             if deferred:
                 weak[a.topic] = "abandoned"
@@ -135,7 +136,7 @@ def replay(
         previous = last_pass.pop(a.topic, None)
         if not a.correct:
             mastery[a.topic] = "needs_remediation"
-        elif not independent or not unseen:
+        elif not independent:
             mastery[a.topic] = "needs_verification"
         else:
             last_pass[a.topic] = a
@@ -144,15 +145,13 @@ def replay(
                 if previous and (a.variant or previous.variant)
                 else "verified_once"
             )
-        if a.batch_token == batch_token:
-            active[a.topic] = True
-            if not a.correct or not independent:
-                weak[a.topic] = "missing" if a.topic in missing else "not_started"
+        if a.batch_token == batch_token and (not a.correct or not independent):
+            weak[a.topic] = "missing" if a.topic in missing else "not_started"
 
     queue = [
         topic
         for state in ("needs_remediation", "needs_verification")
-        for topic in active
+        for topic in weak
         if mastery[topic] == state
     ]
     rate = IndependentRetestPassRate(len(weak), **Counter(weak.values()))

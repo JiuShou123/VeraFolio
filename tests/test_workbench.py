@@ -345,6 +345,7 @@ async def test_restart_requires_a_completed_batch_and_keeps_old_attempts_for_rep
     repeated = {**batch, **next_quiz["draft"], "sheet": "A,B,D,C,B"}
     result = (await client.post(url + "/submissions", json=repeated)).json()
     assert result["summary"]["mastery"]["循环队列长度"] == "needs_verification"
+    assert len(result["summary"]["queue"]) == result["summary"]["retest"]["total"] == 5
 
 
 async def test_worked_queue_path_only_available_in_the_lesson_or_confirmed_feedback(client):

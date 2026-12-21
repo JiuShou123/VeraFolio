@@ -15,7 +15,7 @@ import {
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { request, type Action, type Space, type Workbench } from './api'
-import { localDraft } from './drafts'
+import { localDraft, removeMissingDrafts } from './drafts'
 import { Materials, Remove } from './Materials'
 import { Reading } from './Reading'
 import { Quiz } from './Quiz'
@@ -283,17 +283,26 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
 }
 
 function App() {
-  const catalog = useQuery({ queryKey: ['spaces'], queryFn: () => request<Space[]>('') })
+  const catalog = useQuery({
+    queryKey: ['spaces'],
+    queryFn: async () => {
+      const spaces = await request<Space[]>('')
+      await removeMissingDrafts(spaces).catch(() => {})
+      return spaces
+    },
+  })
   const selected = route.useSearch().space
   const id = selected ? catalog.data?.find((item) => item.id === selected)?.id : catalog.data?.[0]?.id
   const study = useQuery({
     queryKey: ['space', id],
     queryFn: () => request<Workbench>('/' + id),
     enabled: !!id,
+    gcTime: 0,
   })
   const error = catalog.error ?? study.error
   const offline = useQuery({
     queryKey: ['offline', selected],
+    gcTime: 0,
     enabled: !!error && !study.data,
     queryFn: async () =>
       (await localDraft(selected ?? '00000000-0000-4000-8000-000000000408'))?.space ?? null,
