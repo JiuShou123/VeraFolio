@@ -49,8 +49,10 @@ export function Quiz({ space, pending, back }: { space: Workbench; pending: bool
     },
   })
   useEffect(() => {
+    const initial = version.current
     localDraft(space.id)
       .then(async (local) => {
+        if (version.current !== initial) return
         const draft = local?.space.draft
         if (local?.pending && draft?.batch_token === saved.current.batch_token) {
           setConflict(draft.revision < saved.current.revision && saved.current.sheet !== draft.sheet)
@@ -62,6 +64,10 @@ export function Quiz({ space, pending, back }: { space: Workbench; pending: bool
         }
       })
       .catch(() => setStatus('尚未保存，本机存储不可用。请保留页面并重试。'))
+    return () => {
+      // A reply from this visit must not replace a later edit after switching spaces.
+      version.current++
+    }
   }, [space.id])
   const tokens = sheet.split(/\r\n|[,，\r\n]/)
   const answers = questions.map((q, i) => preview(q, tokens[i]))

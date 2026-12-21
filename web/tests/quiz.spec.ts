@@ -1,5 +1,137 @@
 import { expect, test } from '@playwright/test'
 
+test('a late save reply from a previous visit cannot replace newer unsynced answers', async ({
+  page,
+  request,
+}) => {
+  const created = await request.post('/api/spaces', { data: { subject: '数学一', chapter: '延迟保存' } })
+  const { id } = await created.json()
+  let release!: () => void
+  const hold = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  try {
+    await page.goto('/')
+    await page.getByRole('button', { name: '直接测' }).click()
+    const input = page.getByRole('textbox', { name: '批量作答' })
+    await input.fill('D,C')
+    await expect(page.getByRole('status')).toContainText('已保存')
+    let saved!: () => void
+    const sent = new Promise<void>((resolve) => {
+      saved = resolve
+    })
+    await page.route(
+      '**/draft',
+      async (route) => {
+        const response = await route.fetch()
+        saved()
+        await hold
+        await route.fulfill({ response })
+      },
+      { times: 1 },
+    )
+    await input.fill('B,B?,C')
+    await sent
+    const switcher = page.getByLabel('切换学习空间')
+    await switcher.selectOption(id)
+    await expect(page.getByRole('banner')).toContainText('延迟保存')
+    await switcher.selectOption({ label: '408 · 栈与队列' })
+    await expect(input).toHaveValue('B,B?,C')
+    await page.route('**/draft', (route) => route.abort('internetdisconnected'))
+    await input.fill('C,D,?,跳,A')
+    await expect(page.getByRole('status')).toContainText('尚未保存')
+    const finished = page.waitForResponse('**/draft')
+    release()
+    await finished
+    await page.reload()
+    await expect(input).toHaveValue('C,D,?,跳,A')
+    await expect(page.getByRole('status')).toContainText('尚未保存')
+    await page.unroute('**/draft')
+    await page.getByRole('button', { name: '重试保存' }).click()
+    await expect(page.getByRole('status')).toContainText('已保存')
+    await page.getByRole('button', { name: '回到讲解' }).click()
+    await expect(page.getByRole('figure')).toBeVisible()
+  } finally {
+    release()
+    await request.delete('/api/spaces/' + id)
+  }
+})
+
+for (const explicit of [true, false]) {
+  test(`remote deletion clears the ${explicit ? 'linked' : 'default'} quiz before an offline refresh`, async ({
+    page,
+    request,
+  }) => {
+    const [sample] = await (await request.get('/api/spaces')).json()
+    await page.goto(explicit ? '/?space=' + sample.id : '/')
+    await page.getByRole('button', { name: '直接测' }).click()
+    const input = page.getByRole('textbox', { name: '批量作答' })
+    await input.fill('A,B?,C')
+    await expect(page.getByRole('status')).toContainText('已保存')
+    await page.route('**/api/spaces', (route) => route.fulfill({ json: [] }), { times: 1 })
+    await page.reload()
+    if (explicit) await expect(page.getByRole('alert')).toContainText('学习空间不存在')
+    else await expect(page.getByRole('heading', { name: '新建学习空间' })).toBeVisible()
+    await page.route('**/api/**', (route) => route.abort('internetdisconnected'))
+    await page.reload()
+    await expect(page.getByRole('alert')).toContainText('无法打开学习空间')
+    await expect(input).toHaveCount(0)
+    await page.unroute('**/api/**')
+    await page.reload()
+    await page.getByRole('button', { name: '回到讲解' }).click()
+    await expect(page.getByRole('figure')).toBeVisible()
+  })
+}
+
+test('switching spaces restores the last saved selections including revisions from another device', async ({
+  page,
+  request,
+  browser,
+}) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '直接测' }).click()
+  const input = page.getByRole('textbox', { name: '批量作答' })
+  await input.fill('A,B?,C')
+  await expect(page.getByRole('status')).toContainText('已保存')
+  await page.getByRole('button', { name: '新建空间' }).click()
+  await page.getByLabel('学科名称').fill('数学一')
+  await page.getByLabel('当前章节').fill('草稿隔离')
+  await page.getByRole('button', { name: '创建并进入' }).click()
+  await expect(page.getByRole('banner')).toContainText('草稿隔离')
+  const other = new URL(page.url()).searchParams.get('space')
+  try {
+    await expect(input).toHaveCount(0)
+    await page.getByLabel('切换学习空间').selectOption({ label: '408 · 栈与队列' })
+    await expect(input).toHaveValue('A,B?,C')
+    await expect(page.locator('input[type=radio]:checked')).toHaveCount(3)
+    await expect(page.getByRole('status')).toContainText('已保存')
+    const sample = page.url()
+    await page.getByLabel('切换学习空间').selectOption(other!)
+    await expect(page.getByRole('banner')).toContainText('草稿隔离')
+    const device = await browser.newPage({ viewport: page.viewportSize()! })
+    try {
+      await device.goto(sample)
+      await device.getByRole('textbox', { name: '批量作答' }).fill('D,?,A')
+      await expect(device.getByRole('status')).toContainText('已保存')
+    } finally {
+      await device.close()
+    }
+    await page.getByLabel('切换学习空间').selectOption({ label: '408 · 栈与队列' })
+    await expect(input).toHaveValue('D,?,A')
+    await expect(page.getByRole('status')).toContainText('已保存')
+    await page.route('**/api/**', (route) => route.abort('internetdisconnected'))
+    await page.reload()
+    await expect(input).toHaveValue('D,?,A')
+    await expect(page.getByText('交卷摘要')).toHaveCount(0)
+    await page.unroute('**/api/**')
+    await page.reload()
+    await page.getByRole('button', { name: '回到讲解' }).click()
+    await expect(page.getByRole('figure')).toBeVisible()
+  } finally {
+    await request.delete('/api/spaces/' + other)
+  }
+})
+
 test('an older offline draft cannot overwrite another device without an explicit choice', async ({
   page,
   browser,
@@ -308,6 +440,12 @@ test('lost confirmation receipt can be retried without duplicating the five grad
   await page.getByRole('button', { name: '重新作答' }).click()
   await expect(input).toHaveValue('')
   await expect(summary).toHaveCount(0)
+  await input.fill('A,B,D,C,B')
+  await submit.click()
+  await expect(summary).toContainText('独立通过 0/5')
+  await expect(summary.getByRole('link')).toHaveCount(5)
+  await page.getByRole('button', { name: '重新作答' }).click()
+  await expect(input).toHaveValue('')
   await page.getByRole('button', { name: '回到讲解' }).click()
   await expect(page.getByRole('figure')).toBeVisible()
 })

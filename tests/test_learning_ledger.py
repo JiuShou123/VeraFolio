@@ -84,6 +84,22 @@ def test_a_student_confirmed_key_can_be_graded_without_becoming_independent_evid
     assert ledger.replay(history, token).mastery == {"栈的先进后出": "needs_verification"}
 
 
+def test_all_correct_repeats_still_require_five_independent_retests():
+    original = ledger.submit(QUESTIONS, "A,B?,?,跳,D", uuid4())
+    token = uuid4()
+    repeated = ledger.submit(QUESTIONS, "A,B,D,C,B", token, history=original)
+    summary = ledger.replay(original + repeated, token)
+    assert summary.queue == [
+        "栈的先进后出",
+        "循环队列判空",
+        "循环队列判满",
+        "共享栈",
+        "循环队列长度",
+    ]
+    assert set(summary.mastery.values()) == {"needs_verification"}
+    assert (summary.retest.passed, summary.retest.total, summary.retest.not_started) == (0, 5, 5)
+
+
 def test_replay_prioritizes_wrong_and_unknown_before_uncertain_and_keeps_all_three():
     token = uuid4()
     history = ledger.submit(QUESTIONS, "A, B?, ?, 跳, D", token)
