@@ -1,11 +1,16 @@
+from dataclasses import dataclass, field
+from itertools import chain
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field, StrictBool, TypeAdapter
 from sqlalchemy import (
+    Boolean,
     Column,
     ForeignKey,
+    ForeignKeyConstraint,
     Integer,
     MetaData,
     Table,
@@ -17,8 +22,17 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
-from .curated import DIAGRAM, QUESTIONS, Citation, QueueDiagram
+from .curated import (
+    DIAGRAM,
+    QUESTIONS,
+    REAR_TOPICS,
+    TAIL_ANSWERS,
+    TAIL_DIAGRAM,
+    Citation,
+    QueueDiagram,
+)
 from .learning_ledger import Attempt, Replay, replay, submit
+from .vault import ConventionConflict
 
 metadata = MetaData()
 drafts = Table(
@@ -53,6 +67,29 @@ attempts = Table(
     Column("fact", JSONB, nullable=False),
 )
 attempt = TypeAdapter(Attempt)
+disputes = Table(
+    "disputes",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("space_id", Uuid, nullable=False),
+    Column("batch_token", Uuid, nullable=False),
+    Column("question_id", Text, nullable=False),
+    Column("disputed", Boolean, nullable=False),
+    Column("corrected_answer", Text),
+    Column("convention", Text),
+    ForeignKeyConstraint(
+        ["space_id", "batch_token"],
+        ["submission_batches.space_id", "submission_batches.batch_token"],
+        ondelete="CASCADE",
+    ),
+)
+
+
+class Dispute(BaseModel, extra="forbid"):
+    batch_token: UUID
+    question_id: str = Field(min_length=1, max_length=128, pattern=r"^[^\x00]+$")
+    disputed: StrictBool
+    corrected_answer: Literal["A", "B", "C", "D"] | None = None
 
 
 class DraftSubmission(BaseModel, extra="forbid"):
@@ -66,17 +103,30 @@ class ConfirmBatch(DraftSubmission):
     confirm_blanks: StrictBool = False
 
 
-class Feedback(BaseModel):
+class Grade(BaseModel):
     answer: str
+    correct: bool | None
+    disputed: bool = False
+    corrections: list[str] = []
+
+
+class Feedback(Grade):
     explanation: str
     citation: Citation
+
+
+class PreviousAttempt(BaseModel):
+    attempt: Attempt
+    feedback: Grade
 
 
 class BatchResult(BaseModel):
     attempts: list[Attempt]
     summary: Replay
-    feedback: list[Feedback]
-    diagram: QueueDiagram
+    feedback: list[Feedback | None]
+    diagram: QueueDiagram | None
+    conflict: ConventionConflict | None = None
+    previous: list[PreviousAttempt] = []
 
 
 async def read_history(db, space_id: UUID) -> list[Attempt]:
@@ -89,30 +139,143 @@ async def read_history(db, space_id: UUID) -> list[Attempt]:
     return [attempt.validate_python(fact) for fact in (await db.scalars(query))]
 
 
-def batch_result(history: list[Attempt], row) -> BatchResult | None:
+def _convention(conflict: ConventionConflict | None, question_id: str):
+    if question_id in TAIL_ANSWERS:
+        return conflict.active if conflict else "next_slot"
+    return None
+
+
+@dataclass
+class Review:
+    conflict: ConventionConflict | None
+    disputed: set[tuple[UUID, str]] = field(default_factory=set)
+    corrections: dict[str, list[str]] = field(default_factory=dict)
+
+    @property
+    def suspended(self):
+        return REAR_TOPICS if self.conflict and self.conflict.active is None else set()
+
+    def questions(self, row):
+        questions = []
+        for original in row.questions:
+            q = original.copy()
+            if q["id"] in TAIL_ANSWERS and self.conflict:
+                if self.conflict.active == "tail":
+                    q["prompt"] = q["prompt"].replace("指向下一写入位", "指向队尾元素")
+                    q["answer"], q["explanation"] = TAIL_ANSWERS[q["id"]]
+                    q["citation"] = self.conflict.tail.model_dump()
+                elif self.conflict.active is None:
+                    q["prompt"] = q["prompt"].replace("指向下一写入位", "的约定待确认")
+            if changes := self.corrections.get(q["id"]):
+                q["corrections"] = [q["answer"], *changes]
+                q["answer"] = changes[-1]
+                q["explanation"] = "已按你更正的答案重新判分，请结合原文核对。"
+            questions.append(q)
+        return questions
+
+    def feedback(self, a: Attempt, q: dict) -> Feedback | None:
+        if a.topic in self.suspended:
+            return None
+        disputed = (a.batch_token, a.question_id) in self.disputed
+        return Feedback(
+            **q,
+            disputed=disputed,
+            correct=a.choice == q["answer"] if a.choice and not disputed else None,
+        )
+
+
+async def read_review(db, space_id: UUID, conflict: ConventionConflict | None):
+    query = select(disputes).where(disputes.c.space_id == space_id).order_by(disputes.c.id)
+    review = Review(conflict)
+    for event in await db.execute(query):
+        key = (event.batch_token, event.question_id)
+        if event.disputed:
+            review.disputed.add(key)
+        else:
+            review.disputed.discard(key)
+        if event.corrected_answer and event.convention == _convention(conflict, event.question_id):
+            review.corrections.setdefault(event.question_id, []).append(event.corrected_answer)
+    return review
+
+
+async def record_dispute(db, space_id: UUID, action: Dispute, result: BatchResult | None):
+    if result:
+        current = zip(result.attempts, result.feedback, strict=True)
+        previous = ((p.attempt, p.feedback) for p in result.previous)
+        for a, feedback in chain(current, previous):
+            if (a.batch_token, a.question_id) != (action.batch_token, action.question_id):
+                continue
+            if not feedback or not a.choice or a.verification_status == "unverified":
+                break
+            if action.corrected_answer:
+                if action.disputed:
+                    raise HTTPException(422, "更正答案时请同时解除异议")
+                if not feedback.disputed and feedback.answer != action.corrected_answer:
+                    raise HTTPException(409, "请先对当前判分提出异议")
+            if action.disputed != feedback.disputed:
+                await db.execute(
+                    insert(disputes).values(
+                        space_id=space_id,
+                        convention=_convention(result.conflict, a.question_id),
+                        **action.model_dump(),
+                    )
+                )
+            return
+    raise HTTPException(409, "请先选择本空间已判分的作答")
+
+
+def batch_result(history: list[Attempt], row, review: Review) -> BatchResult | None:
     current = [a for a in history if a.batch_token == row.batch_token]
     if current:
+        suspended = review.suspended
+        conflict = review.conflict
+        questions = {q["id"]: q for q in review.questions(row)}
+        keys = {
+            name: q["answer"]
+            for name, q in questions.items()
+            if name in TAIL_ANSWERS or name in review.corrections
+        }
+        diagram = TAIL_DIAGRAM if conflict and conflict.active == "tail" else DIAGRAM
         return BatchResult(
             attempts=current,
-            summary=replay(history, row.batch_token),
-            feedback=[Feedback.model_validate(q) for q in row.questions],
-            diagram=DIAGRAM,
+            summary=replay(
+                history,
+                row.batch_token,
+                suspended=suspended,
+                answer_keys=keys,
+                disputed=review.disputed,
+            ),
+            feedback=[review.feedback(a, questions[a.question_id]) for a in current],
+            previous=[
+                PreviousAttempt(attempt=a, feedback=feedback)
+                for a in history
+                if a.batch_token != row.batch_token
+                and a.choice
+                and a.question_id in questions
+                and (feedback := review.feedback(a, questions[a.question_id]))
+            ],
+            diagram=None if suspended else diagram,
+            conflict=conflict,
         )
     return None
 
 
-async def submit_batch(db, space_id: UUID, batch: ConfirmBatch):
+async def submit_batch(
+    db, space_id: UUID, batch: ConfirmBatch, conflict: ConventionConflict | None
+):
     if not batch.confirm_submission:
         raise HTTPException(422, "请先确认交卷")
     row = await locked_draft(db, space_id, batch)
     history = await read_history(db, space_id)
+    review = await read_review(db, space_id, conflict)
     try:
         facts = submit(
-            row.questions,
+            review.questions(row),
             batch.sheet,
             batch.batch_token,
             confirm_blanks=batch.confirm_blanks,
             history=history,
+            suspended=review.suspended,
         )
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
@@ -135,7 +298,7 @@ async def submit_batch(db, space_id: UUID, batch: ConfirmBatch):
                 for i, a in enumerate(facts)
             ],
         )
-    return batch_result(history + facts, row)
+    return batch_result(history + facts, row, review)
 
 
 async def locked_draft(db, space_id: UUID, draft: DraftSubmission):
@@ -172,14 +335,15 @@ async def save_draft(db, space_id: UUID, draft: DraftSubmission) -> DraftSubmiss
     return draft.model_copy(update={"revision": row.revision + 1})
 
 
-async def current_quiz(db, space_id: UUID):
+async def current_quiz(db, space_id: UUID, conflict: ConventionConflict | None):
     query = select(drafts).where(drafts.c.space_id == space_id)
     row = (await db.execute(query)).mappings().first()
     if row is None:
         start = insert(drafts).values(space_id=space_id, batch_token=uuid4(), questions=QUESTIONS)
         await db.execute(start.on_conflict_do_nothing())
         row = (await db.execute(query)).mappings().one()
-    result = batch_result(await read_history(db, space_id), row)
+    review = await read_review(db, space_id, conflict)
+    result = batch_result(await read_history(db, space_id), row, review)
     return {
         "result": result,
         "draft": DraftSubmission(
@@ -188,7 +352,8 @@ async def current_quiz(db, space_id: UUID):
         if result is None
         else None,
         "questions": [
-            {"id": q["id"], "prompt": q["prompt"], "options": q["options"]} for q in row.questions
+            {"id": q["id"], "prompt": q["prompt"], "options": q["options"]}
+            for q in review.questions(row)
         ],
     }
 

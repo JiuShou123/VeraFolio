@@ -184,3 +184,64 @@ def test_ineligible_retests_do_not_displace_wrong_or_abandoned_first_variants():
     history += ledger.submit(items, "A,跳,?", uuid4())
     rate = ledger.replay(history, token).retest
     assert (rate.total, rate.passed, rate.assisted, rate.failed, rate.abandoned) == (3, 0, 0, 2, 1)
+
+
+def test_unresolved_convention_suspends_only_affected_topics_including_prior_evidence():
+    first = ledger.submit(QUESTIONS, "A,B,D,C,B", uuid4())
+    token = uuid4()
+    history = first + ledger.submit(QUESTIONS, "B,A,?,跳,C", token)
+    summary = ledger.replay(
+        history, token, suspended={"循环队列判空", "循环队列判满", "循环队列长度"}
+    )
+    assert summary.mastery == {
+        "栈的先进后出": "needs_remediation",
+        "循环队列判空": "conflict_suspended",
+        "循环队列判满": "conflict_suspended",
+        "共享栈": "verified_once",
+        "循环队列长度": "conflict_suspended",
+    }
+    assert summary.counts == {"wrong": 1, "self_skipped": 1}
+    assert summary.queue == ["栈的先进后出"]
+    assert summary.retest.total == 1
+
+
+def test_replaying_an_active_convention_regrades_original_choices_without_mutating_them():
+    token = uuid4()
+    history = ledger.submit(QUESTIONS, "B,D,B,跳,C?", token)
+    keys = {"queue-empty": "D", "queue-full": "B", "queue-length": "C"}
+    tail = ledger.replay(history, token, answer_keys=keys)
+    assert tail.counts == {"right": 3, "wrong": 1, "self_skipped": 1}
+    assert tail.queue == ["栈的先进后出", "循环队列长度"]
+    assert tail.mastery["循环队列判满"] == "verified_once"
+    assert tail.mastery["循环队列长度"] == "needs_verification"
+    assert ledger.replay(history, token).counts == {"wrong": 4, "self_skipped": 1}
+    assert history[-1].choice == "C" and history[-1].correct is False
+
+
+def test_dispute_excludes_one_attempt_but_keeps_prior_evidence_and_first_try_history():
+    first = ledger.submit(QUESTIONS[:1], "A", uuid4())
+    token = uuid4()
+    history = first + ledger.submit(QUESTIONS[:2], "B,A", token)
+    disputed = {(token, "stack-order"), (token, "queue-empty")}
+    held = ledger.replay(history, token, disputed=disputed)
+    assert held.counts == {}
+    assert held.mastery == {"栈的先进后出": "verified_once", "循环队列判空": "conflict_suspended"}
+    assert held.queue == [] and held.retest.total == 0
+    withdrawn = ledger.replay(history, token)
+    assert withdrawn.queue == ["栈的先进后出", "循环队列判空"]
+    next_token = uuid4()
+    repeated = history + ledger.submit(QUESTIONS[1:2], "B", next_token)
+    replay = ledger.replay(repeated, next_token, disputed=disputed)
+    assert replay.mastery["循环队列判空"] == "needs_verification"
+
+
+def test_an_ungraded_choice_cannot_become_wrong_when_a_resolution_omits_its_answer_key():
+    token = uuid4()
+    held = ledger.submit(QUESTIONS[4:], "C", token, suspended={"循环队列长度"})
+    assert held[0].choice == "C" and held[0].correct is None
+    partial = ledger.replay(held, token, answer_keys={"queue-full": "B"})
+    assert partial.counts == {} and partial.queue == []
+    assert partial.mastery == {"循环队列长度": "conflict_suspended"}
+    resolved = ledger.replay(held, token, answer_keys={"queue-length": "C"})
+    assert resolved.counts == {"right": 1}
+    assert resolved.mastery == {"循环队列长度": "verified_once"}

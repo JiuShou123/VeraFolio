@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -181,6 +182,206 @@ async def open_quiz(client):
     url = f"/api/spaces/{sample}"
     response = await client.patch(url, json={"study_mode": "direct_test"})
     return url, response.json()
+
+
+async def import_conflict(client, url):
+    for name, text in [("讲义", "rear 指向下一空位。"), ("教材", "P0\n\nrear 指向队尾元素。")]:
+        response = await client.post(url + "/documents", json={"name": name, "text": text})
+        assert response.status_code == 201
+    return response.json()["id"]
+
+
+async def test_t05_conflict_withholds_grades_and_sources_until_the_proper_stage(client):
+    sample = (await client.get("/api/spaces")).json()[0]["id"]
+    url = f"/api/spaces/{sample}"
+    await import_conflict(client, url)
+    conflict = (await client.get(url)).json()["conflict"]
+    assert conflict["tail"]["passage"] == "rear 指向队尾元素。"
+    assert conflict["next_slot"]["passage"] == "rear 指向下一空位。"
+    assert conflict["active"] is None
+    _, quiz = await open_quiz(client)
+    assert quiz["conflict"] is None and "P0" not in str(quiz)
+    batch = {**quiz["draft"], "sheet": "A,D,B,B,C", "confirm_submission": True}
+    result = (await client.post(url + "/submissions", json=batch)).json()
+    assert result["conflict"] == conflict
+    assert result["summary"]["counts"] == {"right": 1, "wrong": 1}
+    assert result["summary"]["queue"] == ["共享栈"]
+    assert result["summary"]["mastery"]["循环队列长度"] == "conflict_suspended"
+    assert [a["correct"] for a in result["attempts"]] == [True, None, None, False, None]
+    assert [i for i, answer in enumerate(result["feedback"]) if answer is None] == [1, 2, 4]
+    assert result["diagram"] is None
+    assert (await client.get(url)).json()["result"] == result
+
+
+async def test_t05_switching_convention_regrades_only_queue_items_and_preserves_raw_history(client):
+    sample = (await client.get("/api/spaces")).json()[0]["id"]
+    url = f"/api/spaces/{sample}"
+    await import_conflict(client, url)
+    _, quiz = await open_quiz(client)
+    choose = {"active_convention": "tail"}
+    assert (await client.patch(url, json=choose)).status_code == 409
+    batch = {**quiz["draft"], "sheet": "A,D,B,B,C?", "confirm_submission": True}
+    raw = (await client.post(url + "/submissions", json=batch)).json()
+    tail = (await client.patch(url, json=choose)).json()
+    result = tail["result"]
+    assert result["conflict"]["active"] == "tail"
+    assert result["attempts"] == raw["attempts"]
+    assert result["summary"]["counts"] == {"right": 4, "wrong": 1}
+    assert result["summary"]["queue"] == ["共享栈", "循环队列长度"]
+    assert [f["answer"] for f in result["feedback"]] == ["A", "D", "B", "C", "C"]
+    assert [f["correct"] for f in result["feedback"]] == [True, True, True, False, True]
+    assert tail["questions"][1]["options"][3] == "(rear + 1) mod N = front"
+    assert tail["questions"][2]["options"][1] == "(rear + 2) mod N = front"
+    assert "指向队尾元素" in tail["questions"][4]["prompt"]
+    assert "6、7、0、1" in result["feedback"][4]["explanation"]
+    assert result["feedback"][4]["citation"]["document"] == "教材"
+    assert result["diagram"]["path"] == [6, 7, 0, 1]
+    assert (await client.post(url + "/submissions", json=batch)).json() == result
+    assert (await client.get(url)).json() == tail
+    assert (await client.patch(url, json={"active_convention": "other"})).status_code == 422
+    changed = (await client.patch(url, json={"active_convention": "next_slot"})).json()["result"]
+    assert changed["attempts"] == raw["attempts"]
+    assert [f["answer"] for f in changed["feedback"]] == ["A", "B", "D", "C", "B"]
+    assert changed["summary"]["counts"] == {"right": 1, "wrong": 4}
+    assert changed["summary"]["queue"] == ["循环队列判空", "循环队列判满", "共享栈", "循环队列长度"]
+    assert changed["feedback"][3] == result["feedback"][3] == raw["feedback"][3]
+
+
+async def test_t05_dispute_and_withdrawal_replay_one_attempt_without_losing_the_sheet(
+    client, database_url
+):
+    url, quiz = await open_quiz(client)
+    batch = {**quiz["draft"], "sheet": "B,B,D,C,B", "confirm_submission": True}
+    original = (await client.post(url + "/submissions", json=batch)).json()
+    dispute = {"batch_token": batch["batch_token"], "question_id": "stack-order", "disputed": True}
+    held = (await client.patch(url, json=dispute)).json()["result"]
+    assert held["attempts"] == original["attempts"]
+    assert held["feedback"][0]["disputed"] is True
+    assert held["feedback"][0]["correct"] is None
+    assert held["summary"]["counts"] == {"right": 4}
+    assert held["summary"]["queue"] == []
+    assert held["summary"]["retest"]["total"] == 0
+    assert (await client.patch(url, json=dispute)).json()["result"] == held
+    assert (await client.post(url + "/submissions", json=batch)).json() == held
+    app = create_app(database_url)
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http,
+    ):
+        assert (await http.get(url)).json()["result"] == held
+        withdrawal = {**dispute, "disputed": False}
+        assert (await http.patch(url, json=withdrawal)).json()["result"] == original
+
+
+async def test_disputed_key_correction_is_a_separate_record_for_the_same_question_and_convention(
+    client,
+):
+    sample = (await client.get("/api/spaces")).json()[0]["id"]
+    url = f"/api/spaces/{sample}"
+    await import_conflict(client, url)
+    await client.patch(url, json={"active_convention": "next_slot"})
+    _, quiz = await open_quiz(client)
+    batch = {**quiz["draft"], "sheet": "A,B,D,C,D?", "confirm_submission": True}
+    original = (await client.post(url + "/submissions", json=batch)).json()
+    dispute = {"batch_token": batch["batch_token"], "question_id": "queue-length", "disputed": True}
+    resolve = {**dispute, "disputed": False, "corrected_answer": "D"}
+    assert (await client.patch(url, json=resolve)).status_code == 409
+    assert (await client.patch(url, json=dispute)).status_code == 200
+    for rejected in [{"corrected_answer": "E"}, {"corrected_answer": "×"}, {"disputed": True}]:
+        assert (await client.patch(url, json={**resolve, **rejected})).status_code == 422
+    corrected = (await client.patch(url, json=resolve)).json()["result"]
+    assert corrected["attempts"] == original["attempts"]
+    assert corrected["attempts"][4]["correct"] is False
+    assert corrected["feedback"][4]["correct"] is True
+    assert corrected["feedback"][4]["answer"] == "D"
+    assert corrected["feedback"][4]["corrections"] == ["B", "D"]
+    assert " = 3" not in corrected["feedback"][4]["explanation"]
+    assert corrected["summary"]["counts"] == {"right": 5}
+    assert corrected["summary"]["mastery"]["循环队列长度"] == "needs_verification"
+    assert (await client.patch(url, json=resolve)).json()["result"] == corrected
+    tail = (await client.patch(url, json={"active_convention": "tail"})).json()["result"]
+    assert tail["feedback"][4]["answer"] == "C"
+    assert tail["feedback"][4]["corrections"] == []
+    restored = (await client.patch(url, json={"active_convention": "next_slot"})).json()["result"]
+    assert restored == corrected
+    restarted = (await client.patch(url, json={"restart_batch": batch["batch_token"]})).json()
+    repeat = {**batch, "batch_token": restarted["draft"]["batch_token"]}
+    result = (await client.post(url + "/submissions", json=repeat)).json()
+    assert result["attempts"][4]["correct"] is True
+    assert result["summary"]["counts"] == {"right": 5}
+
+
+async def test_only_graded_attempts_in_this_space_can_be_disputed_even_after_restarting(client):
+    url, quiz = await open_quiz(client)
+    batch = {
+        **quiz["draft"],
+        "sheet": "B,?,跳,,C",
+        "confirm_submission": True,
+        "confirm_blanks": True,
+    }
+    dispute = {"batch_token": batch["batch_token"], "question_id": "stack-order", "disputed": True}
+    assert (await client.patch(url, json=dispute)).status_code == 409
+    first = (await client.post(url + "/submissions", json=batch)).json()
+    other = (
+        await client.post("/api/spaces", json={"subject": "408", "chapter": "栈与队列"})
+    ).json()
+    assert (await client.patch("/api/spaces/" + other["id"], json=dispute)).status_code == 409
+    for question in ("queue-empty", "queue-full", "shared-stack", "unknown"):
+        assert (
+            await client.patch(url, json={**dispute, "question_id": question})
+        ).status_code == 409
+    assert (await client.patch(url, json={**dispute, "disputed": 1})).status_code == 422
+    assert (await client.get(url)).json()["result"] == first
+    repeat = (await client.patch(url, json={"restart_batch": batch["batch_token"]})).json()
+    assert repeat["result"] is None
+    later = {**batch, "batch_token": repeat["draft"]["batch_token"], "sheet": "跳,B,D,C,B"}
+    second = (await client.post(url + "/submissions", json=later)).json()
+    assert second["summary"]["mastery"]["栈的先进后出"] == "needs_remediation"
+    held = (await client.patch(url, json=dispute)).json()["result"]
+    assert held["summary"]["mastery"]["栈的先进后出"] == "conflict_suspended"
+    assert held["summary"]["counts"] == second["summary"]["counts"]
+    assert held["previous"][0]["attempt"] == first["attempts"][0]
+    assert held["previous"][0]["feedback"]["disputed"] is True
+    assert held["feedback"][0]["disputed"] is False
+    resolved = {**dispute, "disputed": False, "corrected_answer": "B"}
+    result = (await client.patch(url, json=resolved)).json()["result"]
+    assert result["previous"][0]["feedback"]["correct"] is True
+    assert result["summary"]["mastery"]["栈的先进后出"] == "verified_once"
+
+
+async def test_active_convention_updates_lessons_steps_and_grades_until_a_source_disappears(client):
+    sample = (await client.get("/api/spaces")).json()[0]["id"]
+    url = f"/api/spaces/{sample}"
+    _, quiz = await open_quiz(client)
+    batch = {**quiz["draft"], "sheet": "A,B,D,C,B", "confirm_submission": True}
+    original = (await client.post(url + "/submissions", json=batch)).json()
+    await client.patch(url, json={"study_mode": "learn_then_test"})
+    document = await import_conflict(client, url)
+    paused = (await client.patch(url, json={"study_mode": "direct_test"})).json()["result"]
+    assert paused["summary"]["counts"] == {"right": 2}
+    assert paused["attempts"] == original["attempts"]
+    await client.patch(url, json={"study_mode": "learn_then_test"})
+    await client.patch(url, json={"position": 2})
+    lesson = (await client.patch(url, json={"active_convention": "tail"})).json()
+    assert lesson["cards"][2]["formula"] == "(rear − front + 1 + N) mod N"
+    assert lesson["cards"][3]["formula"] == "(rear + 2) mod N = front"
+    assert all(card["citation"]["document"] == "教材" for card in lesson["cards"][1:])
+    assert lesson["diagram"]["path"] == [6, 7, 0, 1]
+    step = await client.get(url + "/steps/2")
+    assert "6、7、0、1" in json.loads(step.text.split("data: ", 1)[1])
+    tail = (await client.patch(url, json={"study_mode": "direct_test"})).json()["result"]
+    assert tail["summary"]["counts"] == {"right": 2, "wrong": 3}
+    restart = (await client.patch(url, json={"restart_batch": batch["batch_token"]})).json()
+    assert "指向队尾元素" in restart["questions"][4]["prompt"]
+    assert "P0" not in str(restart)
+    repeat = {**batch, "batch_token": restart["draft"]["batch_token"], "sheet": "A,D,B,C,C"}
+    result = (await client.post(url + "/submissions", json=repeat)).json()
+    assert all(a["correct"] for a in result["attempts"])
+    assert (await client.delete(f"{url}/documents/{document}")).status_code == 204
+    restored = (await client.get(url)).json()
+    assert restored["result"]["conflict"] is None and "P0" not in str(restored)
+    assert restored["result"]["summary"]["counts"] == {"right": 2, "wrong": 3}
+    assert restored["result"]["attempts"] == result["attempts"]
 
 
 async def test_unsubmitted_quiz_only_exposes_ordered_prompts_and_an_empty_draft(client):
