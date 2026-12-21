@@ -163,6 +163,20 @@ test('withdraw or correct a dispute without replacing the original choice or fir
     await previous.getByLabel('更正答案').selectOption('A')
     await previous.getByRole('button', { name: '确认更正' }).click()
     await expect(previous).toContainText('答案更正记录 A → B → A')
+
+    const state = await (await request.get(url)).json()
+    const { attempt } = state.result.previous.at(-1)
+    state.result.previous.push({
+      attempt: { ...attempt, batch_token: crypto.randomUUID(), topic: '等差数列', correct: true },
+      prompt: '等差数列 1、3、5 的公差是多少？',
+      options: ['1', '2', '3', '4'],
+      feedback: { answer: 'B', correct: true, corrections: [], disputed: false },
+    })
+    await page.route(url, (route) => route.fulfill({ json: state }), { times: 1 })
+    await page.reload()
+    await first.getByText(/查看往期作答/).click()
+    await expect(first.getByText(/等差数列/)).toHaveCount(0)
+    await expect(previous).toContainText('答案更正记录 A → B → A')
   } finally {
     const { result } = await (await request.get(url)).json()
     if (result) await request.patch(url, { data: { restart_batch: result.attempts[0].batch_token } })
