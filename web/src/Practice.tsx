@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Action, Workbench, PracticeCard } from './api'
 import { Reading } from './Reading'
 
 export function Practice({
-  card, space, study, pending,
+  card, space, study, pending, children,
 }: {
   card: PracticeCard
   space: Workbench
   study: (action: Action) => void
   pending: boolean
+  children?: ReactNode
 }) {
   const { batch_token: practice_token, topic, hints, attempt, feedback } = card
   const [sheet, setSheet] = useState(card.sheet)
@@ -36,16 +37,18 @@ export function Practice({
       {attempt && feedback ? (
         <>
           <p>{card.prompt}</p>
-          <div className="detail" role="status">
-            <strong>{attempt.solution_viewed ? '已看解析' : skipped ? '本轮跳过' :
-              !attempt.correct ? '待补' : hints.length ? '借助提示完成' :
-              attempt.confidence === 'uncertain' ? '答对但不确定' : '复测通过'}</strong>
+          {children ?? <div className="detail">
             {attempt.choice && <p>你的选择 {attempt.choice} · {card.options['ABCD'.indexOf(attempt.choice)]}</p>}
+            <p>标准答案 {feedback.answer} · {card.options['ABCD'.indexOf(feedback.answer)]}</p>
+          </div>}
+          {!feedback.disputed && <div role="status">
+            <strong>{attempt.solution_viewed ? '已看解析' : skipped ? '本轮跳过' :
+              !feedback.correct ? '待补' : hints.length ? '借助提示完成' :
+              attempt.confidence === 'uncertain' ? '答对但不确定' : '复测通过'}</strong>
             {state && !skipped && <p>{mastered ? '暂时掌握' : state === 'verified_once' ? '新题通过 1 次' :
               state === 'needs_verification' ? '待独立验证' : '先核对关键一步'}</p>}
-            <p>标准答案 {feedback.answer} · {card.options['ABCD'.indexOf(feedback.answer)]}</p>
             <p>{feedback.explanation}</p>
-          </div>
+          </div>}
           <Reading citation={feedback.citation} />
           {!space.sprint && !mastered && !skipped && (!available.includes(topic) ?
             <p>待补题 · 暂无未见过的已核验变式。</p> :

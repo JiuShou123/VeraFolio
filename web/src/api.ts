@@ -1,5 +1,10 @@
 export type Space = { id: string; subject: string; chapter: string }
 export type Citation = { document: string; page: number; page_text: string; passage: string }
+export type ConventionConflict = {
+  tail: Citation
+  next_slot: Citation
+  active: 'tail' | 'next_slot' | null
+}
 export type Card = {
   topic: string
   title: string
@@ -21,7 +26,7 @@ export type Attempt = {
   hints_used: number
   solution_viewed: boolean
 }
-type Feedback = { answer: string; explanation: string; citation: Citation }
+type Feedback = Grade & { explanation: string; citation: Citation }
 export type PracticeCard = Question & {
   topic: string
   round_token: string
@@ -31,11 +36,19 @@ export type PracticeCard = Question & {
   attempt: Attempt | null
   feedback: Feedback | null
 }
+export type Grade = {
+  answer: string
+  correct: boolean | null
+  disputed: boolean
+  corrections: string[]
+}
 export type BatchResult = {
   attempts: Attempt[]
-  feedback: Feedback[]
   missing_topics: string[]
-  retests: { prompt: string; options: string[]; attempt: Attempt; feedback: Feedback }[]
+  retests: { prompt: string; options: string[]; attempt: Attempt; feedback: Feedback | null }[]
+  feedback: (Feedback | null)[]
+  previous: { attempt: Attempt; feedback: Grade }[]
+  conflict: ConventionConflict | null
   summary: {
     counts: Record<string, number>
     mastery: Record<string, string>
@@ -51,9 +64,11 @@ export type BatchResult = {
       abandoned: number
     }
   }
-  diagram: QueueDiagram
+  diagram: QueueDiagram | null
 }
 export type Action =
+  | { batch_token: string; question_id: string; disputed: boolean; corrected_answer?: string }
+  | { active_convention: 'tail' | 'next_slot' }
   | { position: number }
   | { confirm_walkthrough: true }
   | { study_mode: Workbench['study_mode'] }
@@ -82,6 +97,7 @@ export type SprintOverlay = {
   review_minutes: number
 }
 export type Workbench = Space & {
+  conflict: ConventionConflict | null
   study_mode: 'learn_then_test' | 'direct_test' | 'practice_one_by_one'
   coverage: Record<string, string[]>
   position: number

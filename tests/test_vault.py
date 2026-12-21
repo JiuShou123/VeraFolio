@@ -38,6 +38,91 @@ async def test_pasted_paragraphs_have_page_numbers_and_a_scope_draft(vault):
     assert await vault.documents(CURATED_ID) == [document]
 
 
+async def test_conflicting_rear_definitions_cite_the_exact_passages_without_retrieval_limits(vault):
+    first = await vault.ingest(CURATED_ID, "教材", "前言\n\n定义\nrear 指向队尾元素。\n参见图二")
+    await vault.ingest(CURATED_ID, "习题", "rear 不指向下一个空位。\nrear 指向下一空位吗？")
+    assert await vault.convention_conflict(CURATED_ID) is None
+    second = await vault.ingest(
+        CURATED_ID, "讲义", "rear = 0\n\n" * 6 + "队尾指针 REAR 指向队尾元素的下一位置。"
+    )
+    conflict = await vault.convention_conflict(CURATED_ID)
+    assert conflict.active is None
+    assert (conflict.tail.document_id, conflict.tail.page, conflict.tail.passage) == (
+        first.id,
+        2,
+        "rear 指向队尾元素。",
+    )
+    assert conflict.tail.page_text == "定义\nrear 指向队尾元素。\n参见图二"
+    assert (
+        conflict.next_slot.document_id,
+        conflict.next_slot.page,
+        conflict.next_slot.passage,
+    ) == (second.id, 7, "队尾指针 REAR 指向队尾元素的下一位置。")
+
+
+async def test_active_convention_is_space_specific_and_requires_two_live_citations(app, vault):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/api/spaces", json={"subject": "408", "chapter": "复习"})
+    other = UUID(response.json()["id"])
+    for space in (CURATED_ID, other):
+        await vault.ingest(space, "教材", "rear 指向队尾")
+        assert await vault.convention_conflict(space) is None
+        with pytest.raises(InvalidMaterial):
+            await vault.choose_convention(space, "tail")
+        await vault.ingest(space, "笔记", "rear 指向下一个空位")
+    await vault.choose_convention(CURATED_ID, "tail")
+    assert (await vault.convention_conflict(CURATED_ID)).active == "tail"
+    assert (await vault.convention_conflict(other)).active is None
+    await vault.choose_convention(CURATED_ID, "next_slot")
+    assert (await vault.convention_conflict(CURATED_ID)).active == "next_slot"
+    with pytest.raises(InvalidMaterial):
+        await vault.choose_convention(other, "front")
+    await vault.delete_space(CURATED_ID)
+    assert await vault.convention_conflict(CURATED_ID) is None
+    assert (await vault.convention_conflict(other)).active is None
+
+
+async def test_adding_agreeing_sources_does_not_change_the_chosen_pair_or_its_graded_convention(
+    vault,
+):
+    await vault.ingest(CURATED_ID, "B", "rear 指向队尾元素")
+    await vault.ingest(CURATED_ID, "C", "rear 指向下一写入位")
+    await vault.choose_convention(CURATED_ID, "tail")
+    locked = await vault.convention_conflict(CURATED_ID)
+    await vault.ingest(CURATED_ID, "A", "rear 指向尾元素")
+    assert await vault.convention_conflict(CURATED_ID) == locked
+
+
+async def test_only_explicit_rear_definitions_form_conflicts_even_in_long_or_wrapped_prose(vault):
+    await vault.ingest(CURATED_ID, "提问", "rear 指向队尾还是下一个空位？\nrear 不指向尾元素。")
+    await vault.ingest(CURATED_ID, "甲", "循环队列。rear 指向下一次写入的空位。余下为例题。")
+    assert await vault.convention_conflict(CURATED_ID) is None
+    await vault.ingest(CURATED_ID, "乙", "队尾指针 rear 指向队尾\n元素。")
+    conflict = await vault.convention_conflict(CURATED_ID)
+    assert conflict.tail.passage == "队尾指针 rear 指向队尾\n元素。"
+    assert conflict.next_slot.passage == "rear 指向下一次写入的空位。"
+    assert conflict.next_slot.passage in conflict.next_slot.page_text
+
+
+async def test_excluding_or_deleting_a_conflict_source_revokes_its_choice_and_citations(vault):
+    await vault.ingest(CURATED_ID, "笔记", "rear 指向下一写入位")
+    scan = await vault.ingest(CURATED_ID, "教材", lecture_pdf())
+    await vault.revise(CURATED_ID, scan.id, "队列", [], [2])
+    await vault.supplement(CURATED_ID, scan.id, 2, "rear 指向最后一个元素")
+    assert await vault.convention_conflict(CURATED_ID) is None
+    await vault.revise(CURATED_ID, scan.id, "队列", [], [])
+    await vault.choose_convention(CURATED_ID, "tail")
+    await vault.revise(CURATED_ID, scan.id, "队列", [], [2])
+    assert await vault.convention_conflict(CURATED_ID) is None
+    await vault.revise(CURATED_ID, scan.id, "队列", [], [])
+    assert (await vault.convention_conflict(CURATED_ID)).active is None
+    await vault.choose_convention(CURATED_ID, "next_slot")
+    await vault.delete_document(CURATED_ID, scan.id)
+    assert await vault.convention_conflict(CURATED_ID) is None
+    with pytest.raises(InvalidMaterial):
+        await vault.choose_convention(CURATED_ID, "tail")
+
+
 def lecture_pdf():
     with pymupdf.open() as pdf:
         pdf.new_page().insert_text((40, 50), "Queues\nFIFO")

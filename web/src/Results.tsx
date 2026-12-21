@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
-import type { Action, BatchResult, Workbench } from './api'
+import type { Action, Attempt, BatchResult, Grade, Workbench } from './api'
+import { Conventions } from './Conventions'
 import { localDraft } from './drafts'
 import { Queue } from './Queue'
 import { Reading } from './Reading'
@@ -11,14 +12,92 @@ const states: Record<string, string> = {
   needs_verification: '待独立验证',
   verified_once: '独立正确 1 次',
   provisionally_mastered: '暂时掌握',
+  conflict_suspended: '暂停计分',
 }
 
-function outcome(attempt: BatchResult['attempts'][number]) {
+function outcome(attempt: Attempt, grade: Grade | null) {
+  if (!grade) return '待确认约定，暂停计分'
+  if (grade.disputed) return '异议处理中，暂不计分'
+  if (attempt.solution_viewed) return '已看解析'
   if (attempt.confidence === 'unknown') return '不会'
   if (attempt.confidence === 'self_skipped') return '跳过'
   if (attempt.confidence === 'unanswered') return '未答'
-  if (!attempt.correct) return '答错'
+  if (!grade.correct) return '答错'
   return attempt.confidence === 'uncertain' ? '答对但不确定' : '答对'
+}
+
+function AttemptGrade({
+  attempt,
+  grade,
+  options,
+  pending,
+  study,
+}: {
+  attempt: Attempt
+  grade: Grade | null
+  options: string[]
+  pending: boolean
+  study: (action: Action) => void
+}) {
+  const { batch_token, question_id, choice, correct } = attempt
+  const option = (key: string) => key + ' · ' + options['ABCD'.indexOf(key)]
+  return (
+    <div className="detail wrap-anywhere">
+      <strong aria-live="polite">{outcome(attempt, grade)}</strong>
+      {choice && <p>你的选择 {option(choice)}</p>}
+      {grade && <p>标准答案 {option(grade.answer)}</p>}
+      {choice && grade && (
+        <>
+          {(correct !== grade.correct || grade.corrections.length > 0) && (
+            <p>交卷时{correct === null ? '未判分' : correct ? '判为答对' : '判为答错'}</p>
+          )}
+          {grade.corrections.length > 0 && <p>答案更正记录 {grade.corrections.join(' → ')}</p>}
+          <button
+            disabled={pending}
+            onClick={() => study({ batch_token, question_id, disputed: !grade.disputed })}
+          >
+            {grade.disputed ? '撤回异议' : '提出异议'}
+          </button>
+          {grade.disputed && (
+            <form
+              className="mt-4"
+              onSubmit={(event) => {
+                event.preventDefault()
+                const corrected_answer = String(new FormData(event.currentTarget).get('answer'))
+                study({ batch_token, question_id, disputed: false, corrected_answer })
+              }}
+            >
+              <label>
+                更正答案
+                <select
+                  className="mt-2 block min-h-11 w-full rounded-lg border bg-white px-2"
+                  name="answer"
+                  defaultValue=""
+                  disabled={pending}
+                  required
+                >
+                  <option value="" disabled>
+                    选择核对后的答案
+                  </option>
+                  {[...'ABCD']
+                    .filter((key) => key !== grade.answer)
+                    .map((key) => (
+                      <option key={key} value={key}>
+                        {option(key)}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <p>将按新答案重算本空间同一约定下的这道题，保留原作答。</p>
+              <button className="primary" disabled={pending}>
+                确认更正
+              </button>
+            </form>
+          )}
+        </>
+      )}
+    </div>
+  )
 }
 
 export function Results({
@@ -37,6 +116,8 @@ export function Results({
   const summaryRef = useRef<HTMLElement>(null)
   const { counts, queue, mastery, retest } = summary
   const { right = 0, wrong = 0, unknown = 0, self_skipped = 0, unanswered = 0 } = counts
+  const suspended = feedback.filter((item) => !item).length
+  const disputed = feedback.filter((item) => item?.disputed).length
   useEffect(() => {
     void localDraft(space.id, null).catch(() => {})
     if (!card) summaryRef.current?.focus()
@@ -53,9 +134,11 @@ export function Results({
         <strong>
           共 {attempts.length} 题，有效选项 {right + wrong} 题
         </strong>
-        <p>
+        <p aria-live="polite">
           答对 {right} · 答错 {wrong} · 不会 {unknown} · 跳过 {self_skipped} · 未答 {unanswered}
         </p>
+        {suspended > 0 && <p className="badge">教材约定冲突 · 暂停计分 {suspended} 题</p>}
+        {disputed > 0 && <p className="badge">异议待处理 {disputed} 题</p>}
         <h3>补弱队列</h3>
         {!queue.length && <p>本轮暂无待补项</p>}
         {queue.map((topic) => {
@@ -96,7 +179,10 @@ export function Results({
         <p>重做原题不会增加独立正确记录。</p>
       </section>
       {card ? (
-        <Practice key={card.batch_token} card={card} space={space} study={study} pending={pending} />
+        <Practice key={card.batch_token} card={card} space={space} study={study} pending={pending}>
+          {card.attempt && <AttemptGrade attempt={card.attempt} grade={card.feedback}
+            options={card.options} pending={pending} study={study} />}
+        </Practice>
       ) : (
       <article className="panel" aria-label="学习区">
         <div className="flex items-center justify-between gap-2">
@@ -106,14 +192,15 @@ export function Results({
           </button>
         </div>
         <h1>逐题回顾</h1>
+        {result.conflict && <Conventions conflict={result.conflict} pending={pending} study={study} />}
         {attempts.map((attempt, i) => {
           const question = space.questions[i]
-          const { answer, explanation } = feedback[i]
+          const grade = feedback[i]
+          const previous = result.previous.filter((p) => p.attempt.question_id === question.id)
           const { topic } = attempt
           const records = result.retests.filter((r) => r.attempt.topic === topic)
           const evidence = summary.evidence[topic] ?? []
           const mastered = mastery[topic] === 'provisionally_mastered'
-          const option = (key: string) => key + ' · ' + question.options['ABCD'.indexOf(key)]
           return (
             <section className="review" key={attempt.question_id} id={attempt.question_id}>
               <h2>
@@ -121,31 +208,51 @@ export function Results({
                 <span className="badge">{states[mastery[attempt.topic]]}</span>
               </h2>
               <p>{question.prompt}</p>
-              <div className="detail">
-                <strong>{outcome(attempt)}</strong>
-                {attempt.choice && <p>你的选择 {option(attempt.choice)}</p>}
-                <p>标准答案 {option(answer)}</p>
-              </div>
-              <p>{explanation}</p>
-              {question.id === 'queue-length' && (
+              <AttemptGrade
+                attempt={attempt}
+                grade={grade}
+                options={question.options}
+                pending={pending}
+                study={study}
+              />
+              {grade && <p>{grade.explanation}</p>}
+              {question.id === 'queue-length' && result.diagram && (
                 <details>
                   <summary>看下标回绕图</summary>
-                  <Queue {...result.diagram} />
+                  <Queue key={result.conflict?.active} {...result.diagram} />
                 </details>
               )}
-              <Reading citation={feedback[i].citation} />
+              {grade && <Reading citation={grade.citation} />}
+              {previous.length > 0 && (
+                <details>
+                  <summary>查看往期作答（{previous.length} 次）</summary>
+                  {previous.map((p, index) => (
+                    <section className="mt-3" role="group" aria-label="往期作答" key={p.attempt.batch_token}>
+                      <h3>第 {index + 1} 次作答</h3>
+                      <AttemptGrade
+                        attempt={p.attempt}
+                        grade={p.feedback}
+                        options={question.options}
+                        pending={pending}
+                        study={study}
+                      />
+                    </section>
+                  ))}
+                </details>
+              )}
               {records.length > 0 && (
                 <details>
                   <summary>{mastered ? '展开两次独立正确记录' : '查看复测记录'}</summary>
                   <section aria-label={mastered ? '掌握证据' : '复测记录'}>
-                    {records.map(({ attempt: a, prompt, options }) => {
+                    {records.map(({ attempt: a, prompt, options, feedback }) => {
                       const independent = evidence.some((e) => e.batch_token === a.batch_token)
                       if (mastered && !independent) return null
                       return (
-                        <div className="detail" key={a.batch_token}>
+                        <div className="mt-4" key={a.batch_token}>
                           <p>{prompt}</p>
-                          <strong>{a.solution_viewed ? '已看解析' : independent ? '首次独立答对' : outcome(a)}</strong>
-                          {a.choice && <p>你的选择 {a.choice} · {options['ABCD'.indexOf(a.choice)]} · 提示 {a.hints_used} 次</p>}
+                          {independent && <strong>首次独立答对</strong>}
+                          <p>提示 {a.hints_used} 次</p>
+                          <AttemptGrade attempt={a} grade={feedback} options={options} pending={pending} study={study} />
                         </div>
                       )
                     })}

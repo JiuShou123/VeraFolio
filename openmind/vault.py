@@ -1,8 +1,10 @@
 import hashlib
 import re
 import unicodedata
+from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import cache
+from typing import Literal
 from uuid import UUID, uuid4
 
 import jieba
@@ -129,6 +131,25 @@ class Citation(BaseModel):
     passage: str
 
 
+Rear = Literal["tail", "next_slot"]
+
+
+class ConventionConflict(BaseModel):
+    tail: Citation
+    next_slot: Citation
+    active: Rear | None = None
+
+
+_REAR = re.compile(
+    r"(?<![a-z])rear\s*(?:指针\s*)?(?:指向|表示|指的是|为|[:：→])\s*"
+    r"(?:(?P<next>(?:队?尾(?:\s*元素)?的?\s*)?"
+    r"(?:下一(?:个|次)?(?:可?写入|插入)?的?(?:空位|位置|位|空格)|后一(?:个位置|位)))"
+    r"|(?:队?尾(?:\s*元素)?|最后一个元素))"
+    r"[ \t]*(?:[。；;]|(?=[，,、）)\n\r]|$))",
+    re.IGNORECASE,
+)
+
+
 _SEARCH = text("""
     WITH eligible AS NOT MATERIALIZED (
         SELECT c.*
@@ -207,6 +228,80 @@ class KnowledgeVault:
         self.engine = engine
         self.embedder = embedder
 
+    async def convention_conflict(
+        self, space_id: UUID, *, connection: AsyncConnection | None = None
+    ) -> ConventionConflict | None:
+        async with self.engine.connect() if connection is None else nullcontext(connection) as db:
+            rows = await db.execute(
+                text("""
+                SELECT p.document_id, d.name AS document, p.page_no AS page, p.page_text
+                FROM source_pages p JOIN source_documents d
+                    ON p.space_id = d.space_id AND p.document_id = d.id
+                LEFT JOIN (
+                    SELECT * FROM convention_conflicts WHERE space_id = :space
+                    ORDER BY id DESC LIMIT 1
+                ) chosen ON (p.document_id, p.page_no) IN (
+                    (chosen.tail_id, chosen.tail_page), (chosen.next_id, chosen.next_page)
+                )
+                WHERE p.space_id = :space AND NOT (p.page_no = ANY(d.excluded_pages))
+                    AND p.page_text ILIKE '%rear%'
+                ORDER BY chosen.id NULLS LAST, d.name, p.document_id, p.page_no FOR SHARE OF d
+                """),
+                {"space": space_id},
+            )
+            citations = {}
+            for row in rows.mappings():
+                body = row.page_text
+                for match in _REAR.finditer(body):
+                    key = "next_slot" if match["next"] else "tail"
+                    if key in citations:
+                        continue
+                    start = 1 + max(body.rfind(c, 0, match.start()) for c in "。；;！？\r\n")
+                    citations[key] = Citation(**row, passage=body[start : match.end()].strip())
+                    if len(citations) == 2:
+                        conflict = ConventionConflict(**citations)
+                        conflict.active = await db.scalar(
+                            text("""
+                            SELECT active FROM convention_conflicts
+                            WHERE space_id = :space AND tail_id = :tail AND tail_page = :a
+                                AND next_id = :next AND next_page = :b
+                            ORDER BY id DESC LIMIT 1
+                            """),
+                            self._pair(space_id, conflict),
+                        )
+                        return conflict
+            return None
+
+    @staticmethod
+    def _pair(space_id, conflict):
+        return {
+            "space": space_id,
+            "tail": conflict.tail.document_id,
+            "a": conflict.tail.page,
+            "next": conflict.next_slot.document_id,
+            "b": conflict.next_slot.page,
+        }
+
+    async def choose_convention(
+        self, space_id: UUID, active: Rear, *, connection: AsyncConnection | None = None
+    ):
+        async with self.engine.begin() if connection is None else nullcontext(connection) as db:
+            await db.execute(
+                text("SELECT id FROM spaces WHERE id = :space FOR UPDATE"), {"space": space_id}
+            )
+            conflict = await self.convention_conflict(space_id, connection=db)
+            if conflict is None or active not in ("tail", "next_slot"):
+                raise InvalidMaterial("请先核对当前空间的两处约定原文")
+            if active != conflict.active:
+                await db.execute(
+                    text("""
+                    INSERT INTO convention_conflicts
+                        (space_id, tail_id, tail_page, next_id, next_page, active)
+                    VALUES (:space, :tail, :a, :next, :b, :active)
+                    """),
+                    {**self._pair(space_id, conflict), "active": active},
+                )
+
     async def initialize(self, db: AsyncConnection):
         await db.execute(
             text("""
@@ -238,6 +333,17 @@ class KnowledgeVault:
                 FOREIGN KEY (space_id, document_id, page_no) REFERENCES source_pages ON DELETE CASCADE
             )
         """)
+        )
+        await db.execute(
+            text("""
+            CREATE TABLE IF NOT EXISTS convention_conflicts (
+                id bigserial PRIMARY KEY, space_id uuid NOT NULL,
+                tail_id uuid NOT NULL, tail_page int NOT NULL, next_id uuid NOT NULL,
+                next_page int NOT NULL, active text CHECK (active IN ('tail', 'next_slot')),
+                FOREIGN KEY (space_id, tail_id, tail_page) REFERENCES source_pages ON DELETE CASCADE,
+                FOREIGN KEY (space_id, next_id, next_page) REFERENCES source_pages ON DELETE CASCADE
+            )
+            """)
         )
         await db.execute(
             text("CREATE INDEX IF NOT EXISTS source_words ON source_chunks USING gin (words)")
@@ -450,3 +556,14 @@ class KnowledgeVault:
             )
             if changed.first() is None:
                 raise InvalidMaterial("资料不存在或排除页超出范围")
+            if excluded_pages:
+                await db.execute(
+                    text("""
+                    INSERT INTO convention_conflicts (space_id, tail_id, tail_page, next_id, next_page)
+                    SELECT DISTINCT space_id, tail_id, tail_page, next_id, next_page
+                    FROM convention_conflicts WHERE space_id = :space AND
+                        ((tail_id = :id AND tail_page = ANY(:pages))
+                        OR (next_id = :id AND next_page = ANY(:pages)))
+                    """),
+                    {"space": space_id, "id": document_id, "pages": excluded_pages},
+                )

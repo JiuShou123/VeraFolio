@@ -1,5 +1,6 @@
 import re
 from dataclasses import asdict, replace
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -47,7 +48,7 @@ async def preview_sprint(db, state, request):
     token = state.result.attempts[0].batch_token if state.result else state.id
     session = await read_session(db, state.id, token)
     pool = available_variants(history, session)
-    summary = state.result.summary if state.result else replay(history, token)
+    summary = state.result.summary if state.result else practice_summary(history, token, state.review)
     if state.draft:
         entries = re.split(r"\r\n|[,，\r\n]", state.draft.sheet)
         skipped = {q["topic"] for q, item in zip(QUESTIONS, entries) if item.strip() == "跳"}
@@ -117,19 +118,36 @@ class PracticeCard(BaseModel):
     attempt: Attempt | None = None
     feedback: Feedback | None = None
 
+    @classmethod
+    def restore(cls, saved, review):
+        q = review.variant(next(raw for raw in VARIANTS if raw["id"] == saved["id"]))
+        card = cls(**(q | saved | {"hints": q["hints"][:saved["hints_used"]]}))
+        if card.attempt:
+            card.feedback = review.feedback(card.attempt, q)
+        return card
 
-async def current_practice(db, space_id, result, single):
+
+def practice_summary(history, token, review):
+    summary = replay(history, token, suspended=review.suspended, disputed=review.disputed)
+    summary.mastery.update(dict.fromkeys(review.suspended, "conflict_suspended"))
+    return summary
+
+
+async def current_practice(db, space_id, result, single, review):
     token = result.attempts[0].batch_token if result else space_id
     session = await read_session(db, space_id, token)
     if single or result or session.get("sprint"):
         history = await read_history(db, space_id)
-        summary = result.summary if result else replay(history, token)
+        summary = result.summary if result else practice_summary(history, token, review)
         pool = available_variants(history, session)
         plan = plan_sprint(ESTIMATES, summary, minutes=None, missing=ESTIMATES.keys() - pool.keys())
+        saved = session["cards"].get(session["topic"])
         return {
-            "practice": session["cards"].get(session["topic"]),
+            "practice": PracticeCard.restore(saved, review)
+            if saved and session["topic"] not in review.suspended else None,
             "recommendations": plan.covered,
             "sprint": session.get("sprint"),
+            "sprint_started_at": session.get("sprint_started_at"),
             "sprint_done": session.get("sprint_done", []),
         }
     return {}
@@ -172,6 +190,7 @@ async def practice(db, state, action):
             raise HTTPException(409, "当前没有可退出的冲刺")
         data["topic"] = data.pop("previous_topic")
         data.pop("sprint")
+        data.pop("sprint_started_at", None)
         data.pop("sprint_done")
         await save_session(db, state.id, data)
         return
@@ -183,10 +202,12 @@ async def practice(db, state, action):
             raise HTTPException(409, "没有能放下的完整练习")
         data["previous_topic"] = data["topic"]
         data["sprint"] = asdict(plan)
+        data["sprint_started_at"] = datetime.now(UTC).isoformat()
         data["sprint_done"] = []
         action = OpenPractice(practice=plan.covered[0].topic, round_token=token)
     if data.get("sprint"):
         eligible = {item["topic"] for item in data["sprint"]["covered"]} - set(data["sprint_done"])
+    eligible -= state.review.suspended
     if isinstance(action, OpenPractice):
         if token != action.round_token:
             raise HTTPException(409, "测验已切换，请刷新")
@@ -194,7 +215,7 @@ async def practice(db, state, action):
             raise HTTPException(409, "该考点不在本轮补弱队列中")
         saved = data["cards"].get(action.practice)
         if saved and not saved["attempt"]:
-            card = PracticeCard.model_validate(saved)
+            card = PracticeCard.restore(saved, state.review)
         else:
             question = available_variants(await read_history(db, state.id), data).get(
                 action.practice
@@ -216,7 +237,8 @@ async def practice(db, state, action):
             raise HTTPException(409, "这道练习已经结束")
         if card.topic not in eligible:
             raise HTTPException(409, "该考点不在本轮补弱队列中")
-        question = next(q for q in VARIANTS if q["id"] == card.id)
+        raw = next(q for q in VARIANTS if q["id"] == card.id)
+        question = state.review.variant(raw)
         if isinstance(action, SelectPractice):
             card.sheet = action.selection
         elif isinstance(action, Hint):
@@ -236,11 +258,13 @@ async def practice(db, state, action):
                 )
             except ValueError as error:
                 raise HTTPException(422, str(error)) from error
-            await record_submission(db, state.id, card.sheet, [question], facts)
+            await record_submission(db, state.id, card.sheet, [raw], facts)
             card.attempt = facts[0]
-            card.feedback = Feedback.model_validate(question)
             if state.sprint:
                 data["sprint_done"].append(card.topic)
-    data["cards"][card.topic] = card.model_dump(mode="json")
+    data["cards"][card.topic] = {
+        **card.model_dump(mode="json", include={"id", "batch_token", "round_token", "sheet", "attempt"}),
+        "hints_used": len(card.hints),
+    }
     data["topic"] = card.topic
     await save_session(db, state.id, data)

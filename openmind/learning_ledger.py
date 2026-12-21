@@ -1,8 +1,8 @@
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 from uuid import UUID
 
@@ -61,6 +61,7 @@ def submit(
     solution_viewed: bool = False,
     round_token: UUID | None = None,
     history: Sequence[Attempt] = (),
+    suspended: AbstractSet[str] = frozenset(),
 ) -> list[Attempt]:
     if any(a.batch_token == batch_token for a in history):
         return []
@@ -78,7 +79,9 @@ def submit(
             question["id"],
             question["topic"],
             a.choice == question["answer"]
-            if a.choice and question["verification_status"] != "unverified"
+            if a.choice
+            and question["verification_status"] != "unverified"
+            and question["topic"] not in suspended
             else None,
             question["verification_status"],
             question.get("variant", False),
@@ -112,7 +115,13 @@ class Replay:
 
 
 def replay(
-    history: Sequence[Attempt], batch_token: UUID, *, missing: AbstractSet[str] = frozenset()
+    history: Sequence[Attempt],
+    batch_token: UUID,
+    *,
+    missing: AbstractSet[str] = frozenset(),
+    suspended: AbstractSet[str] = frozenset(),
+    answer_keys: Mapping[str, str] | None = None,
+    disputed: AbstractSet[tuple[UUID, str]] = frozenset(),
 ) -> Replay:
     counts = Counter()
     mastery = {}
@@ -124,9 +133,21 @@ def replay(
         mastery.setdefault(a.topic, "unverified")
         unseen = a.question_id not in seen
         seen.add(a.question_id)
+        if a.topic in suspended:
+            mastery[a.topic] = "conflict_suspended"
+            continue
+        if (a.batch_token, a.question_id) in disputed:
+            if mastery[a.topic] == "unverified":
+                mastery[a.topic] = "conflict_suspended"
+            continue
         if a.verification_status == "unverified":
             if a.batch_token == batch_token:
                 counts["unverified"] += 1
+            continue
+        if a.choice and answer_keys and a.question_id in answer_keys:
+            a = replace(a, correct=a.choice == answer_keys[a.question_id])
+        if a.choice and a.correct is None:
+            mastery[a.topic] = "conflict_suspended"
             continue
         if a.batch_token == batch_token:
             outcome = a.confidence if a.correct is None else "right" if a.correct else "wrong"
@@ -213,6 +234,7 @@ def plan_sprint(
         "unverified": "尚未验证",
         "verified_once": "已独立通过一次",
         "provisionally_mastered": "暂时掌握，巩固迁移",
+        "conflict_suspended": "暂停计分，需确认约定或异议",
     }
     covered, deferred = [], []
     left = minutes
@@ -229,7 +251,9 @@ def plan_sprint(
     for topic in sorted(estimates, key=priority):
         cost = estimates[topic]
         reason = reasons[summary.mastery.get(topic, "unverified")]
-        if topic in summary.skipped:
+        if summary.mastery.get(topic) == "conflict_suspended":
+            deferred.append(SprintItem(topic, cost, reason))
+        elif topic in summary.skipped:
             deferred.append(SprintItem(topic, cost, "本轮跳过"))
         elif topic in missing:
             deferred.append(SprintItem(topic, cost, "待补题"))

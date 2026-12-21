@@ -1,7 +1,9 @@
-from typing import TypedDict
+from typing import NotRequired, TypedDict
+from uuid import UUID
 
 
 class Citation(TypedDict):
+    document_id: NotRequired[UUID]
     document: str
     page: int
     page_text: str
@@ -20,6 +22,18 @@ DIAGRAM: QueueDiagram = {
     "rear": 1,
     "captions": ["队内", "待写", "空闲", "空闲", "空闲", "保留", "队头", "队内"],
     "notes": ["队头是第一个有效位置。", "再走一格，绕回下标 0。", "下一格是 rear，在这里停止。"],
+}
+
+TAIL_DIAGRAM: QueueDiagram = {
+    "path": [6, 7, 0, 1],
+    "rear": 1,
+    "captions": ["队内", "队尾", "空闲", "空闲", "空闲", "保留", "队头", "队内"],
+    "notes": [
+        "从队头元素开始计数。",
+        "再走一格，绕回下标 0。",
+        "下标 0 之后还有一个元素。",
+        "rear 所指的队尾元素也要计入。",
+    ],
 }
 
 
@@ -105,7 +119,7 @@ QUESTIONS = [
         "verification_status": "curated",
         "topic": "循环队列判空",
         "prompt": "循环队列保留一个空位，front 指向队头，rear 指向下一写入位。何时队空？",
-        "options": ["rear = 0", "front = rear", "front = 0", "rear = front + 1"],
+        "options": ["rear = 0", "front = rear", "front = 0", "(rear + 1) mod N = front"],
         "answer": "B",
         "explanation": "队头与下一写入位重合时，没有等待出队的元素，所以 front = rear。",
         "citation": citation(3, 2),
@@ -117,7 +131,7 @@ QUESTIONS = [
         "prompt": "用长度为 N 的数组实现循环队列，保留一个空位。front 指向队头，rear 指向下一写入位。何时队满？",
         "options": [
             "front = rear",
-            "rear = N − 1",
+            "(rear + 2) mod N = front",
             "(front + 1) mod N = rear",
             "(rear + 1) mod N = front",
         ],
@@ -337,4 +351,100 @@ VARIANTS = [
         "explanation": "释放 3 格又使用 1 格，两栈之间还剩 2 个空位。",
         "citation": citation(4, 1),
     },
+]
+
+REAR_TOPICS = {q["topic"] for q in QUESTIONS if q["id"].startswith("queue-")}
+
+TAIL_VARIANTS = {
+    "queue-length-rear": (
+        "长度为 10 的循环队列留一格。队头 front = 8，队内有 4 个元素，队尾元素 rear 在哪一格？",
+        "B",
+        ["从队头开始数，队头本身是第一项。", "下标 8、9、0 已经数了三项，还差一项。"],
+        "队尾元素也计入队长，所以 rear = (8 + 4 − 1) mod 10 = 1。",
+    ),
+    "queue-length-front": (
+        "循环队列数组长 12，留一格，队尾元素 rear = 3，现有 5 项。队头 front 在哪一格？",
+        "D",
+        ["把队尾算作第一项，倒着数。", "从 3 数到 0 已有四项，再倒退一格。"],
+        "首尾都计入，队头比尾元素早四格。front = (3 − 4 + 12) mod 12 = 11。",
+    ),
+    "queue-length-after-pop": (
+        "数组长 9，留一格。队头 front = 7，队尾元素 rear = 3。出队两次后还剩几项？",
+        "C",
+        ["出队只移动队头，首尾都计入。", "两次出队后，队头已从 7 绕回 0。"],
+        "下标 0 到 3 都在队内，包括尾元素，一共 4 项。",
+    ),
+    "queue-full-rear": (
+        "长为 8 的循环队列留一格，队头 front = 0。队满时队尾元素 rear 在哪一格？",
+        "C",
+        ["先确定保留空位。", "队头前一格 7 需要留空，尾元素紧挨它。"],
+        "下标 7 是保留空位，最后一个有效元素在下标 6。",
+    ),
+    "queue-full-push": (
+        "长度 9 的循环队列留一格，队头在 3，队尾元素在 0。再入队几项后恰好满？",
+        "B",
+        ["入队前先把尾指针向前移动一格。", "队头前的下标 2 必须保留。"],
+        "下标 0 已占用，2 必须留空，只有下标 1 还能写入。",
+    ),
+    "queue-full-capacity": (
+        "rear 指向队尾元素，循环队列必须能容纳 12 项，且留一个空位区分队空和队满。数组最短几格？",
+        "A",
+        ["区分数组长度和有效容量。", "尾元素之后仍要留一个空位。"],
+        "12 个有效位置外还有 1 个保留位置，共 13 格。",
+    ),
+    "queue-empty-pop": (
+        "长为 6 的循环队列留一格，队头在 4，队尾元素在 1。连续出队几次后首次为空？",
+        "D",
+        ["先找出队尾元素之后的空位。", "出队时队头从 4 起前移，直到落在下标 2。"],
+        "下标 4、5、0、1 都有效。出队四次后队头到达尾元素之后的下标 2，队空。",
+    ),
+    "queue-empty-wrap": (
+        "数组长度 7，留一格。rear 指向队尾元素，出队只移动 front。最后一项在 6，出队后 rear 在哪一格？",
+        "A",
+        ["看清楚题目问的是哪根指针。", "队头从 6 绕回 0，队尾指针没有前移。"],
+        "出队只前移 front，rear 仍在 6。此时 (rear + 1) mod 7 = front，表示队空。",
+    ),
+    "queue-empty-pair": (
+        "长度 3 的循环队列留一格，front 指向队头，rear 指向队尾元素。哪一组 (front, rear) 可能是空队？",
+        "A",
+        ["判断队头是否在尾指针的后一格。", "仅有 0、1、2 三个下标，2 的后继是 0。"],
+        "只有 (0, 2) 满足 (rear + 1) mod 3 = front，且下标都在范围内。",
+    ),
+}
+
+TAIL_ANSWERS = {
+    "queue-empty": (
+        "D",
+        "队尾的下一格是写入位。它与队头重合时队空，因此 (rear + 1) mod N = front。",
+    ),
+    "queue-full": (
+        "B",
+        "队尾之后只剩一个保留空位，再往前一格就是队头，因此 (rear + 2) mod N = front。",
+    ),
+    "queue-length": (
+        "C",
+        "队尾元素也计入队长。下标依次是 6、7、0、1，队长为 (1 − 6 + 1 + 8) mod 8 = 4。",
+    ),
+}
+
+TAIL_CARDS = [
+    {
+        "body": "front 指向队头元素，rear 指向队尾元素。入队时先把 rear 前移一格，再在新位置写入。",
+        "formula": "rear ← (rear + 1) mod N",
+    },
+    {
+        "body": "从 front 数到 rear，两端都算。图中下标依次是 6、7、0、1，共 4 个元素。",
+        "formula": "(rear − front + 1 + N) mod N",
+    },
+    {
+        "body": "队尾之后是下一写入位。它与队头重合表示队空，再往前一格才和队头重合就表示队满。",
+        "formula": "(rear + 2) mod N = front",
+    },
+]
+
+TAIL_STEPS = [
+    STEPS[0],
+    "队尾在下标 7 时，下一次入队先计算 (7 + 1) mod 8 = 0，再把新元素放在下标 0。",
+    "从队头数到队尾，依次是 6、7、0、1。队尾也占一格，跨过的格数要加 1，得到 4。",
+    "设 front = 6，rear = 4。下标 5 是唯一留下的空位，(4 + 2) mod 8 = 6，队列已满。",
 ]
