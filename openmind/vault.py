@@ -411,6 +411,21 @@ class KnowledgeVault:
             )
             return [Citation(**row) for row in rows.mappings()]
 
+    async def readings(self, space_id: UUID, chapters: list[str], connection: AsyncConnection):
+        pages = await connection.execute(
+            text("""
+                SELECT d.chapter, p.document_id, d.name AS document, p.page_no AS page,
+                       p.page_text, left(p.page_text, 400) AS passage
+                FROM source_pages p JOIN source_documents d
+                    ON d.space_id = p.space_id AND d.id = p.document_id
+                WHERE p.space_id = :space AND d.chapter = ANY(:chapters)
+                  AND p.parse_status = 'ok' AND NOT (p.page_no = ANY(d.excluded_pages))
+                ORDER BY array_position(CAST(:chapters AS text[]), d.chapter), d.name, d.id, p.page_no
+            """),
+            {"space": space_id, "chapters": chapters},
+        )
+        return [(p["chapter"], Citation(**p)) for p in pages.mappings()]
+
     async def documents(self, space_id: UUID) -> list[SourceDocument]:
         async with self.engine.connect() as db:
             rows = await db.execute(

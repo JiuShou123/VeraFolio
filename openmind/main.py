@@ -1,4 +1,6 @@
+from collections import Counter
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Literal, NotRequired, TypedDict
 from uuid import UUID, uuid4
 
@@ -6,6 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import (
+    JSON,
     Boolean,
     Column,
     Integer,
@@ -24,6 +27,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from .curated import (
     CARDS,
     DIAGRAM,
+    SEED_COVERAGE,
     STEPS,
     TAIL_CARDS,
     TAIL_DIAGRAM,
@@ -31,14 +35,30 @@ from .curated import (
     Citation,
     QueueDiagram,
 )
-from .materials import register_materials
+from .learning_ledger import SprintItem, SprintOverlay
+from .materials import Heading, register_materials
+from .practice import (
+    OpenPractice,
+    PracticeAction,
+    PracticeCard,
+    SprintRequest,
+    current_practice,
+    page_key,
+    practice,
+    preview_sprint,
+    reading_overlay,
+    save_session,
+)
 from .quiz import (
     BatchResult,
     ConfirmBatch,
     Dispute,
     DraftSubmission,
+    Review,
     current_quiz,
     metadata,
+    read_review,
+    read_session,
     record_dispute,
     restart_batch,
     save_draft,
@@ -59,6 +79,7 @@ spaces = Table(
     Column("id", Uuid, primary_key=True),
     Column("subject", Text, nullable=False),
     Column("chapter", Text, nullable=False),
+    Column("coverage", JSON, nullable=False),
     Column("study_mode", Text, nullable=False, server_default="learn_then_test"),
     Column("position", Integer, nullable=False, server_default="0"),
     Column("walkthrough_confirmed", Boolean, nullable=False, server_default="false"),
@@ -66,10 +87,10 @@ spaces = Table(
 
 
 class ReadCard(BaseModel, extra="forbid"):
-    position: int = Field(strict=True, ge=0, lt=len(CARDS))
+    position: int = Field(strict=True, ge=0)
 
 
-StudyMode = Literal["learn_then_test", "direct_test"]
+StudyMode = Literal["learn_then_test", "direct_test", "practice_one_by_one"]
 
 
 class ChooseMode(BaseModel, extra="forbid"):
@@ -88,17 +109,36 @@ class ChooseConvention(BaseModel, extra="forbid"):
     active_convention: Rear
 
 
+Coverage = dict[Heading, list[Heading]]
+
+
+def validate_coverage(coverage: Coverage, chapter: str):
+    if not any(chapter in chapters for chapters in coverage.values()):
+        raise HTTPException(422, "学习范围需包含当前章节")
+    if any(len(set(chapters)) != len(chapters) for chapters in coverage.values()):
+        raise HTTPException(422, "同一单元内不能有重复章节")
+
+
 class Scope(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     subject: str = Field(pattern=r"^[^\x00-\x1f\x7f]+$", max_length=32)
-    chapter: str = Field(pattern=r"^[^\x00-\x1f\x7f]+$", max_length=80)
+    chapter: Heading
 
 
 class SpaceSummary(Scope):
     id: UUID
 
 
+class CreateSpace(Scope):
+    coverage: Coverage | None = None
+
+
+class ConfigureScope(BaseModel, extra="forbid", str_strip_whitespace=True):
+    coverage: Coverage
+
+
 class Card(TypedDict):
+    diagram_type: NotRequired[Literal["circular_queue"]]
     topic: str
     title: str
     body: str
@@ -114,15 +154,23 @@ class Question(TypedDict):
 
 
 class Workbench(SpaceSummary):
+    review: Review = Field(exclude=True)
+    reading_only: bool
     study_mode: StudyMode
     position: int
     walkthrough_confirmed: bool
     coverage: dict[str, list[str]]
+    available_chapters: list[str]
     cards: list[Card]
     diagram: QueueDiagram | None = None
     questions: list[Question] = []
     draft: DraftSubmission | None = None
     result: BatchResult | None = None
+    practice: PracticeCard | None = None
+    sprint: SprintOverlay | None = None
+    sprint_started_at: datetime | None = None
+    sprint_done: list[str] = []
+    recommendations: list[SprintItem] = []
     conflict: ConventionConflict | None = None
 
 
@@ -130,27 +178,57 @@ async def workbench(db, space, vault: KnowledgeVault) -> Workbench:
     if space is None:
         raise HTTPException(404, "学习空间不存在")
     curated = space["id"] == CURATED_ID
-    quiz = space["study_mode"] == "direct_test" or space["walkthrough_confirmed"]
+    single = space["study_mode"] == "practice_one_by_one"
+    quiz = single or space["study_mode"] == "direct_test" or space["walkthrough_confirmed"]
     conflict = await vault.convention_conflict(space["id"], connection=db)
     cards = CARDS if curated and not quiz else []
-    diagram = DIAGRAM if cards else None
+    available_chapters = [space["chapter"]]
     if cards and conflict and conflict.active == "tail":
         cards = [CARDS[0]] + [
             {**card, **tail, "citation": conflict.tail.model_dump()}
             for card, tail in zip(CARDS[1:], TAIL_CARDS, strict=True)
         ]
-        diagram = TAIL_DIAGRAM
+    if not curated:
+        chapters = [chapter for unit in space["coverage"].values() for chapter in unit]
+        names = Counter()
+        for chapter, citation in await vault.readings(space["id"], chapters, db):
+            formula = next((line for line in citation.passage.splitlines() if "=" in line), "")
+            topic = f"{chapter} · {citation.document} 第 {citation.page} 页"
+            names[topic] += 1
+            if names[topic] > 1:
+                topic += f"（第 {names[topic]} 份）"
+            cards.append(
+                {
+                    "title": chapter,
+                    "topic": topic,
+                    "body": citation.passage,
+                    "formula": formula,
+                    "citation": citation.model_dump(),
+                }
+            )
+        available_chapters = list(dict.fromkeys(card["title"] for card in cards))
+        space = {**space, **await reading_overlay(db, space["id"], cards)}
+    review = await read_review(db, space["id"], conflict) if curated else Review(conflict)
+    assessment = await current_quiz(db, space["id"], review) if curated and quiz else {}
+    if single and not assessment.get("result"):
+        assessment = {}
+    diagram = None
+    if cards and cards[space["position"]].get("diagram_type") == "circular_queue":
+        diagram = TAIL_DIAGRAM if conflict and conflict.active == "tail" else DIAGRAM
     return Workbench(
         **space,
-        coverage=(
-            {"数据结构": ["栈与队列"], "计算机组成原理": [], "操作系统": [], "计算机网络": []}
-            if curated
-            else {space["subject"]: [space["chapter"]]}
-        ),
+        reading_only=not curated,
+        available_chapters=available_chapters,
+        review=review,
         cards=cards,
         diagram=diagram,
         conflict=None if curated and quiz else conflict,
-        **(await current_quiz(db, space["id"], conflict) if curated and quiz else {}),
+        **(
+            await current_practice(db, space["id"], assessment.get("result"), single, review)
+            if curated
+            else {}
+        ),
+        **assessment,
     )
 
 
@@ -169,8 +247,25 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
                 await db.run_sync(spaces.metadata.create_all)
                 await vault.initialize(db)
                 if not initialized:
-                    seed = insert(spaces).values(id=CURATED_ID, subject="408", chapter="栈与队列")
+                    seed = insert(spaces).values(
+                        id=CURATED_ID, subject="408", chapter="栈与队列", coverage=SEED_COVERAGE
+                    )
                     await db.execute(seed.on_conflict_do_nothing())
+                else:
+                    await db.execute(
+                        text("ALTER TABLE spaces ADD COLUMN IF NOT EXISTS coverage json")
+                    )
+                    await db.execute(
+                        update(spaces)
+                        .where(spaces.c.id == CURATED_ID, spaces.c.coverage.is_(None))
+                        .values(coverage=SEED_COVERAGE)
+                    )
+                    await db.execute(
+                        text(
+                            "UPDATE spaces SET coverage = json_build_object(subject, json_build_array(chapter)) "
+                            "WHERE coverage IS NULL"
+                        )
+                    )
             yield
         finally:
             await engine.dispose()
@@ -187,7 +282,10 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
             return (await db.execute(query)).mappings().all()
 
     @app.post("/api/spaces", status_code=201)
-    async def create_space(scope: Scope) -> Workbench:
+    async def create_space(scope: CreateSpace) -> Workbench:
+        if scope.coverage is None:
+            scope.coverage = {scope.subject: [scope.chapter]}
+        validate_coverage(scope.coverage, scope.chapter)
         async with engine.begin() as db:
             query = insert(spaces).values(id=uuid4(), **scope.model_dump()).returning(spaces)
             return await workbench(db, (await db.execute(query)).mappings().one(), vault)
@@ -204,6 +302,8 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
         state = await read_space(space_id)
         if not state.cards or position != state.position:
             raise HTTPException(404, "当前没有这一步讲解")
+        if space_id != CURATED_ID:
+            return state.cards[position]["citation"]["page_text"]
         steps = TAIL_STEPS if state.conflict and state.conflict.active == "tail" else STEPS
         return steps[position]
 
@@ -228,25 +328,48 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
             )
             if active is None:
                 raise HTTPException(404, "学习空间不存在")
-            if not active:
+            if not active or (await read_session(db, space_id, space_id)).get("sprint"):
                 raise HTTPException(409, "当前没有进行中的测验")
             conflict = await vault.convention_conflict(space_id, connection=db)
             return await submit_batch(db, space_id, batch, conflict)
+
+    @app.post("/api/spaces/{space_id}/sprint")
+    async def sprint(space_id: UUID, request: SprintRequest) -> SprintOverlay:
+        async with engine.begin() as db:
+            space = (
+                (await db.execute(select(spaces).where(spaces.c.id == space_id))).mappings().first()
+            )
+            state = await workbench(db, space, vault)
+            return await preview_sprint(db, state, request)
 
     @app.patch("/api/spaces/{space_id}")
     async def study(
         space_id: UUID,
         action: ReadCard
+        | ConfigureScope
         | ChooseMode
         | ConfirmWalkthrough
         | RestartBatch
         | ChooseConvention
+        | PracticeAction
         | Dispute,
     ) -> Workbench:
         async with engine.begin() as db:
             current = select(spaces).where(spaces.c.id == space_id).with_for_update()
             space = (await db.execute(current)).mappings().first()
             state = await workbench(db, space, vault)
+            if isinstance(action, PracticeAction):
+                await practice(db, state, action)
+                return await workbench(db, space, vault)
+            if state.reading_only and isinstance(action, ReadCard):
+                if action.position >= len(state.cards):
+                    raise HTTPException(422, "当前范围没有这张资料卡")
+                data = await read_session(db, space_id, space_id)
+                data["topic"] = page_key(state.cards[action.position])
+                await save_session(db, space_id, data)
+                return await workbench(db, space, vault)
+            if state.sprint:
+                raise HTTPException(409, "请先退出冲刺，原进度会保留")
             if isinstance(action, Dispute):
                 await record_dispute(db, space_id, action, state.result)
                 return await workbench(db, space, vault)
@@ -260,7 +383,10 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
                     raise HTTPException(409, "只能重做已交卷的本次测验")
                 await restart_batch(db, space_id)
                 return await workbench(db, space, vault)
-            if isinstance(action, ReadCard):
+            if isinstance(action, ConfigureScope):
+                validate_coverage(action.coverage, state.chapter)
+                changes = {"coverage": action.coverage}
+            elif isinstance(action, ReadCard):
                 if action.position >= len(state.cards):
                     raise HTTPException(422, "本章没有这张讲解卡")
                 changes = {"position": action.position}
@@ -271,9 +397,26 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
                     raise HTTPException(409, "请在最后一张讲解卡确认学完本章")
                 changes = {"walkthrough_confirmed": True}
             query = update(spaces).where(spaces.c.id == space_id).values(**changes)
-            return await workbench(
-                db, (await db.execute(query.returning(spaces))).mappings().first(), vault
-            )
+            updated = (await db.execute(query.returning(spaces))).mappings().one()
+            state = await workbench(db, updated, vault)
+            if (
+                space_id == CURATED_ID
+                and state.study_mode == "practice_one_by_one"
+                and not state.practice
+            ):
+                token = state.result.attempts[0].batch_token if state.result else space_id
+                topic = next(
+                    (
+                        item.topic
+                        for item in state.recommendations
+                        if not state.result or item.topic in state.result.summary.queue
+                    ),
+                    None,
+                )
+                if topic:
+                    await practice(db, state, OpenPractice(practice=topic, round_token=token))
+                    return await workbench(db, updated, vault)
+            return state
 
     register_materials(app, vault, read_space)
     return app

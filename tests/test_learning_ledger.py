@@ -208,6 +208,116 @@ def test_ineligible_retests_do_not_displace_wrong_or_abandoned_first_variants():
     assert (rate.total, rate.passed, rate.assisted, rate.failed, rate.abandoned) == (3, 0, 0, 2, 1)
 
 
+def test_viewing_a_solution_consumes_the_first_variant_without_inventing_a_choice():
+    token = uuid4()
+    history = ledger.submit(QUESTIONS[-1:], "D", token)
+    question = dict(QUESTIONS[-1], id="rear", variant=True)
+    viewed = ledger.submit([question], "", uuid4(), solution_viewed=True)
+    assert viewed[0].solution_viewed and viewed[0].choice is viewed[0].correct is None
+    summary = ledger.replay(history + viewed, token)
+    assert summary.mastery["循环队列长度"] == "needs_verification"
+    assert summary.retest.assisted == 1 and summary.retest.abandoned == 0
+    retry = ledger.submit([question], "B", uuid4())
+    assert ledger.replay(history + viewed + retry, token).mastery == summary.mastery
+
+
+def test_only_consecutive_independent_attempts_can_be_expanded_as_current_evidence():
+    token = uuid4()
+    history = ledger.submit(QUESTIONS[-1:], "D", token)
+    variant = dict(QUESTIONS[-1], variant=True)
+    assisted = ledger.submit([dict(variant, id="v1")], "B", uuid4(), hints_used=1)
+    assert assisted[0].hints_used == 1
+    history += assisted
+    topic = "循环队列长度"
+    assert topic not in ledger.replay(history, token).evidence
+    first = ledger.submit([dict(variant, id="v2")], "B", uuid4())
+    second = ledger.submit([dict(variant, id="v3")], "B", uuid4())
+    summary = ledger.replay(history + first + second, token)
+    assert summary.evidence[topic] == first + second
+    assert summary.mastery[topic] == "provisionally_mastered"
+    assert (summary.retest.assisted, summary.retest.passed) == (1, 0)
+    unsure = ledger.submit([dict(variant, id="v4")], "B?", uuid4())
+    assert topic not in ledger.replay(history + first + second + unsure, token).evidence
+
+
+def test_retests_from_another_round_do_not_count_towards_the_original_round():
+    original = uuid4()
+    history = ledger.submit(QUESTIONS[-1:], "D", original)
+    later = uuid4()
+    history += ledger.submit(QUESTIONS[-1:], "?", later)
+    variant = dict(QUESTIONS[-1], variant=True, id="rear")
+    history += ledger.submit([variant], "B", uuid4(), round_token=later)
+    assert ledger.replay(history, original).retest.not_started == 1
+    assert ledger.replay(history, later).retest.passed == 1
+
+
+def test_skipping_a_variant_defers_only_that_topic_without_losing_the_original_error():
+    token = uuid4()
+    history = ledger.submit(QUESTIONS, "A,B?,?,跳,D", token)
+    history += ledger.submit([dict(QUESTIONS[2], id="v", variant=True)], "跳", uuid4())
+    summary = ledger.replay(history, token)
+    assert summary.queue == ["循环队列长度", "循环队列判空"]
+    assert summary.mastery["循环队列判满"] == "needs_remediation"
+    assert summary.retest.abandoned == 1 and summary.retest.total == 3
+
+
+def test_sprint_reserves_review_time_and_never_changes_the_underlying_round():
+    token = uuid4()
+    history = ledger.submit(QUESTIONS, "A,B?,?,跳,D", token)
+    estimates = {"循环队列判空": 3, "循环队列长度": 5, "循环队列判满": 3, "共享栈": 2}
+    plan = ledger.plan_sprint(estimates, ledger.replay(history, token), minutes=10)
+    assert [(item.topic, item.minutes) for item in plan.covered] == [
+        ("循环队列长度", 5),
+        ("循环队列判满", 3),
+    ]
+    assert plan.review_minutes == 2
+    assert [item.topic for item in plan.deferred] == ["循环队列判空", "共享栈"]
+    assert "跳过" in plan.deferred[-1].reason
+    assert ledger.replay(history, token).queue == ["循环队列判满", "循环队列长度", "循环队列判空"]
+    assert estimates["循环队列长度"] == 5
+
+
+def test_sprint_prioritizes_a_manual_topic_then_important_topics_and_skips_unavailable_items():
+    token = uuid4()
+    history = ledger.submit(QUESTIONS, "A,B?,?,跳,D", token)
+    plan = ledger.plan_sprint(
+        {"循环队列判空": 3, "循环队列长度": 5, "循环队列判满": 3, "共享栈": 2, "栈的先进后出": 4},
+        ledger.replay(history, token),
+        minutes=None,
+        focus="栈的先进后出",
+        important={"循环队列判空", "共享栈"},
+        missing={"循环队列长度"},
+    )
+    assert [item.topic for item in plan.covered] == ["栈的先进后出", "循环队列判空", "循环队列判满"]
+    assert "指定" in plan.covered[0].reason and "重要" in plan.covered[1].reason
+    assert {item.topic for item in plan.deferred} == {"共享栈", "循环队列长度"}
+    assert any("待补题" in item.reason for item in plan.deferred)
+    assert plan.review_minutes == 0
+
+
+def test_sprint_can_use_a_short_budget_for_one_complete_retest_but_never_overruns():
+    summary = ledger.replay([], uuid4())
+    estimates = {"循环队列长度": 5, "循环队列判满": 3}
+    tight = ledger.plan_sprint(estimates, summary, minutes=3)
+    assert [item.topic for item in tight.covered] == ["循环队列判满"]
+    assert tight.review_minutes == 0
+    tiny = ledger.plan_sprint(estimates, summary, minutes=1)
+    assert tiny.covered == [] and len(tiny.deferred) == 2 and tiny.review_minutes == 0
+
+
+def test_low_burden_sprint_keeps_one_complete_item_and_defers_the_rest():
+    plan = ledger.plan_sprint(
+        {"栈的先进后出": 3, "共享栈": 3, "循环队列判空": 3},
+        ledger.replay([], uuid4()),
+        minutes=None,
+        brief=True,
+        focus="共享栈",
+    )
+    assert [item.topic for item in plan.covered] == ["共享栈"]
+    assert [item.topic for item in plan.deferred] == ["栈的先进后出", "循环队列判空"]
+    assert plan.deferred[0].reason == "单卡暂缓" and plan.review_minutes == 0
+
+
 def test_unresolved_convention_suspends_only_affected_topics_including_prior_evidence():
     first = ledger.submit(QUESTIONS, "A,B,D,C,B", uuid4())
     token = uuid4()
@@ -267,6 +377,17 @@ def test_an_ungraded_choice_cannot_become_wrong_when_a_resolution_omits_its_answ
     resolved = ledger.replay(held, token, answer_keys={(token, "queue-length"): "C"})
     assert resolved.counts == {"right": 1}
     assert resolved.mastery == {"循环队列长度": "verified_once"}
+
+
+def test_suspended_topics_stay_out_of_sprint_even_when_manually_selected():
+    token = uuid4()
+    attempts = ledger.submit(QUESTIONS, "A,B?,?,跳,D", token)
+    summary = ledger.replay(attempts, token, suspended={"循环队列长度"})
+    plan = ledger.plan_sprint(
+        {"循环队列长度": 5, "循环队列判满": 3}, summary, minutes=10, focus="循环队列长度"
+    )
+    assert [item.topic for item in plan.covered] == ["循环队列判满"]
+    assert plan.deferred[0].topic == "循环队列长度" and "暂停" in plan.deferred[0].reason
 
 
 def test_each_attempt_uses_its_own_option_order_and_a_missing_match_is_not_evidence():

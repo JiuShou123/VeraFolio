@@ -1,11 +1,18 @@
 export type Space = { id: string; subject: string; chapter: string }
-export type Citation = { document: string; page: number; page_text: string; passage: string }
+export type Citation = {
+  document_id?: string
+  document: string
+  page: number
+  page_text: string
+  passage: string
+}
 export type ConventionConflict = {
   tail: Citation
   next_slot: Citation
   active: 'tail' | 'next_slot' | null
 }
 export type Card = {
+  diagram_type?: 'circular_queue'
   topic: string
   title: string
   body: string
@@ -23,6 +30,22 @@ export type Attempt = {
   choice: string | null
   confidence: 'confident' | 'uncertain' | 'unknown' | 'self_skipped' | 'unanswered'
   correct: boolean | null
+  hints_used: number
+  solution_viewed: boolean
+}
+type Feedback = Grade & {
+  explanation: string
+  citation: Citation
+  diagram_type: 'circular_queue' | 'reserved_slot' | null
+}
+export type PracticeCard = Question & {
+  topic: string
+  round_token: string
+  batch_token: string
+  sheet: string
+  hints: string[]
+  attempt: Attempt | null
+  feedback: Feedback | null
 }
 export type Grade = {
   answer: string
@@ -32,13 +55,16 @@ export type Grade = {
 }
 export type BatchResult = {
   attempts: Attempt[]
-  feedback: ((Grade & { explanation: string; citation: Citation }) | null)[]
+  missing_topics: string[]
+  retests: { prompt: string; options: string[]; attempt: Attempt; feedback: Feedback | null }[]
+  feedback: (Feedback | null)[]
   previous: { attempt: Attempt; feedback: Grade | null; prompt: string; options: string[] }[]
   conflict: ConventionConflict | null
   summary: {
     counts: Record<string, number>
     mastery: Record<string, string>
     queue: string[]
+    evidence: Record<string, Attempt[]>
     retest: {
       total: number
       passed: number
@@ -52,22 +78,53 @@ export type BatchResult = {
   diagram: QueueDiagram | null
 }
 export type Action =
+  | { coverage: Workbench['coverage'] }
   | { batch_token: string; question_id: string; disputed: boolean; corrected_answer?: string }
   | { active_convention: 'tail' | 'next_slot' }
   | { position: number }
   | { confirm_walkthrough: true }
   | { study_mode: Workbench['study_mode'] }
   | { restart_batch: string }
+  | { practice: string; round_token: string }
+  | { practice_token: string; hint: number }
+  | { practice_token: string; response: string }
+  | { practice_token: string; selection: string }
+  | { practice_token: string; reveal: true }
+  | { pause_practice: string }
+  | { start_sprint: SprintRequest; confirmed_plan: SprintOverlay }
+  | { end_sprint: true }
+export type SprintItem = { topic: string; minutes: number; reason: string }
+export type SprintRequest = {
+  minutes: number | null
+  brief?: boolean
+  focus?: string
+  important?: string[]
+  estimates?: Record<string, number>
+}
+export type SprintOverlay = {
+  brief: boolean
+  minutes: number | null
+  covered: SprintItem[]
+  deferred: SprintItem[]
+  review_minutes: number
+}
 export type Workbench = Space & {
+  reading_only: boolean
   conflict: ConventionConflict | null
-  study_mode: 'learn_then_test' | 'direct_test'
+  study_mode: 'learn_then_test' | 'direct_test' | 'practice_one_by_one'
   coverage: Record<string, string[]>
+  available_chapters: string[]
   position: number
   cards: Card[]
   diagram: QueueDiagram | null
   questions: Question[]
   draft: DraftSubmission | null
   result: BatchResult | null
+  practice: PracticeCard | null
+  recommendations: SprintItem[]
+  sprint: SprintOverlay | null
+  sprint_started_at: string | null
+  sprint_done: string[]
 }
 
 export async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
