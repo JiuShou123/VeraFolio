@@ -141,14 +141,14 @@ async def read_history(db, space_id: UUID) -> list[Attempt]:
     return [attempt.validate_python(fact) for fact in (await db.scalars(query))]
 
 
-def _convention(conflict: ConventionConflict | None, question_id: str):
-    if question_id in TAIL_ANSWERS:
+def _convention(conflict: ConventionConflict | None, question_id: str, topic: str):
+    if (question_id, topic) in TAIL_ANSWERS:
         return conflict.active if conflict else "next_slot"
     return None
 
 
 def _version(question):
-    return question["id"], question["prompt"], tuple(question["options"])
+    return question["id"], question["topic"], question["prompt"], tuple(question["options"])
 
 
 @dataclass
@@ -156,7 +156,9 @@ class Review:
     conflict: ConventionConflict | None
     snapshots: dict[tuple[UUID, str], dict] = field(default_factory=dict)
     disputed: set[tuple[UUID, str]] = field(default_factory=set)
-    corrections: dict[tuple[str, str, tuple[str, ...]], list[str]] = field(default_factory=dict)
+    corrections: dict[tuple[str, str, str, tuple[str, ...]], list[str]] = field(
+        default_factory=dict
+    )
 
     @property
     def suspended(self):
@@ -165,10 +167,11 @@ class Review:
     def question(self, original):
         q = original.copy()
         q.setdefault("submitted_prompt", original["prompt"])
-        if q["id"] in TAIL_ANSWERS and self.conflict:
+        tail = TAIL_ANSWERS.get((q["id"], q["topic"]))
+        if tail and self.conflict:
             if self.conflict.active == "tail":
                 q["prompt"] = q["prompt"].replace("指向下一写入位", "指向队尾元素")
-                answer, q["explanation"] = TAIL_ANSWERS[q["id"]]
+                answer, q["explanation"] = tail
                 q["answer"] = (
                     "ABCD"[q["options"].index(answer)] if q["options"].count(answer) == 1 else None
                 )
@@ -207,7 +210,9 @@ async def read_review(db, space_id: UUID, conflict: ConventionConflict | None):
             review.disputed.add(key)
         else:
             review.disputed.discard(key)
-        if event.corrected_answer and event.convention == _convention(conflict, event.question_id):
+        if event.corrected_answer and event.convention == _convention(
+            conflict, event.question_id, review.snapshots[key]["topic"]
+        ):
             version = _version(review.snapshots[key])
             review.corrections.setdefault(version, []).append(event.corrected_answer)
     return review
@@ -231,7 +236,7 @@ async def record_dispute(db, space_id: UUID, action: Dispute, result: BatchResul
                 await db.execute(
                     insert(disputes).values(
                         space_id=space_id,
-                        convention=_convention(result.conflict, a.question_id),
+                        convention=_convention(result.conflict, a.question_id, a.topic),
                         **action.model_dump(),
                     )
                 )
@@ -250,7 +255,7 @@ def batch_result(history: list[Attempt], row, review: Review) -> BatchResult | N
         keys = {
             key: q["answer"]
             for key, q in questions.items()
-            if q["id"] in TAIL_ANSWERS or "corrections" in q
+            if (q["id"], q["topic"]) in TAIL_ANSWERS or "corrections" in q
         }
         diagram = TAIL_DIAGRAM if conflict and conflict.active == "tail" else DIAGRAM
         return BatchResult(

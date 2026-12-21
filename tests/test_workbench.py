@@ -192,6 +192,45 @@ async def import_conflict(client, url):
     return response.json()["id"]
 
 
+async def test_rear_convention_does_not_change_unrelated_topics_that_share_a_question_id(
+    client, monkeypatch
+):
+    sample = (await client.get("/api/spaces")).json()[0]["id"]
+    url = f"/api/spaces/{sample}"
+    await import_conflict(client, url)
+    with monkeypatch.context() as pool:
+        pool.setitem(QUESTIONS[1], "topic", "等差数列")
+        pool.setitem(QUESTIONS[1], "prompt", "首项 1，公差 2，第二项是多少？")
+        pool.setitem(QUESTIONS[1], "options", ["1", "3", "5", "7"])
+        pool.setitem(QUESTIONS[1], "explanation", "1 + 2 = 3。")
+        _, quiz = await open_quiz(client)
+    batch = {**quiz["draft"], "sheet": "A,B,D,C,C", "confirm_submission": True}
+    held = (await client.post(url + "/submissions", json=batch)).json()
+    assert held["summary"]["mastery"]["等差数列"] == "verified_once"
+    chosen = (await client.patch(url, json={"active_convention": "tail"})).json()["result"]
+    assert chosen["summary"]["mastery"]["等差数列"] == "verified_once"
+    assert chosen["feedback"][1] == held["feedback"][1]
+    assert chosen["feedback"][1]["explanation"] == "1 + 2 = 3。"
+
+
+async def test_key_correction_is_scoped_to_the_submitted_topic(client, monkeypatch):
+    url, quiz = await open_quiz(client)
+    batch = {**quiz["draft"], "sheet": "B,B,D,C,B", "confirm_submission": True}
+    await client.post(url + "/submissions", json=batch)
+    dispute = {"batch_token": batch["batch_token"], "question_id": "stack-order", "disputed": True}
+    await client.patch(url, json=dispute)
+    correction = {**dispute, "disputed": False, "corrected_answer": "B"}
+    assert (await client.patch(url, json=correction)).status_code == 200
+    with monkeypatch.context() as pool:
+        pool.setitem(QUESTIONS[0], "topic", "栈的操作模拟")
+        repeat = (await client.patch(url, json={"restart_batch": batch["batch_token"]})).json()
+    later = {**batch, "batch_token": repeat["draft"]["batch_token"]}
+    result = (await client.post(url + "/submissions", json=later)).json()
+    assert result["summary"]["mastery"]["栈的操作模拟"] == "needs_remediation"
+    assert result["previous"][0]["feedback"]["corrections"] == ["A", "B"]
+    assert result["feedback"][0]["corrections"] == []
+
+
 async def old_quiz(client, monkeypatch):
     # The original 408 set had no valid tail-element option for either condition.
     with monkeypatch.context() as pool:
