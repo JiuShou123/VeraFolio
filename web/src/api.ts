@@ -25,6 +25,7 @@ export type DraftSubmission = { batch_token: string; sheet: string; revision: nu
 export type QueueDiagram = { path: number[]; rear: number; captions: string[]; notes: string[] }
 export type Attempt = {
   batch_token: string
+  round_token: string | null
   question_id: string
   topic: string
   choice: string | null

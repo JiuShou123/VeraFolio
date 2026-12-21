@@ -1473,3 +1473,97 @@ async def test_sprint_from_reader_preserves_paused_remediation_and_retests_the_g
     restored = (await client.patch(url, json={"study_mode": "direct_test"})).json()
     assert restored["practice"] == pending
     assert restored["result"]["summary"]["retest"]["passed"] == 1
+
+
+async def test_disputed_variant_can_be_withdrawn_and_corrected_after_a_new_round(client):
+    url, token, _ = await graded_quiz(client)
+    card = await start_practice(client, url, token, "循环队列判空")
+    passed = (
+        await client.patch(url, json={"practice_token": card["batch_token"], "response": "C"})
+    ).json()
+    original = passed["result"]["retests"][0]
+    assert passed["result"]["summary"]["retest"]["passed"] == 1
+    dispute = {"batch_token": card["batch_token"], "question_id": card["id"], "disputed": True}
+    assert (await client.patch(url, json=dispute)).status_code == 200
+    await client.patch(url, json={"restart_batch": token})
+    _, _, skipped = await graded_quiz(client, "跳,跳,跳,跳,跳")
+    withdrawal = await client.patch(url, json={**dispute, "disputed": False})
+    assert withdrawal.status_code == 200
+    current = withdrawal.json()["result"]
+    assert (
+        current["retests"] == [original] and current["retests"][0]["attempt"] == original["attempt"]
+    )
+    assert current["summary"]["retest"] == skipped["summary"]["retest"]
+    assert current["summary"]["retest"]["total"] == 0
+    assert current["summary"]["mastery"]["循环队列判空"] == "verified_once"
+    assert (await client.patch(url, json=dispute)).status_code == 200
+    corrected = (
+        await client.patch(url, json={**dispute, "disputed": False, "corrected_answer": "D"})
+    ).json()["result"]
+    assert corrected["retests"][0]["attempt"] == original["attempt"]
+    assert not corrected["retests"][0]["feedback"]["correct"]
+    assert corrected["summary"]["mastery"]["循环队列判空"] == "needs_remediation"
+    assert corrected["summary"]["retest"] == skipped["summary"]["retest"]
+
+
+async def test_restored_pending_variant_remains_editable_when_sprint_already_promoted_its_topic(
+    client,
+):
+    url, token, _ = await graded_quiz(client)
+    first = await start_practice(client, url, token)
+    await client.patch(url, json={"practice_token": first["batch_token"], "response": "C"})
+    second = await start_practice(client, url, token)
+    selection = {"practice_token": second["batch_token"], "selection": "A"}
+    saved = (await client.patch(url, json=selection)).json()["practice"]
+    spec = {"start_sprint": {"brief": True, "focus": "循环队列长度"}}
+    sprint = (await client.patch(url, json=spec)).json()["practice"]
+    assert sprint["id"] == "queue-length-after-pop"
+    assert (await client.patch(url, json=selection)).status_code == 409
+    await client.patch(url, json={"practice_token": sprint["batch_token"], "response": "D"})
+    restored = (await client.patch(url, json={"end_sprint": True})).json()
+    assert restored["practice"] == saved
+    assert restored["result"]["summary"]["mastery"][second["topic"]] == "provisionally_mastered"
+    answer = {"practice_token": second["batch_token"], "response": "A"}
+    submitted = await client.patch(url, json=answer)
+    assert submitted.status_code == 200
+    assert submitted.json()["practice"]["feedback"]["correct"]
+    assert submitted.json()["result"]["summary"]["retest"]["passed"] == 1
+    assert (await client.patch(url, json=answer)).json() == submitted.json()
+    assert (
+        await client.patch(url, json={"practice": second["topic"], "round_token": token})
+    ).status_code == 409
+
+
+@pytest.mark.parametrize(
+    "start", [{"study_mode": "practice_one_by_one"}, {"start_sprint": {"minutes": 10}}]
+)
+async def test_individual_and_sprint_grades_can_be_disputed_and_revisited_after_submission(
+    client, start
+):
+    url, draft = await open_quiz(client)
+    session = (await client.patch(url, json=start)).json()
+    card = session["practice"]
+    answered = (
+        await client.patch(url, json={"practice_token": card["batch_token"], "response": "C"})
+    ).json()
+    record = answered["practice"]["attempt"]
+    dispute = {"batch_token": card["batch_token"], "question_id": card["id"], "disputed": True}
+    held = await client.patch(url, json=dispute)
+    assert held.status_code == 200
+    assert held.json()["practice"]["feedback"]["disputed"]
+    assert held.json()["practice"]["attempt"] == record
+    assert held.json()["sprint"] == session["sprint"]
+    assert (await client.patch(url, json={**dispute, "disputed": False})).json() == answered
+    assert (await client.patch(url, json=dispute)).status_code == 200
+    leave = {"end_sprint": True} if session["sprint"] else {"study_mode": "direct_test"}
+    restored = (await client.patch(url, json=leave)).json()
+    assert restored["draft"] == draft["draft"]
+    assert "feedback" not in json.dumps(restored)
+    _, _, skipped = await graded_quiz(client, "跳,跳,跳,跳,跳")
+    assert skipped["retests"][0]["attempt"] == record
+    assert skipped["retests"][0]["feedback"]["disputed"]
+    correction = {**dispute, "disputed": False, "corrected_answer": "D"}
+    updated = (await client.patch(url, json=correction)).json()["result"]
+    assert not updated["retests"][0]["feedback"]["correct"]
+    assert updated["retests"][0]["attempt"] == record
+    assert updated["summary"]["retest"]["total"] == 0

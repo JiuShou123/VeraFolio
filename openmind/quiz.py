@@ -276,30 +276,36 @@ async def read_review(db, space_id: UUID, conflict: ConventionConflict | None):
     return review
 
 
-async def record_dispute(db, space_id: UUID, action: Dispute, result: BatchResult | None):
-    if result:
+async def record_dispute(db, state, action: Dispute):
+    result = state.result
+    if result and not state.sprint:
         current = zip(result.attempts, result.feedback, strict=True)
         previous = ((p.attempt, p.feedback) for p in result.previous)
         retests = ((r.attempt, r.feedback) for r in result.retests)
-        for a, feedback in chain(current, previous, retests):
-            if (a.batch_token, a.question_id) != (action.batch_token, action.question_id):
-                continue
-            if not feedback or not a.choice or a.verification_status == "unverified":
-                break
-            if action.corrected_answer:
-                if action.disputed:
-                    raise HTTPException(422, "更正答案时请同时解除异议")
-                if not feedback.disputed and feedback.answer != action.corrected_answer:
-                    raise HTTPException(409, "请先对当前判分提出异议")
-            if action.disputed != feedback.disputed:
-                await db.execute(
-                    insert(disputes).values(
-                        space_id=space_id,
-                        convention=_convention(result.conflict, a.question_id, a.topic),
-                        **action.model_dump(),
-                    )
+        visible = chain(current, previous, retests)
+    elif state.practice and state.practice.attempt:
+        visible = [(state.practice.attempt, state.practice.feedback)]
+    else:
+        visible = []
+    for a, feedback in visible:
+        if (a.batch_token, a.question_id) != (action.batch_token, action.question_id):
+            continue
+        if not feedback or not a.choice or a.verification_status == "unverified":
+            break
+        if action.corrected_answer:
+            if action.disputed:
+                raise HTTPException(422, "更正答案时请同时解除异议")
+            if not feedback.disputed and feedback.answer != action.corrected_answer:
+                raise HTTPException(409, "请先对当前判分提出异议")
+        if action.disputed != feedback.disputed:
+            await db.execute(
+                insert(disputes).values(
+                    space_id=state.id,
+                    convention=_convention(state.review.conflict, a.question_id, a.topic),
+                    **action.model_dump(),
                 )
-            return
+            )
+        return
     raise HTTPException(409, "请先选择本空间已判分的作答")
 
 
@@ -352,9 +358,7 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
                     feedback=review.feedback(a, q),
                 )
                 for a in history
-                if a.variant
-                and a.round_token == row.batch_token
-                and (q := questions.get((a.batch_token, a.question_id)))
+                if a.variant and (q := questions.get((a.batch_token, a.question_id)))
             ],
         )
     return None
