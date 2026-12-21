@@ -1,8 +1,8 @@
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 from uuid import UUID
 
@@ -57,6 +57,7 @@ def submit(
     *,
     confirm_blanks: bool = False,
     history: Sequence[Attempt] = (),
+    suspended: AbstractSet[str] = frozenset(),
 ) -> list[Attempt]:
     if any(a.batch_token == batch_token for a in history):
         return []
@@ -72,7 +73,9 @@ def submit(
             question["id"],
             question["topic"],
             a.choice == question["answer"]
-            if a.choice and question["verification_status"] != "unverified"
+            if a.choice
+            and question["verification_status"] != "unverified"
+            and question["topic"] not in suspended
             else None,
             question["verification_status"],
             question.get("variant", False),
@@ -102,7 +105,13 @@ class Replay:
 
 
 def replay(
-    history: Sequence[Attempt], batch_token: UUID, *, missing: AbstractSet[str] = frozenset()
+    history: Sequence[Attempt],
+    batch_token: UUID,
+    *,
+    missing: AbstractSet[str] = frozenset(),
+    suspended: AbstractSet[str] = frozenset(),
+    answer_keys: Mapping[str, str] | None = None,
+    disputed: AbstractSet[tuple[UUID, str]] = frozenset(),
 ) -> Replay:
     counts = Counter()
     mastery = {}
@@ -113,9 +122,21 @@ def replay(
         mastery.setdefault(a.topic, "unverified")
         unseen = a.question_id not in seen
         seen.add(a.question_id)
+        if a.topic in suspended:
+            mastery[a.topic] = "conflict_suspended"
+            continue
+        if (a.batch_token, a.question_id) in disputed:
+            if mastery[a.topic] == "unverified":
+                mastery[a.topic] = "conflict_suspended"
+            continue
         if a.verification_status == "unverified":
             if a.batch_token == batch_token:
                 counts["unverified"] += 1
+            continue
+        if a.choice and answer_keys and a.question_id in answer_keys:
+            a = replace(a, correct=a.choice == answer_keys[a.question_id])
+        if a.choice and a.correct is None:
+            mastery[a.topic] = "conflict_suspended"
             continue
         if a.batch_token == batch_token:
             outcome = a.confidence if a.correct is None else "right" if a.correct else "wrong"

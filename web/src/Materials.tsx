@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Files, Search, Text, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { request, type Citation } from './api'
@@ -57,12 +57,15 @@ export function Remove({
 }
 
 export function Materials({ space }: { space: string }) {
+  const client = useQueryClient()
   const path = '/' + space + '/documents'
   const documents = useQuery({
     queryKey: ['documents', space],
     queryFn: () => request<SourceDocument[]>(path),
     gcTime: 0,
   })
+  const refresh = () =>
+    Promise.all([documents.refetch(), client.invalidateQueries({ queryKey: ['space', space] })])
   const [importing, setImporting] = useState<'pdf' | 'text' | null>(null)
   const [editing, setEditing] = useState('')
   const [saving, setSaving] = useState(false)
@@ -101,7 +104,7 @@ export function Materials({ space }: { space: string }) {
         setEditing(added.id)
         setImporting(null)
       }
-      await documents.refetch()
+      await refresh()
       setMessage(added ? '已导入，请核对学习范围。' : '已保存。')
     } catch (error) {
       setFailure(
@@ -258,7 +261,7 @@ export function Materials({ space }: { space: string }) {
                     setResult(undefined)
                     setEditing('')
                     setMessage('已删除资料。')
-                    documents.refetch()
+                    void refresh()
                   }}
                 />
               )}

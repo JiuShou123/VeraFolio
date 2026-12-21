@@ -15,6 +15,7 @@ import {
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { request, type Action, type Space, type Workbench } from './api'
+import { Conventions } from './Conventions'
 import { localDraft, removeMissingDrafts } from './drafts'
 import { Materials, Remove } from './Materials'
 import { Reading } from './Reading'
@@ -199,6 +200,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
         />
       ) : (
         <article className="panel" aria-label="学习区">
+          {space.conflict && <Conventions conflict={space.conflict} pending={isPending} study={mutate} />}
           {!card && !questions.length && (
             <>
               <h1>{space.chapter}</h1>
@@ -240,7 +242,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
                 <div className="formula">{card.formula}</div>
               )}
               <Reading
-                key={position}
+                key={position + '-' + space.conflict?.active}
                 citation={card.citation}
                 url={`/api/spaces/${space.id}/steps/${position}`}
               />
@@ -277,7 +279,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
         </article>
       )}
       {error && <p role="alert">{error.message}</p>}
-      {space.diagram && <Queue {...space.diagram} />}
+      {space.diagram && <Queue key={space.conflict?.active} {...space.diagram} />}
     </>
   )
 }

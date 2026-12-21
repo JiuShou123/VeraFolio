@@ -21,19 +21,36 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from .curated import CARDS, DIAGRAM, STEPS, Citation, QueueDiagram
+from .curated import (
+    CARDS,
+    DIAGRAM,
+    STEPS,
+    TAIL_CARDS,
+    TAIL_DIAGRAM,
+    TAIL_STEPS,
+    Citation,
+    QueueDiagram,
+)
 from .materials import register_materials
 from .quiz import (
     BatchResult,
     ConfirmBatch,
+    Dispute,
     DraftSubmission,
     current_quiz,
     metadata,
+    record_dispute,
     restart_batch,
     save_draft,
     submit_batch,
 )
-from .vault import HashFakeEmbedder, KnowledgeVault, OpenAICompatibleEmbedder
+from .vault import (
+    ConventionConflict,
+    HashFakeEmbedder,
+    KnowledgeVault,
+    OpenAICompatibleEmbedder,
+    Rear,
+)
 
 CURATED_ID = UUID("00000000-0000-4000-8000-000000000408")
 spaces = Table(
@@ -65,6 +82,10 @@ class ConfirmWalkthrough(BaseModel, extra="forbid"):
 
 class RestartBatch(BaseModel, extra="forbid"):
     restart_batch: UUID
+
+
+class ChooseConvention(BaseModel, extra="forbid"):
+    active_convention: Rear
 
 
 class Scope(BaseModel):
@@ -102,13 +123,23 @@ class Workbench(SpaceSummary):
     questions: list[Question] = []
     draft: DraftSubmission | None = None
     result: BatchResult | None = None
+    conflict: ConventionConflict | None = None
 
 
-async def workbench(db, space) -> Workbench:
+async def workbench(db, space, vault: KnowledgeVault) -> Workbench:
     if space is None:
         raise HTTPException(404, "学习空间不存在")
     curated = space["id"] == CURATED_ID
     quiz = space["study_mode"] == "direct_test" or space["walkthrough_confirmed"]
+    conflict = await vault.convention_conflict(space["id"], connection=db)
+    cards = CARDS if curated and not quiz else []
+    diagram = DIAGRAM if cards else None
+    if cards and conflict and conflict.active == "tail":
+        cards = [CARDS[0]] + [
+            {**card, **tail, "citation": conflict.tail.model_dump()}
+            for card, tail in zip(CARDS[1:], TAIL_CARDS, strict=True)
+        ]
+        diagram = TAIL_DIAGRAM
     return Workbench(
         **space,
         coverage=(
@@ -116,9 +147,10 @@ async def workbench(db, space) -> Workbench:
             if curated
             else {space["subject"]: [space["chapter"]]}
         ),
-        cards=CARDS if curated and not quiz else [],
-        diagram=DIAGRAM if curated and not quiz else None,
-        **(await current_quiz(db, space["id"]) if curated and quiz else {}),
+        cards=cards,
+        diagram=diagram,
+        conflict=None if curated and quiz else conflict,
+        **(await current_quiz(db, space["id"], conflict) if curated and quiz else {}),
     )
 
 
@@ -158,7 +190,7 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
     async def create_space(scope: Scope) -> Workbench:
         async with engine.begin() as db:
             query = insert(spaces).values(id=uuid4(), **scope.model_dump()).returning(spaces)
-            return await workbench(db, (await db.execute(query)).mappings().one())
+            return await workbench(db, (await db.execute(query)).mappings().one(), vault)
 
     @app.get("/api/spaces/{space_id}")
     async def read_space(space_id: UUID) -> Workbench:
@@ -166,13 +198,14 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
             space = (
                 (await db.execute(select(spaces).where(spaces.c.id == space_id))).mappings().first()
             )
-            return await workbench(db, space)
+            return await workbench(db, space, vault)
 
     async def current_step(space_id: UUID, position: int):
         state = await read_space(space_id)
         if not state.cards or position != state.position:
             raise HTTPException(404, "当前没有这一步讲解")
-        return STEPS[position]
+        steps = TAIL_STEPS if state.conflict and state.conflict.active == "tail" else STEPS
+        return steps[position]
 
     @app.get("/api/spaces/{space_id}/steps/{position}", response_class=EventSourceResponse)
     async def explain_step(step: str = Depends(current_step)):
@@ -197,21 +230,36 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
                 raise HTTPException(404, "学习空间不存在")
             if not active:
                 raise HTTPException(409, "当前没有进行中的测验")
-            return await submit_batch(db, space_id, batch)
+            conflict = await vault.convention_conflict(space_id, connection=db)
+            return await submit_batch(db, space_id, batch, conflict)
 
     @app.patch("/api/spaces/{space_id}")
     async def study(
-        space_id: UUID, action: ReadCard | ChooseMode | ConfirmWalkthrough | RestartBatch
+        space_id: UUID,
+        action: ReadCard
+        | ChooseMode
+        | ConfirmWalkthrough
+        | RestartBatch
+        | ChooseConvention
+        | Dispute,
     ) -> Workbench:
         async with engine.begin() as db:
             current = select(spaces).where(spaces.c.id == space_id).with_for_update()
             space = (await db.execute(current)).mappings().first()
-            state = await workbench(db, space)
+            state = await workbench(db, space, vault)
+            if isinstance(action, Dispute):
+                await record_dispute(db, space_id, action, state.result)
+                return await workbench(db, space, vault)
+            if isinstance(action, ChooseConvention):
+                if state.draft:
+                    raise HTTPException(409, "请先交卷或回到讲解核对约定")
+                await vault.choose_convention(space_id, action.active_convention, connection=db)
+                return await workbench(db, space, vault)
             if isinstance(action, RestartBatch):
                 if not state.result or state.result.attempts[0].batch_token != action.restart_batch:
                     raise HTTPException(409, "只能重做已交卷的本次测验")
                 await restart_batch(db, space_id)
-                return await workbench(db, space)
+                return await workbench(db, space, vault)
             if isinstance(action, ReadCard):
                 if action.position >= len(state.cards):
                     raise HTTPException(422, "本章没有这张讲解卡")
@@ -224,7 +272,7 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
                 changes = {"walkthrough_confirmed": True}
             query = update(spaces).where(spaces.c.id == space_id).values(**changes)
             return await workbench(
-                db, (await db.execute(query.returning(spaces))).mappings().first()
+                db, (await db.execute(query.returning(spaces))).mappings().first(), vault
             )
 
     register_materials(app, vault, read_space)

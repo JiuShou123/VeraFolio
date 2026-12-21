@@ -1,5 +1,10 @@
 export type Space = { id: string; subject: string; chapter: string }
 export type Citation = { document: string; page: number; page_text: string; passage: string }
+export type ConventionConflict = {
+  tail: Citation
+  next_slot: Citation
+  active: 'tail' | 'next_slot' | null
+}
 export type Card = {
   topic: string
   title: string
@@ -11,16 +16,25 @@ export type Card = {
 export type Question = { id: string; prompt: string; options: string[] }
 export type DraftSubmission = { batch_token: string; sheet: string; revision: number }
 export type QueueDiagram = { path: number[]; rear: number; captions: string[]; notes: string[] }
+export type Attempt = {
+  batch_token: string
+  question_id: string
+  topic: string
+  choice: string | null
+  confidence: 'confident' | 'uncertain' | 'unknown' | 'self_skipped' | 'unanswered'
+  correct: boolean | null
+}
+export type Grade = {
+  answer: string
+  correct: boolean | null
+  disputed: boolean
+  corrections: string[]
+}
 export type BatchResult = {
-  attempts: {
-    batch_token: string
-    question_id: string
-    topic: string
-    choice: string | null
-    confidence: 'confident' | 'uncertain' | 'unknown' | 'self_skipped' | 'unanswered'
-    correct: boolean | null
-  }[]
-  feedback: { answer: string; explanation: string; citation: Citation }[]
+  attempts: Attempt[]
+  feedback: ((Grade & { explanation: string; citation: Citation }) | null)[]
+  previous: { attempt: Attempt; feedback: Grade }[]
+  conflict: ConventionConflict | null
   summary: {
     counts: Record<string, number>
     mastery: Record<string, string>
@@ -35,14 +49,17 @@ export type BatchResult = {
       abandoned: number
     }
   }
-  diagram: QueueDiagram
+  diagram: QueueDiagram | null
 }
 export type Action =
+  | { batch_token: string; question_id: string; disputed: boolean; corrected_answer?: string }
+  | { active_convention: 'tail' | 'next_slot' }
   | { position: number }
   | { confirm_walkthrough: true }
   | { study_mode: Workbench['study_mode'] }
   | { restart_batch: string }
 export type Workbench = Space & {
+  conflict: ConventionConflict | null
   study_mode: 'learn_then_test' | 'direct_test'
   coverage: Record<string, string[]>
   position: number
