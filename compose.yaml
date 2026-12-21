@@ -1,0 +1,18 @@
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: openmind
+      POSTGRES_DB: openmind
+      POSTGRES_PASSWORD: ${OPENMIND_DB_PASSWORD:?Set OPENMIND_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${OPENMIND_DB_PORT:-55432}:5432"
+    volumes:
+      - study:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, openmind]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+volumes:
+  study:

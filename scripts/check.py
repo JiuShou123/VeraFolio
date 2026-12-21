@@ -1,0 +1,77 @@
+"""Run against one fresh, loopback-only PostgreSQL 17 container per invocation."""
+
+import argparse
+import os
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import psycopg
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("suite", choices=["all", "backend", "web"], nargs="?", default="all")
+    args = parser.parse_args()
+    os.chdir(Path(__file__).resolve().parents[1])
+    password = secrets.token_hex(16)
+    container = subprocess.check_output(
+        [
+            "docker",
+            "run",
+            "--detach",
+            "--rm",
+            "--publish",
+            "127.0.0.1::5432",
+            "-e",
+            "POSTGRES_USER=openmind",
+            "-e",
+            "POSTGRES_DB=openmind_test",
+            "-e",
+            f"POSTGRES_PASSWORD={password}",
+            "pgvector/pgvector:pg17",
+        ],
+        text=True,
+    ).strip()
+    try:
+        address = subprocess.check_output(["docker", "port", container, "5432"], text=True).strip()
+        url = f"postgresql://openmind:{password}@{address}/openmind_test"
+        deadline = time.monotonic() + 45
+        while True:
+            try:
+                with psycopg.connect(url, connect_timeout=2) as db:
+                    db.execute("CREATE EXTENSION vector")
+                    versions = db.execute(
+                        "SELECT current_setting('server_version'), extversion FROM pg_extension WHERE extname = 'vector'"
+                    ).fetchone()
+                    print(
+                        f"PostgreSQL {versions[0]} · pgvector {versions[1]} · {address}", flush=True
+                    )
+                break
+            except psycopg.OperationalError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.5)
+
+        os.environ["OPENMIND_TEST_DATABASE_URL"] = url
+        if args.suite != "web":
+            subprocess.run([sys.executable, "-m", "pytest", "-q"], check=True)
+        if args.suite != "backend":
+            with socket.socket() as api, socket.socket() as web:
+                api.bind(("127.0.0.1", 0))
+                web.bind(("127.0.0.1", 0))
+                os.environ["OPENMIND_API_PORT"] = str(api.getsockname()[1])
+                os.environ["OPENMIND_WEB_PORT"] = str(web.getsockname()[1])
+            pnpm = shutil.which("pnpm") or "pnpm"
+            subprocess.run([pnpm, "--dir", "web", "build"], check=True)
+            subprocess.run([pnpm, "--dir", "web", "test"], check=True)
+    finally:
+        subprocess.run(["docker", "rm", "-f", "-v", container], check=True)
+
+
+if __name__ == "__main__":
+    main()

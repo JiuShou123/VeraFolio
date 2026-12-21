@@ -10,6 +10,8 @@ __pycache__/
 node_modules/
 dist/
 .vite/
+playwright-report/
+test-results/
 
 # Tauri / Rust / Android build outputs
 src-tauri/target/
