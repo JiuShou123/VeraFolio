@@ -100,6 +100,28 @@ def test_all_correct_repeats_still_require_five_independent_retests():
     assert (summary.retest.passed, summary.retest.total, summary.retest.not_started) == (0, 5, 5)
 
 
+def test_first_attempt_and_retest_rate_distinguish_same_question_id_in_different_topics():
+    stack = dict(QUESTIONS[0], id="question1")
+    series = dict(stack, topic="等差数列", answer="B")
+    first, repeat = uuid4(), uuid4()
+    history = ledger.submit([stack], "A", uuid4()) + ledger.submit([series], "B", first)
+    initial = ledger.replay(history, first)
+    assert initial.mastery == {"栈的先进后出": "verified_once", "等差数列": "verified_once"}
+    assert initial.queue == [] and initial.retest.total == 0
+
+    history += ledger.submit([series], "B", repeat)
+    repeated = ledger.replay(history, repeat)
+    assert repeated.mastery["等差数列"] == "needs_verification"
+    assert repeated.queue == ["等差数列"]
+    assert repeated.retest.total == repeated.retest.not_started == 1
+
+    history += ledger.submit([dict(stack, id="question2")], "A", uuid4())
+    history += ledger.submit([dict(series, id="question2", variant=True)], "B", uuid4())
+    retested = ledger.replay(history, repeat)
+    assert retested.queue == []
+    assert retested.retest.total == retested.retest.passed == 1
+
+
 def test_replay_prioritizes_wrong_and_unknown_before_uncertain_and_keeps_all_three():
     token = uuid4()
     history = ledger.submit(QUESTIONS, "A, B?, ?, 跳, D", token)
