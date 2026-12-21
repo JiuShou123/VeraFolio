@@ -17,7 +17,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
-from .curated import DIAGRAM, QUESTIONS, Citation, QueueDiagram
+from .curated import DIAGRAM, QUESTIONS, VARIANTS, Citation, QueueDiagram
 from .learning_ledger import Attempt, Replay, replay, submit
 
 metadata = MetaData()
@@ -53,6 +53,12 @@ attempts = Table(
     Column("fact", JSONB, nullable=False),
 )
 attempt = TypeAdapter(Attempt)
+sessions = Table(
+    "practice_sessions",
+    metadata,
+    Column("space_id", Uuid, ForeignKey("spaces.id", ondelete="CASCADE"), primary_key=True),
+    Column("state", JSONB, nullable=False),
+)
 
 
 class DraftSubmission(BaseModel, extra="forbid"):
@@ -72,11 +78,37 @@ class Feedback(BaseModel):
     citation: Citation
 
 
+class Retest(BaseModel):
+    prompt: str
+    options: list[str]
+    attempt: Attempt
+    feedback: Feedback
+
+
 class BatchResult(BaseModel):
     attempts: list[Attempt]
     summary: Replay
     feedback: list[Feedback]
     diagram: QueueDiagram
+    missing_topics: list[str]
+    retests: list[Retest]
+
+
+async def read_session(db, space_id, token):
+    data = await db.scalar(select(sessions.c.state).where(sessions.c.space_id == space_id))
+    if data and data["round_token"] == str(token):
+        return data
+    seen = data["seen"] + [card["id"] for card in data["cards"].values()] if data else []
+    return {"round_token": str(token), "cards": {}, "topic": None, "seen": seen}
+
+
+def available_variants(history, session):
+    seen = {a.question_id for a in history}.union(session["seen"])
+    pool = {}
+    for q in VARIANTS:
+        if q["id"] not in seen and q["verification_status"] in ("curated", "rule_verified"):
+            pool.setdefault(q["topic"], q)
+    return pool
 
 
 async def read_history(db, space_id: UUID) -> list[Attempt]:
@@ -89,12 +121,21 @@ async def read_history(db, space_id: UUID) -> list[Attempt]:
     return [attempt.validate_python(fact) for fact in (await db.scalars(query))]
 
 
-def batch_result(history: list[Attempt], row) -> BatchResult | None:
+def batch_result(history: list[Attempt], row, session) -> BatchResult | None:
     current = [a for a in history if a.batch_token == row.batch_token]
     if current:
+        available = available_variants(history, session)
+        missing = [a.topic for a in current if a.topic not in available]
+        questions = {q["id"]: q for q in VARIANTS}
         return BatchResult(
             attempts=current,
-            summary=replay(history, row.batch_token),
+            summary=replay(history, row.batch_token, missing=set(missing)),
+            missing_topics=missing,
+            retests=[
+                Retest(**questions[a.question_id], attempt=a, feedback=questions[a.question_id])
+                for a in history
+                if a.round_token == row.batch_token and a.question_id in questions
+            ],
             feedback=[Feedback.model_validate(q) for q in row.questions],
             diagram=DIAGRAM,
         )
@@ -117,25 +158,26 @@ async def submit_batch(db, space_id: UUID, batch: ConfirmBatch):
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     if facts:
-        query = (
-            insert(batches)
-            .values(
-                space_id=space_id,
-                batch_token=batch.batch_token,
-                sheet=batch.sheet,
-                questions=row.questions,
-            )
-            .returning(batches.c.id)
+        await record_submission(db, space_id, batch.sheet, row.questions, facts)
+    return batch_result(history + facts, row, await read_session(db, space_id, row.batch_token))
+
+
+async def record_submission(db, space_id, sheet, questions, facts):
+    query = (
+        insert(batches)
+        .values(
+            space_id=space_id, batch_token=facts[0].batch_token, sheet=sheet, questions=questions
         )
-        batch_id = (await db.execute(query)).scalar_one()
-        await db.execute(
-            insert(attempts),
-            [
-                {"batch_id": batch_id, "position": i, "fact": jsonable_encoder(a)}
-                for i, a in enumerate(facts)
-            ],
-        )
-    return batch_result(history + facts, row)
+        .returning(batches.c.id)
+    )
+    batch_id = (await db.execute(query)).scalar_one()
+    await db.execute(
+        insert(attempts),
+        [
+            {"batch_id": batch_id, "position": i, "fact": jsonable_encoder(a)}
+            for i, a in enumerate(facts)
+        ],
+    )
 
 
 async def locked_draft(db, space_id: UUID, draft: DraftSubmission):
@@ -179,7 +221,8 @@ async def current_quiz(db, space_id: UUID):
         start = insert(drafts).values(space_id=space_id, batch_token=uuid4(), questions=QUESTIONS)
         await db.execute(start.on_conflict_do_nothing())
         row = (await db.execute(query)).mappings().one()
-    result = batch_result(await read_history(db, space_id), row)
+    session = await read_session(db, space_id, row.batch_token)
+    result = batch_result(await read_history(db, space_id), row, session)
     return {
         "result": result,
         "draft": DraftSubmission(

@@ -22,13 +22,24 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from .curated import CARDS, DIAGRAM, STEPS, Citation, QueueDiagram
+from .learning_ledger import SprintItem, SprintOverlay
 from .materials import register_materials
+from .practice import (
+    OpenPractice,
+    PracticeAction,
+    PracticeCard,
+    SprintRequest,
+    current_practice,
+    practice,
+    preview_sprint,
+)
 from .quiz import (
     BatchResult,
     ConfirmBatch,
     DraftSubmission,
     current_quiz,
     metadata,
+    read_session,
     restart_batch,
     save_draft,
     submit_batch,
@@ -52,7 +63,7 @@ class ReadCard(BaseModel, extra="forbid"):
     position: int = Field(strict=True, ge=0, lt=len(CARDS))
 
 
-StudyMode = Literal["learn_then_test", "direct_test"]
+StudyMode = Literal["learn_then_test", "direct_test", "practice_one_by_one"]
 
 
 class ChooseMode(BaseModel, extra="forbid"):
@@ -102,13 +113,21 @@ class Workbench(SpaceSummary):
     questions: list[Question] = []
     draft: DraftSubmission | None = None
     result: BatchResult | None = None
+    practice: PracticeCard | None = None
+    sprint: SprintOverlay | None = None
+    sprint_done: list[str] = []
+    recommendations: list[SprintItem] = []
 
 
 async def workbench(db, space) -> Workbench:
     if space is None:
         raise HTTPException(404, "学习空间不存在")
     curated = space["id"] == CURATED_ID
-    quiz = space["study_mode"] == "direct_test" or space["walkthrough_confirmed"]
+    single = space["study_mode"] == "practice_one_by_one"
+    quiz = single or space["study_mode"] == "direct_test" or space["walkthrough_confirmed"]
+    assessment = await current_quiz(db, space["id"]) if curated and quiz else {}
+    if single and not assessment.get("result"):
+        assessment = {}
     return Workbench(
         **space,
         coverage=(
@@ -118,7 +137,12 @@ async def workbench(db, space) -> Workbench:
         ),
         cards=CARDS if curated and not quiz else [],
         diagram=DIAGRAM if curated and not quiz else None,
-        **(await current_quiz(db, space["id"]) if curated and quiz else {}),
+        **(
+            await current_practice(db, space["id"], assessment.get("result"), single)
+            if curated
+            else {}
+        ),
+        **assessment,
     )
 
 
@@ -195,18 +219,37 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
             )
             if active is None:
                 raise HTTPException(404, "学习空间不存在")
-            if not active:
+            if not active or (await read_session(db, space_id, space_id)).get("sprint"):
                 raise HTTPException(409, "当前没有进行中的测验")
             return await submit_batch(db, space_id, batch)
 
+    @app.post("/api/spaces/{space_id}/sprint")
+    async def sprint(space_id: UUID, request: SprintRequest) -> SprintOverlay:
+        async with engine.begin() as db:
+            space = (
+                (await db.execute(select(spaces).where(spaces.c.id == space_id))).mappings().first()
+            )
+            state = await workbench(db, space)
+            if space_id != CURATED_ID:
+                raise HTTPException(409, "当前空间还没有可用于冲刺的已核验题")
+            return await preview_sprint(db, state, request)
+
     @app.patch("/api/spaces/{space_id}")
     async def study(
-        space_id: UUID, action: ReadCard | ChooseMode | ConfirmWalkthrough | RestartBatch
+        space_id: UUID,
+        action: ReadCard | ChooseMode | ConfirmWalkthrough | RestartBatch | PracticeAction,
     ) -> Workbench:
         async with engine.begin() as db:
             current = select(spaces).where(spaces.c.id == space_id).with_for_update()
             space = (await db.execute(current)).mappings().first()
             state = await workbench(db, space)
+            if isinstance(action, PracticeAction):
+                if space_id != CURATED_ID:
+                    raise HTTPException(409, "当前空间没有练习题")
+                await practice(db, state, action)
+                return await workbench(db, space)
+            if state.sprint:
+                raise HTTPException(409, "请先退出冲刺，原进度会保留")
             if isinstance(action, RestartBatch):
                 if not state.result or state.result.attempts[0].batch_token != action.restart_batch:
                     raise HTTPException(409, "只能重做已交卷的本次测验")
@@ -223,9 +266,26 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
                     raise HTTPException(409, "请在最后一张讲解卡确认学完本章")
                 changes = {"walkthrough_confirmed": True}
             query = update(spaces).where(spaces.c.id == space_id).values(**changes)
-            return await workbench(
-                db, (await db.execute(query.returning(spaces))).mappings().first()
-            )
+            updated = (await db.execute(query.returning(spaces))).mappings().one()
+            state = await workbench(db, updated)
+            if (
+                space_id == CURATED_ID
+                and state.study_mode == "practice_one_by_one"
+                and not state.practice
+            ):
+                token = state.result.attempts[0].batch_token if state.result else space_id
+                topic = next(
+                    (
+                        item.topic
+                        for item in state.recommendations
+                        if not state.result or item.topic in state.result.summary.queue
+                    ),
+                    None,
+                )
+                if topic:
+                    await practice(db, state, OpenPractice(practice=topic, round_token=token))
+                    return await workbench(db, updated)
+            return state
 
     register_materials(app, vault, read_space)
     return app

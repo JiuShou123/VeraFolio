@@ -25,6 +25,7 @@ class Attempt(Answer):
     variant: bool = False
     hints_used: int = 0
     solution_viewed: bool = False
+    round_token: UUID | None = None
 
 
 def parse_sheet(sheet: str, choices: Sequence[str]) -> list[Answer]:
@@ -56,13 +57,18 @@ def submit(
     batch_token: UUID,
     *,
     confirm_blanks: bool = False,
+    hints_used: int = 0,
+    solution_viewed: bool = False,
+    round_token: UUID | None = None,
     history: Sequence[Attempt] = (),
 ) -> list[Attempt]:
     if any(a.batch_token == batch_token for a in history):
         return []
     choices = ["√×" if q["options"] == ["√", "×"] else "ABCD" for q in questions]
     answers = parse_sheet(sheet, choices)
-    if not confirm_blanks and any(a.confidence == "unanswered" for a in answers):
+    if not (confirm_blanks or solution_viewed) and any(
+        a.confidence == "unanswered" for a in answers
+    ):
         raise ValueError("请补全答案或确认留空")
     return [
         Attempt(
@@ -76,7 +82,9 @@ def submit(
             else None,
             question["verification_status"],
             question.get("variant", False),
-            solution_viewed=question["verification_status"] == "user_confirmed",
+            hints_used=hints_used,
+            solution_viewed=solution_viewed or question["verification_status"] == "user_confirmed",
+            round_token=round_token,
         )
         for question, a in zip(questions, answers, strict=True)
     ]
@@ -99,6 +107,8 @@ class Replay:
     mastery: dict[str, str]
     queue: list[str]
     retest: IndependentRetestPassRate
+    evidence: dict[str, list[Attempt]]
+    skipped: set[str]
 
 
 def replay(
@@ -107,8 +117,9 @@ def replay(
     counts = Counter()
     mastery = {}
     seen = set()
-    last_pass = {}
+    evidence = {}
     weak = {}
+    skipped = set()
     for a in history:
         mastery.setdefault(a.topic, "unverified")
         unseen = a.question_id not in seen
@@ -120,29 +131,41 @@ def replay(
         if a.batch_token == batch_token:
             outcome = a.confidence if a.correct is None else "right" if a.correct else "wrong"
             counts[outcome] += 1
-        deferred = a.confidence in ("unanswered", "self_skipped")
+        viewed = a.variant and a.solution_viewed and a.confidence == "unanswered"
+        deferred = a.confidence in ("unanswered", "self_skipped") and not viewed
         independent = (
             unseen and a.confidence == "confident" and not (a.hints_used or a.solution_viewed)
         )
-        if a.variant and unseen and weak.get(a.topic) in ("missing", "not_started"):
+        if (
+            a.variant
+            and unseen
+            and a.round_token in (None, batch_token)
+            and weak.get(a.topic) in ("missing", "not_started")
+        ):
             if deferred:
                 weak[a.topic] = "abandoned"
-            elif not a.correct:
+            elif not (a.correct or viewed):
                 weak[a.topic] = "failed"
             else:
                 weak[a.topic] = "passed" if independent else "assisted"
         if deferred:
+            if (
+                a.batch_token == batch_token
+                or a.round_token == batch_token
+                or (a.variant and a.round_token is None and a.topic in weak)
+            ):
+                skipped.add(a.topic)
             continue
-        previous = last_pass.pop(a.topic, None)
-        if not a.correct:
+        previous = evidence.pop(a.topic, [])
+        if not (a.correct or viewed):
             mastery[a.topic] = "needs_remediation"
         elif not independent:
             mastery[a.topic] = "needs_verification"
         else:
-            last_pass[a.topic] = a
+            evidence[a.topic] = [*previous[-1:], a]
             mastery[a.topic] = (
                 "provisionally_mastered"
-                if previous and (a.variant or previous.variant)
+                if previous and (a.variant or previous[-1].variant)
                 else "verified_once"
             )
         if a.batch_token == batch_token and (not a.correct or not independent):
@@ -152,7 +175,69 @@ def replay(
         topic
         for state in ("needs_remediation", "needs_verification")
         for topic in weak
-        if mastery[topic] == state
+        if mastery[topic] == state and topic not in skipped
     ]
     rate = IndependentRetestPassRate(len(weak), **Counter(weak.values()))
-    return Replay(dict(counts), mastery, queue, rate)
+    return Replay(dict(counts), mastery, queue, rate, evidence, skipped)
+
+
+@dataclass(frozen=True)
+class SprintItem:
+    topic: str
+    minutes: int
+    reason: str
+
+
+@dataclass(frozen=True)
+class SprintOverlay:
+    covered: list[SprintItem]
+    deferred: list[SprintItem]
+    review_minutes: int
+    minutes: int | None
+
+
+def plan_sprint(
+    estimates: dict[str, int],
+    summary: Replay,
+    *,
+    minutes: int | None,
+    focus: str | None = None,
+    important: AbstractSet[str] = frozenset(),
+    missing: AbstractSet[str] = frozenset(),
+) -> SprintOverlay:
+    reasons = {
+        "needs_remediation": "答错或不会，先核对关键一步",
+        "needs_verification": "待独立验证，换一道新题",
+        "unverified": "尚未验证",
+        "verified_once": "已独立通过一次",
+        "provisionally_mastered": "暂时掌握，巩固迁移",
+    }
+    covered, deferred = [], []
+    left = minutes
+
+    def priority(topic):
+        state = summary.mastery.get(topic, "unverified")
+        return (
+            topic in summary.skipped,
+            topic != focus,
+            topic not in important,
+            list(reasons).index(state),
+        )
+
+    for topic in sorted(estimates, key=priority):
+        cost = estimates[topic]
+        reason = reasons[summary.mastery.get(topic, "unverified")]
+        if topic in summary.skipped:
+            deferred.append(SprintItem(topic, cost, "本轮跳过"))
+        elif topic in missing:
+            deferred.append(SprintItem(topic, cost, "待补题"))
+        elif left is not None and cost + (2 if covered else 0) > left:
+            deferred.append(SprintItem(topic, cost, "时间不足"))
+        else:
+            label = "手动指定 · " if topic == focus else "重要 · " if topic in important else ""
+            covered.append(SprintItem(topic, cost, label + reason))
+            if left is not None:
+                left -= cost
+    return SprintOverlay(
+        covered, deferred, 2 if covered and left is not None and left >= 2 else 0, minutes
+    )

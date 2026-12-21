@@ -1,0 +1,244 @@
+import re
+from dataclasses import asdict, replace
+from typing import Annotated
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException
+from pydantic import BaseModel, Field, StrictBool
+from sqlalchemy.dialects.postgresql import insert
+
+from .curated import ESTIMATES, QUESTIONS, VARIANTS
+from .learning_ledger import Attempt, plan_sprint, replay, submit
+from .quiz import (
+    Feedback,
+    available_variants,
+    read_history,
+    read_session,
+    record_submission,
+    sessions,
+)
+
+Minutes = Annotated[int, Field(strict=True, ge=1, le=1440)]
+
+
+class SprintRequest(BaseModel, extra="forbid"):
+    minutes: Minutes | None = None
+    important: set[str] = set()
+    focus: str | None = None
+    estimates: dict[str, Minutes] = {}
+
+
+class StartSprint(BaseModel, extra="forbid"):
+    start_sprint: SprintRequest
+
+
+class EndSprint(BaseModel, extra="forbid"):
+    end_sprint: StrictBool
+
+
+async def preview_sprint(db, state, request):
+    specified = request.important | request.estimates.keys()
+    if request.focus is not None:
+        specified.add(request.focus)
+    if specified - ESTIMATES.keys():
+        raise HTTPException(422, "请在本章范围内选择考点")
+    history = await read_history(db, state.id)
+    token = state.result.attempts[0].batch_token if state.result else state.id
+    session = await read_session(db, state.id, token)
+    pool = available_variants(history, session)
+    summary = state.result.summary if state.result else replay(history, token)
+    if state.draft:
+        entries = re.split(r"\r\n|[,，\r\n]", state.draft.sheet)
+        skipped = {q["topic"] for q, item in zip(QUESTIONS, entries) if item.strip() == "跳"}
+        summary = replace(summary, skipped=summary.skipped | skipped)
+    return plan_sprint(
+        ESTIMATES | request.estimates,
+        summary,
+        minutes=request.minutes,
+        focus=request.focus,
+        important=request.important,
+        missing=ESTIMATES.keys() - pool.keys(),
+    )
+
+
+class OpenPractice(BaseModel, extra="forbid"):
+    practice: str
+    round_token: UUID
+
+
+class Hint(BaseModel, extra="forbid"):
+    practice_token: UUID
+    hint: int = Field(strict=True, ge=1, le=2)
+
+
+class AnswerPractice(BaseModel, extra="forbid"):
+    practice_token: UUID
+    response: str = Field(min_length=1, max_length=8, pattern=r"^[^\x00]*$")
+
+
+class Reveal(BaseModel, extra="forbid"):
+    practice_token: UUID
+    reveal: StrictBool
+
+
+class SelectPractice(BaseModel, extra="forbid"):
+    practice_token: UUID
+    selection: str = Field(pattern=r"^(?:[ABCD]?[?]?|跳)$")
+
+
+class PausePractice(BaseModel, extra="forbid"):
+    pause_practice: UUID
+
+
+PracticeAction = (
+    OpenPractice
+    | Hint
+    | AnswerPractice
+    | Reveal
+    | SelectPractice
+    | StartSprint
+    | EndSprint
+    | PausePractice
+)
+
+
+class PracticeCard(BaseModel):
+    round_token: UUID
+    id: str
+    topic: str
+    prompt: str
+    options: list[str]
+    verification_status: str
+    batch_token: UUID
+    sheet: str = ""
+    hints: list[str] = []
+    attempt: Attempt | None = None
+    feedback: Feedback | None = None
+
+
+async def current_practice(db, space_id, result, single):
+    token = result.attempts[0].batch_token if result else space_id
+    session = await read_session(db, space_id, token)
+    if single or result or session.get("sprint"):
+        history = await read_history(db, space_id)
+        summary = result.summary if result else replay(history, token)
+        pool = available_variants(history, session)
+        plan = plan_sprint(ESTIMATES, summary, minutes=None, missing=ESTIMATES.keys() - pool.keys())
+        return {
+            "practice": session["cards"].get(session["topic"]),
+            "recommendations": plan.covered,
+            "sprint": session.get("sprint"),
+            "sprint_done": session.get("sprint_done", []),
+        }
+    return {}
+
+
+async def save_session(db, space_id, data):
+    query = insert(sessions).values(space_id=space_id, state=data)
+    await db.execute(query.on_conflict_do_update(index_elements=["space_id"], set_={"state": data}))
+
+
+async def practice(db, state, action):
+    if not (
+        state.result
+        or state.sprint
+        or state.study_mode == "practice_one_by_one"
+        or isinstance(action, StartSprint)
+    ):
+        raise HTTPException(409, "请先确认本轮交卷")
+    if state.result:
+        token = state.result.attempts[0].batch_token
+        summary = state.result.summary
+        eligible = set(summary.queue) | {
+            topic
+            for topic, passed in summary.evidence.items()
+            if summary.mastery[topic] == "verified_once" and passed[-1].round_token == token
+        }
+    else:
+        token = state.id
+        eligible = {item.topic for item in state.recommendations}
+    card = state.practice
+    data = await read_session(db, state.id, token)
+    if isinstance(action, PausePractice):
+        if state.sprint or not card or action.pause_practice != card.batch_token:
+            raise HTTPException(409, "当前练习已切换")
+        data["topic"] = None
+        await save_session(db, state.id, data)
+        return
+    if isinstance(action, EndSprint):
+        if not action.end_sprint or not state.sprint:
+            raise HTTPException(409, "当前没有可退出的冲刺")
+        data["topic"] = data.pop("previous_topic")
+        data.pop("sprint")
+        data.pop("sprint_done")
+        await save_session(db, state.id, data)
+        return
+    if isinstance(action, StartSprint):
+        if state.sprint:
+            raise HTTPException(409, "请先退出当前冲刺")
+        plan = await preview_sprint(db, state, action.start_sprint)
+        if not plan.covered:
+            raise HTTPException(409, "没有能放下的完整练习")
+        data["previous_topic"] = data["topic"]
+        data["sprint"] = asdict(plan)
+        data["sprint_done"] = []
+        action = OpenPractice(practice=plan.covered[0].topic, round_token=token)
+    if data.get("sprint"):
+        eligible = {item["topic"] for item in data["sprint"]["covered"]} - set(data["sprint_done"])
+    if isinstance(action, OpenPractice):
+        if token != action.round_token:
+            raise HTTPException(409, "测验已切换，请刷新")
+        if action.practice not in eligible:
+            raise HTTPException(409, "该考点不在本轮补弱队列中")
+        saved = data["cards"].get(action.practice)
+        if saved and not saved["attempt"]:
+            card = PracticeCard.model_validate(saved)
+        else:
+            question = available_variants(await read_history(db, state.id), data).get(
+                action.practice
+            )
+            if question is None:
+                raise HTTPException(409, "待补题")
+            card = PracticeCard(**{**question, "hints": []}, batch_token=uuid4(), round_token=token)
+    else:
+        if not card or card.batch_token != action.practice_token:
+            raise HTTPException(409, "练习已切换，请刷新")
+        reveal = isinstance(action, Reveal)
+        if reveal and not action.reveal:
+            raise HTTPException(422, "请确认查看解析")
+        if card.attempt:
+            if (reveal and card.attempt.solution_viewed) or (
+                isinstance(action, AnswerPractice) and card.sheet == action.response
+            ):
+                return
+            raise HTTPException(409, "这道练习已经结束")
+        if card.topic not in eligible:
+            raise HTTPException(409, "该考点不在本轮补弱队列中")
+        question = next(q for q in VARIANTS if q["id"] == card.id)
+        if isinstance(action, SelectPractice):
+            card.sheet = action.selection
+        elif isinstance(action, Hint):
+            if action.hint > len(card.hints) + 1:
+                raise HTTPException(409, "请先看第一步提示")
+            card.hints = question["hints"][: max(action.hint, len(card.hints))]
+        else:
+            card.sheet = "" if reveal else action.response
+            try:
+                facts = submit(
+                    [question],
+                    card.sheet,
+                    card.batch_token,
+                    hints_used=len(card.hints),
+                    solution_viewed=reveal,
+                    round_token=token,
+                )
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from error
+            await record_submission(db, state.id, card.sheet, [question], facts)
+            card.attempt = facts[0]
+            card.feedback = Feedback.model_validate(question)
+            if state.sprint:
+                data["sprint_done"].append(card.topic)
+    data["cards"][card.topic] = card.model_dump(mode="json")
+    data["topic"] = card.topic
+    await save_session(db, state.id, data)
