@@ -13,13 +13,13 @@ export function Conventions({
 }) {
   return (
     <section className="@container mb-6 wrap-anywhere" aria-label="教材约定冲突">
-      <h2>循环队列里的 rear 指向哪里？</h2>
+      <h2>资料中 rear 的定义不一致</h2>
       <p aria-live="polite">
         <span className="badge">
-          {conflict.active ? '已采用' + definitions[conflict.active] : '教材约定冲突 · 暂停计分'}
+          {conflict.active ? '已采用' + definitions[conflict.active] : '相关题目暂停计分'}
         </span>
       </p>
-      <p className="text-sm">选择本空间的约定后，将重新核算循环队列的判空、判满和长度。</p>
+      <p className="text-sm">选择约定后，只会重新判定当前空间中涉及该约定的题目。</p>
       <div className="grid gap-3 @md:grid-cols-2">
         {(['tail', 'next_slot'] as const).map((key) => {
           const citation = conflict[key]

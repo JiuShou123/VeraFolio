@@ -48,7 +48,7 @@ export type BatchResult = {
   missing_topics: string[]
   retests: { prompt: string; options: string[]; attempt: Attempt; feedback: Feedback | null }[]
   feedback: (Feedback | null)[]
-  previous: { attempt: Attempt; feedback: Grade }[]
+  previous: { attempt: Attempt; feedback: Grade | null; prompt: string; options: string[] }[]
   conflict: ConventionConflict | null
   summary: {
     counts: Record<string, number>

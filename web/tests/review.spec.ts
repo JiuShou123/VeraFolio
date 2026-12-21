@@ -4,7 +4,7 @@ test('two live passages can be compared and locked in this space, then excluded 
   page,
   request,
 }, info) => {
-  const created = await request.post('/api/spaces', { data: { subject: '408', chapter: '核对约定' } })
+  const created = await request.post('/api/spaces', { data: { subject: '技术手册', chapter: '核对约定' } })
   const { id } = await created.json()
   const url = '/api/spaces/' + id
   try {
@@ -17,6 +17,8 @@ test('two live passages can be compared and locked in this space, then excluded 
     await page.getByLabel('资料正文').fill('序言\n\nrear 指向下一个空位。')
     await page.getByRole('button', { name: '导入文字' }).press('Enter')
     await expect(conflict).toContainText('暂停计分')
+    await expect(conflict).not.toContainText(/循环队列|判空|判满/)
+    await expect(page.getByRole('figure')).toHaveCount(0)
     await expect(conflict).toContainText('教材 · 第 1 页')
     await expect(conflict).toContainText('讲义 · 第 2 页')
     const passages = conflict.locator('blockquote')
@@ -29,6 +31,8 @@ test('two live passages can be compared and locked in this space, then excluded 
     await page.screenshot({ path: info.outputPath('conflict.png') })
     await conflict.getByRole('button', { name: '采用队尾元素' }).press('Enter')
     await expect(conflict).toContainText('已采用队尾元素')
+    await expect(page.getByRole('banner')).toContainText('技术手册')
+    await expect(page.getByRole('figure')).toHaveCount(0)
     await page.reload()
     await expect(conflict).toContainText('已采用队尾元素')
     await page.getByRole('button', { name: /讲义.*共 2 页/ }).click()
@@ -95,6 +99,14 @@ test('T05 suspends the three affected questions, then regrades the same answers 
     await expect(conflict).toContainText('已采用下一写入位')
     await expect(summary).toContainText('答对 1 · 答错 4')
     expect(await page.getByRole('main').evaluate((m) => m.scrollWidth <= m.clientWidth)).toBe(true)
+    await page.getByRole('button', { name: '重新作答' }).click()
+    await page.getByLabel('批量作答').fill('跳,跳,跳,跳,跳')
+    await page.getByRole('button', { name: '确认交卷' }).click()
+    await length.getByText(/查看往期作答/).click()
+    const previous = length.getByRole('group', { name: '往期作答' }).last()
+    await expect(previous).toContainText('rear = 1 的约定待确认')
+    await expect(previous).toContainText('你的选择 C · 4')
+    await expect(previous).toContainText('标准答案 B · 3')
   } finally {
     const { result } = await (await request.get(url)).json()
     if (result) await request.patch(url, { data: { restart_batch: result.attempts[0].batch_token } })

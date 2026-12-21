@@ -157,7 +157,8 @@ class PracticeCard(BaseModel):
 
     @classmethod
     def restore(cls, saved, review):
-        q = review.variant(next(raw for raw in VARIANTS if raw["id"] == saved["id"]))
+        snapshot = review.snapshots.get((UUID(saved["batch_token"]), saved["id"]))
+        q = review.question(snapshot or next(raw for raw in VARIANTS if raw["id"] == saved["id"]))
         card = cls(**(q | saved | {"hints": q["hints"][:saved["hints_used"]]}))
         if card.attempt:
             card.feedback = review.feedback(card.attempt, q)
@@ -165,7 +166,8 @@ class PracticeCard(BaseModel):
 
 
 def practice_summary(history, token, review):
-    summary = replay(history, token, suspended=review.suspended, disputed=review.disputed)
+    summary = replay(history, token, suspended=review.suspended, disputed=review.disputed,
+                     answer_keys=review.answer_keys())
     summary.mastery.update(dict.fromkeys(review.suspended, "conflict_suspended"))
     return summary
 
@@ -286,7 +288,7 @@ async def practice(db, state, action):
         if card.topic not in eligible:
             raise HTTPException(409, "该考点不在本轮补弱队列中")
         raw = next(q for q in VARIANTS if q["id"] == card.id)
-        question = state.review.variant(raw)
+        question = state.review.question(raw)
         if isinstance(action, SelectPractice):
             card.sheet = action.selection
         elif isinstance(action, Hint):
@@ -306,7 +308,8 @@ async def practice(db, state, action):
                 )
             except ValueError as error:
                 raise HTTPException(422, str(error)) from error
-            await record_submission(db, state.id, card.sheet, [raw], facts)
+            snapshot = dict(raw, submitted_prompt=question["prompt"])
+            await record_submission(db, state.id, card.sheet, [snapshot], facts)
             card.attempt = facts[0]
             if state.sprint:
                 data["sprint_done"].append(card.topic)

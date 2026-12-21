@@ -318,7 +318,7 @@ def test_unresolved_convention_suspends_only_affected_topics_including_prior_evi
 def test_replaying_an_active_convention_regrades_original_choices_without_mutating_them():
     token = uuid4()
     history = ledger.submit(QUESTIONS, "B,D,B,跳,C?", token)
-    keys = {"queue-empty": "D", "queue-full": "B", "queue-length": "C"}
+    keys = {(token, "queue-empty"): "D", (token, "queue-full"): "B", (token, "queue-length"): "C"}
     tail = ledger.replay(history, token, answer_keys=keys)
     assert tail.counts == {"right": 3, "wrong": 1, "self_skipped": 1}
     assert tail.queue == ["栈的先进后出", "循环队列长度"]
@@ -349,10 +349,10 @@ def test_an_ungraded_choice_cannot_become_wrong_when_a_resolution_omits_its_answ
     token = uuid4()
     held = ledger.submit(QUESTIONS[4:], "C", token, suspended={"循环队列长度"})
     assert held[0].choice == "C" and held[0].correct is None
-    partial = ledger.replay(held, token, answer_keys={"queue-full": "B"})
+    partial = ledger.replay(held, token, answer_keys={(token, "queue-full"): "B"})
     assert partial.counts == {} and partial.queue == []
     assert partial.mastery == {"循环队列长度": "conflict_suspended"}
-    resolved = ledger.replay(held, token, answer_keys={"queue-length": "C"})
+    resolved = ledger.replay(held, token, answer_keys={(token, "queue-length"): "C"})
     assert resolved.counts == {"right": 1}
     assert resolved.mastery == {"循环队列长度": "verified_once"}
 
@@ -366,3 +366,27 @@ def test_suspended_topics_stay_out_of_sprint_even_when_manually_selected():
     )
     assert [item.topic for item in plan.covered] == ["循环队列判满"]
     assert plan.deferred[0].topic == "循环队列长度" and "暂停" in plan.deferred[0].reason
+
+
+def test_each_attempt_uses_its_own_option_order_and_a_missing_match_is_not_evidence():
+    old, new = uuid4(), uuid4()
+    original = ledger.submit(QUESTIONS[1:3], "D,B", old)
+    repeat = ledger.submit(QUESTIONS[1:3], "D,C", new)
+    keys = {
+        (old, "queue-empty"): None,
+        (old, "queue-full"): None,
+        (new, "queue-empty"): "D",
+        (new, "queue-full"): "C",
+    }
+    paused = ledger.replay(original, old, answer_keys=keys)
+    assert paused.counts == {} and paused.queue == []
+    assert paused.mastery == {
+        "循环队列判空": "conflict_suspended",
+        "循环队列判满": "conflict_suspended",
+    }
+    updated = ledger.replay(original + repeat, new, answer_keys=keys)
+    assert updated.counts == {"right": 2}
+    assert updated.mastery == {
+        "循环队列判空": "needs_verification",
+        "循环队列判满": "needs_verification",
+    }

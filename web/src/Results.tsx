@@ -15,8 +15,7 @@ const states: Record<string, string> = {
   conflict_suspended: '暂停计分',
 }
 
-function outcome(attempt: Attempt, grade: Grade | null) {
-  if (!grade) return '待确认约定，暂停计分'
+function outcome(attempt: Attempt, grade: Grade) {
   if (grade.disputed) return '异议处理中，暂不计分'
   if (attempt.solution_viewed) return '已看解析'
   if (attempt.confidence === 'unknown') return '不会'
@@ -30,12 +29,14 @@ function AttemptGrade({
   attempt,
   grade,
   options,
+  paused,
   pending,
   study,
 }: {
   attempt: Attempt
   grade: Grade | null
   options: string[]
+  paused: string
   pending: boolean
   study: (action: Action) => void
 }) {
@@ -43,7 +44,7 @@ function AttemptGrade({
   const option = (key: string) => key + ' · ' + options['ABCD'.indexOf(key)]
   return (
     <div className="detail wrap-anywhere">
-      <strong aria-live="polite">{outcome(attempt, grade)}</strong>
+      <strong aria-live="polite">{grade ? outcome(attempt, grade) : paused + '，暂停计分'}</strong>
       {choice && <p>你的选择 {option(choice)}</p>}
       {grade && <p>标准答案 {option(grade.answer)}</p>}
       {choice && grade && (
@@ -117,6 +118,7 @@ export function Results({
   const { counts, queue, mastery, retest } = summary
   const { right = 0, wrong = 0, unknown = 0, self_skipped = 0, unanswered = 0 } = counts
   const suspended = feedback.filter((item) => !item).length
+  const paused = result.conflict?.active ? '原题选项与当前约定不匹配' : '待确认教材约定'
   const disputed = feedback.filter((item) => item?.disputed).length
   useEffect(() => {
     void localDraft(space.id, null).catch(() => {})
@@ -137,7 +139,11 @@ export function Results({
         <p aria-live="polite">
           答对 {right} · 答错 {wrong} · 不会 {unknown} · 跳过 {self_skipped} · 未答 {unanswered}
         </p>
-        {suspended > 0 && <p className="badge">教材约定冲突 · 暂停计分 {suspended} 题</p>}
+        {suspended > 0 && (
+          <p className="badge">
+            {paused} · 暂停计分 {suspended} 题
+          </p>
+        )}
         {disputed > 0 && <p className="badge">异议待处理 {disputed} 题</p>}
         <h3>补弱队列</h3>
         {!queue.length && <p>本轮暂无待补项</p>}
@@ -181,7 +187,7 @@ export function Results({
       {card ? (
         <Practice key={card.batch_token} card={card} space={space} study={study} pending={pending}>
           {card.attempt && <AttemptGrade attempt={card.attempt} grade={card.feedback}
-            options={card.options} pending={pending} study={study} />}
+            options={card.options} paused={paused} pending={pending} study={study} />}
         </Practice>
       ) : (
       <article className="panel" aria-label="学习区">
@@ -212,6 +218,7 @@ export function Results({
                 attempt={attempt}
                 grade={grade}
                 options={question.options}
+                paused={paused}
                 pending={pending}
                 study={study}
               />
@@ -229,10 +236,12 @@ export function Results({
                   {previous.map((p, index) => (
                     <section className="mt-3" role="group" aria-label="往期作答" key={p.attempt.batch_token}>
                       <h3>第 {index + 1} 次作答</h3>
+                      <p>{p.prompt}</p>
                       <AttemptGrade
                         attempt={p.attempt}
                         grade={p.feedback}
-                        options={question.options}
+                        options={p.options}
+                        paused={paused}
                         pending={pending}
                         study={study}
                       />
@@ -252,7 +261,7 @@ export function Results({
                           <p>{prompt}</p>
                           {independent && <strong>首次独立答对</strong>}
                           <p>提示 {a.hints_used} 次</p>
-                          <AttemptGrade attempt={a} grade={feedback} options={options} pending={pending} study={study} />
+                          <AttemptGrade attempt={a} grade={feedback} options={options} paused={paused} pending={pending} study={study} />
                         </div>
                       )
                     })}

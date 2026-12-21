@@ -133,7 +133,9 @@ class Retest(BaseModel):
 
 class PreviousAttempt(BaseModel):
     attempt: Attempt
-    feedback: Grade
+    prompt: str
+    options: list[str]
+    feedback: Grade | None
 
 
 class BatchResult(BaseModel):
@@ -174,52 +176,59 @@ async def read_history(db, space_id: UUID) -> list[Attempt]:
     return [attempt.validate_python(fact) for fact in (await db.scalars(query))]
 
 
-def _convention(conflict: ConventionConflict | None, question_id: str):
-    if question_id in TAIL_ANSWERS or question_id in TAIL_VARIANTS:
+def _convention(conflict: ConventionConflict | None, question_id: str, topic: str):
+    if (question_id, topic) in TAIL_ANSWERS or (question_id, topic) in TAIL_VARIANTS:
         return conflict.active if conflict else "next_slot"
     return None
+
+
+def _version(question):
+    return question["id"], question["topic"], question["prompt"], tuple(question["options"])
 
 
 @dataclass
 class Review:
     conflict: ConventionConflict | None
+    snapshots: dict[tuple[UUID, str], dict] = field(default_factory=dict)
     disputed: set[tuple[UUID, str]] = field(default_factory=set)
-    corrections: dict[str, list[str]] = field(default_factory=dict)
+    corrections: dict[tuple[str, str, str, tuple[str, ...]], list[str]] = field(
+        default_factory=dict
+    )
 
     @property
     def suspended(self):
         return REAR_TOPICS if self.conflict and self.conflict.active is None else set()
 
-    def variant(self, raw):
-        q = raw.copy()
-        if self.conflict and self.conflict.active == "tail" and q["id"] in TAIL_VARIANTS:
-            q["prompt"], q["answer"], q["hints"], q["explanation"] = TAIL_VARIANTS[q["id"]]
-            q["citation"] = self.conflict.tail.model_dump()
-        return self.corrected(q)
-
-    def corrected(self, q):
-        if changes := self.corrections.get(q["id"]):
+    def question(self, original):
+        q = original.copy()
+        q.setdefault("submitted_prompt", original["prompt"])
+        identity = q["id"], q["topic"]
+        tail = TAIL_ANSWERS.get(identity)
+        variant = TAIL_VARIANTS.get(identity)
+        if (tail or variant) and self.conflict:
+            if self.conflict.active == "tail":
+                if variant:
+                    q["prompt"], answer, q["hints"], q["explanation"] = variant
+                else:
+                    q["prompt"] = q["prompt"].replace("指向下一写入位", "指向队尾元素")
+                    answer, q["explanation"] = tail
+                q["answer"] = (
+                    "ABCD"[q["options"].index(answer)] if q["options"].count(answer) == 1 else None
+                )
+                q["citation"] = self.conflict.tail.model_dump()
+            elif self.conflict.active is None:
+                q["prompt"] = q["prompt"].replace("指向下一写入位", "的约定待确认")
+        if q["answer"] and (changes := self.corrections.get(_version(original))):
             q["corrections"] = [q["answer"], *changes]
             q["answer"] = changes[-1]
             q["explanation"] = "已按你更正的答案重新判分，请结合原文核对。"
         return q
 
-    def questions(self, row):
-        questions = []
-        for original in row.questions:
-            q = original.copy()
-            if q["id"] in TAIL_ANSWERS and self.conflict:
-                if self.conflict.active == "tail":
-                    q["prompt"] = q["prompt"].replace("指向下一写入位", "指向队尾元素")
-                    q["answer"], q["explanation"] = TAIL_ANSWERS[q["id"]]
-                    q["citation"] = self.conflict.tail.model_dump()
-                elif self.conflict.active is None:
-                    q["prompt"] = q["prompt"].replace("指向下一写入位", "的约定待确认")
-            questions.append(self.corrected(q))
-        return questions
+    def answer_keys(self):
+        return {key: self.question(q)["answer"] for key, q in self.snapshots.items()}
 
     def feedback(self, a: Attempt, q: dict) -> Feedback | None:
-        if a.topic in self.suspended:
+        if a.topic in self.suspended or not q["answer"]:
             return None
         disputed = (a.batch_token, a.question_id) in self.disputed
         return Feedback(
@@ -232,14 +241,23 @@ class Review:
 async def read_review(db, space_id: UUID, conflict: ConventionConflict | None):
     query = select(disputes).where(disputes.c.space_id == space_id).order_by(disputes.c.id)
     review = Review(conflict)
+    snapshots = select(batches.c.batch_token, batches.c.questions).where(
+        batches.c.space_id == space_id
+    )
+    for row in await db.execute(snapshots):
+        for q in row.questions:
+            review.snapshots[row.batch_token, q["id"]] = q
     for event in await db.execute(query):
         key = (event.batch_token, event.question_id)
         if event.disputed:
             review.disputed.add(key)
         else:
             review.disputed.discard(key)
-        if event.corrected_answer and event.convention == _convention(conflict, event.question_id):
-            review.corrections.setdefault(event.question_id, []).append(event.corrected_answer)
+        if event.corrected_answer and event.convention == _convention(
+            conflict, event.question_id, review.snapshots[key]["topic"]
+        ):
+            version = _version(review.snapshots[key])
+            review.corrections.setdefault(version, []).append(event.corrected_answer)
     return review
 
 
@@ -262,7 +280,7 @@ async def record_dispute(db, space_id: UUID, action: Dispute, result: BatchResul
                 await db.execute(
                     insert(disputes).values(
                         space_id=space_id,
-                        convention=_convention(result.conflict, a.question_id),
+                        convention=_convention(result.conflict, a.question_id, a.topic),
                         **action.model_dump(),
                     )
                 )
@@ -275,18 +293,14 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
     if current:
         available = available_variants(history, session)
         missing = [a.topic for a in current if a.topic not in available]
-        variants = {q["id"]: review.variant(q) for q in VARIANTS}
         suspended = review.suspended
         conflict = review.conflict
-        questions = {q["id"]: q for q in review.questions(row)}
-        keys = {
-            name: q["answer"]
-            for name, q in questions.items()
-            if name in TAIL_ANSWERS or name in review.corrections
-        }
-        keys.update({name: q["answer"] for name, q in variants.items()})
+        questions = {key: review.question(q) for key, q in review.snapshots.items()}
+        for q in row.questions:
+            questions[row.batch_token, q["id"]] = review.question(q)
+        keys = {key: q["answer"] for key, q in questions.items()}
         diagram = None
-        if not suspended and any(q.get("diagram_type") == "circular_queue" for q in questions.values()):
+        if not suspended and any(q.get("diagram_type") == "circular_queue" for q in row.questions):
             diagram = TAIL_DIAGRAM if conflict and conflict.active == "tail" else DIAGRAM
         return BatchResult(
             attempts=current,
@@ -298,22 +312,31 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
                 answer_keys=keys,
                 disputed=review.disputed,
             ),
-            feedback=[review.feedback(a, questions[a.question_id]) for a in current],
+            feedback=[review.feedback(a, questions[a.batch_token, a.question_id]) for a in current],
             previous=[
-                PreviousAttempt(attempt=a, feedback=feedback)
+                PreviousAttempt(
+                    attempt=a,
+                    prompt=q["submitted_prompt"],
+                    options=q["options"],
+                    feedback=review.feedback(a, q),
+                )
                 for a in history
                 if a.batch_token != row.batch_token
+                and not a.variant
                 and a.choice
-                and a.question_id in questions
-                and (feedback := review.feedback(a, questions[a.question_id]))
+                and (q := questions.get((a.batch_token, a.question_id)))
             ],
             diagram=diagram,
             conflict=conflict,
             missing_topics=missing,
             retests=[
-                Retest(**variants[a.question_id], attempt=a, feedback=review.feedback(a, variants[a.question_id]))
+                Retest(
+                    prompt=q["submitted_prompt"], options=q["options"],
+                    attempt=a, feedback=review.feedback(a, q),
+                )
                 for a in history
-                if a.round_token == row.batch_token and a.question_id in variants
+                if a.variant and a.round_token == row.batch_token
+                and (q := questions.get((a.batch_token, a.question_id)))
             ],
         )
     return None
@@ -328,8 +351,9 @@ async def submit_batch(
     history = await read_history(db, space_id)
     review = await read_review(db, space_id, conflict)
     try:
+        questions = [review.question(q) for q in row.questions]
         facts = submit(
-            review.questions(row),
+            questions,
             batch.sheet,
             batch.batch_token,
             confirm_blanks=batch.confirm_blanks,
@@ -339,7 +363,11 @@ async def submit_batch(
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     if facts:
-        await record_submission(db, space_id, batch.sheet, row.questions, facts)
+        snapshots = [
+            dict(original, submitted_prompt=q["prompt"])
+            for original, q in zip(row.questions, questions, strict=True)
+        ]
+        await record_submission(db, space_id, batch.sheet, snapshots, facts)
     return batch_result(history + facts, row, review, await read_session(db, space_id, row.batch_token))
 
 
@@ -412,8 +440,8 @@ async def current_quiz(db, space_id: UUID, review: Review):
         if result is None
         else None,
         "questions": [
-            {"id": q["id"], "prompt": q["prompt"], "options": q["options"]}
-            for q in review.questions(row)
+            {"id": q["id"], "prompt": review.question(q)["prompt"], "options": q["options"]}
+            for q in row.questions
         ],
     }
 
