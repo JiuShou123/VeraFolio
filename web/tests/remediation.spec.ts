@@ -11,6 +11,12 @@ test('T04 · two hints and new independent passes preserve the first retest and 
   await button(page, '确认交卷').click()
   const summary = page.getByRole('region', { name: '交卷摘要' })
   await expect(summary).toContainText('独立通过 0/3')
+  const reserved = page.getByRole('img', { name: /队满留空示意/ })
+  await expect(reserved).toContainText('保留')
+  await expect(reserved).toContainText('front = 0，rear = 7')
+  await page.getByText('为什么要加 N', { exact: true }).click()
+  await expect(page.getByRole('article')).toContainText('加上一整圈')
+  await expect(summary).toContainText('独立通过 0/3')
   await button(page, '补弱 · 循环队列长度').press('Enter')
   const practice = page.getByRole('region', { name: '变式练习' })
   await expect(practice).toContainText('front = 8')
@@ -93,9 +99,7 @@ test('viewing a solution and guessing leave honest pending work when the pool ru
   await expect(page.getByRole('figure')).toBeVisible()
 })
 
-test('practice one by one changes topics without touching the saved chapter assessment', async ({
-  page,
-}) => {
+test('practice one by one changes topics without touching the saved chapter assessment', async ({ page }) => {
   await page.goto('/')
   await button(page, '直接测').click()
   const input = page.getByRole('textbox', { name: '批量作答' })
@@ -160,6 +164,12 @@ test('T06 · preview, start, refresh and exit a ten-minute sprint with three pic
   await page.reload()
   expect(await practice.getByRole('group').innerText()).toBe(prompt)
   await expect(practice).toContainText('第 1 步')
+  await button(page, '换一个').click()
+  await expect(practice.getByRole('group')).not.toHaveText(prompt)
+  await expect(button(page, '继续')).toBeVisible()
+  await button(page, '继续').click()
+  await expect(practice).toContainText('第 1 步')
+  expect(await practice.getByRole('group').innerText()).toBe(prompt)
   expect(await page.getByRole('main').evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
   await button(page, '退出冲刺').click()
   await expect(input).toHaveValue('A，B?，C')
@@ -216,7 +226,9 @@ test('time too short offers a recap and a days-only budget does not invent daily
   await expect(page.getByRole('figure')).toBeVisible()
 })
 
-test('disputing a scored variant updates the visible first retest while preserving the first grade', async ({ page }) => {
+test('disputing a scored variant updates the visible first retest while preserving the first grade', async ({
+  page,
+}) => {
   await page.goto('/')
   await button(page, '直接测').click()
   await page.getByRole('textbox', { name: '批量作答' }).fill('B,跳,跳,跳,跳')
@@ -247,9 +259,10 @@ test('disputing a scored variant updates the visible first retest while preservi
   await expect(page.getByRole('figure')).toBeVisible()
 })
 
-
-test('custom scope keeps the user’s units and chapter names after a reload', async ({page, request}) => {
-  const { id } = await (await request.post('/api/spaces', {data: {subject: '数学一', chapter: '导数'}})).json()
+test('custom scope keeps the user’s units and chapter names after a reload', async ({ page, request }) => {
+  const { id } = await (
+    await request.post('/api/spaces', { data: { subject: '数学一', chapter: '导数' } })
+  ).json()
   try {
     await page.goto('/?space=' + id)
     await expect(page.getByText('调整学习范围')).toBeVisible()
@@ -260,10 +273,11 @@ test('custom scope keeps the user’s units and chapter names after a reload', a
     await page.getByLabel('单元名称 2').fill('线性代数')
     await page.getByLabel('所含章节 2').fill('矩阵')
     await button(page, '保存学习范围').press('Enter')
-    const coverage = page.getByRole('list', {name: '学科覆盖范围'})
+    const coverage = page.getByRole('list', { name: '学科覆盖范围' })
     await expect(coverage).toContainText('微积分')
     await page.reload()
-    for (const label of ['微积分', '导数', '定积分', '线性代数', '矩阵']) await expect(coverage).toContainText(label)
+    for (const label of ['微积分', '导数', '定积分', '线性代数', '矩阵'])
+      await expect(coverage).toContainText(label)
     await expect(page.getByRole('figure')).toHaveCount(0)
     await expect(page.getByRole('banner')).not.toContainText('408')
     expect(await page.locator('body').evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
@@ -272,35 +286,39 @@ test('custom scope keeps the user’s units and chapter names after a reload', a
   }
 })
 
-
-test('personal notes sprint stays inside this subject with a citation and no invented grade', async ({page,request},info) => {
-  const { id } = await (await request.post('/api/spaces', {data: {subject: '数学一', chapter: '导数'}})).json()
+test('personal notes sprint stays inside this subject with a citation and no invented grade', async ({
+  page,
+  request,
+}, info) => {
+  const { id } = await (
+    await request.post('/api/spaces', { data: { subject: '数学一', chapter: '导数' } })
+  ).json()
   try {
     await page.goto('/?space=' + id)
     const materials = page.getByRole('region', { name: '学习资料' })
     await materials.getByRole('button', { name: '粘贴文字' }).click()
     await materials.getByLabel('资料名称').fill('微积分讲义')
     await materials.getByLabel('资料正文').fill('导数\n变化率\nf′(x) = 2x\n\n单调性\n\n极值')
-    await materials.getByRole('button', {name:'导入文字'}).click()
-    const ledger = page.getByRole('complementary',{name:'学习记录'})
+    await materials.getByRole('button', { name: '导入文字' }).click()
+    const ledger = page.getByRole('complementary', { name: '学习记录' })
     await expect(ledger).toContainText('待补题')
     await expect(page.getByRole('figure')).toHaveCount(0)
     const article = page.getByRole('article')
     await expect(article).toContainText('f′(x) = 2x')
-    await button(page,'回到原文').click()
-    await expect(page.getByRole('region',{name:'原文证据'})).toContainText('微积分讲义 · 第 1 页')
-    await button(page,'收起原文').click()
-    await button(page,'下一张').click()
-    await button(page,'下一张').click()
+    await button(page, '回到原文').click()
+    await expect(page.getByRole('region', { name: '原文证据' })).toContainText('微积分讲义 · 第 1 页')
+    await button(page, '收起原文').click()
+    await button(page, '下一张').click()
+    await button(page, '下一张').click()
     await expect(article).toContainText('极值')
-    await button(page,'还剩 10 分钟').click()
-    const preview = page.getByRole('region',{name:'冲刺预览'})
+    await button(page, '还剩 10 分钟').click()
+    const preview = page.getByRole('region', { name: '冲刺预览' })
     await expect(preview).toContainText('数学一')
     await expect(preview).toContainText('回看资料 · 待补题')
     await expect(preview).toContainText('微积分讲义 第 3 页 · 时间不足')
-    await button(page,'开始冲刺').click()
+    await button(page, '开始冲刺').click()
     await expect(ledger).toContainText('第 1 / 2 张')
-    await button(page,'下一张').click()
+    await button(page, '下一张').click()
     await expect(ledger).toContainText('第 2 / 2 张')
     await page.reload()
     await expect(ledger).toContainText('第 2 / 2 张')
@@ -311,8 +329,8 @@ test('personal notes sprint stays inside this subject with a citation and no inv
     await expect(page.getByRole('figure')).toHaveCount(0)
     expect(await page.getByRole('main').evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true)
     await article.scrollIntoViewIfNeeded()
-    await page.screenshot({path: info.outputPath('personal-sprint.png')})
-    await button(page,'退出冲刺').click()
+    await page.screenshot({ path: info.outputPath('personal-sprint.png') })
+    await button(page, '退出冲刺').click()
     await expect(ledger).toContainText('第 3 / 3 张')
     await expect(article).toContainText('极值')
   } finally {
@@ -320,17 +338,16 @@ test('personal notes sprint stays inside this subject with a citation and no inv
   }
 })
 
-
-test('elapsed sprint time keeps a short retest and recap without forcing submission', async ({page}) => {
+test('elapsed sprint time keeps a short retest and recap without forcing submission', async ({ page }) => {
   await page.clock.install()
   await page.goto('/')
-  await button(page,'直接测').click()
-  const input = page.getByRole('textbox',{name:'批量作答'})
+  await button(page, '直接测').click()
+  const input = page.getByRole('textbox', { name: '批量作答' })
   await input.fill('A,B?,C')
   await expect(page.getByRole('status')).toContainText('已保存')
-  await button(page,'还剩 10 分钟').click()
-  await button(page,'开始冲刺').click()
-  const active = page.getByRole('region',{name:'变式练习'})
+  await button(page, '还剩 10 分钟').click()
+  await button(page, '开始冲刺').click()
+  const active = page.getByRole('region', { name: '变式练习' })
   await expect(active).toBeVisible()
   await page.clock.fastForward('05:00')
   const timer = page.getByRole('timer')
@@ -339,79 +356,94 @@ test('elapsed sprint time keeps a short retest and recap without forcing submiss
   await expect(timer).toContainText('下次')
   await page.clock.fastForward('05:00')
   await expect(timer).toContainText('时间到')
-  await expect(active.getByRole('button',{name:'提交这题'})).toBeVisible()
-  await button(page,'退出冲刺').click()
+  await expect(active.getByRole('button', { name: '提交这题' })).toBeVisible()
+  await button(page, '退出冲刺').click()
   await expect(input).toHaveValue('A,B?,C')
-  await expect(page.getByRole('region',{name:'交卷摘要'})).toHaveCount(0)
-  await button(page,'回到讲解').click()
+  await expect(page.getByRole('region', { name: '交卷摘要' })).toHaveCount(0)
+  await button(page, '回到讲解').click()
 })
 
-
-test('T06 keeps unsaved edits in the open tab when storage is denied during a sprint', async ({page}) => {
+test('T06 keeps unsaved edits in the open tab when storage is denied during a sprint', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(indexedDB, 'open', {
-      value: () => { throw new DOMException('Storage disabled', 'SecurityError') },
+      value: () => {
+        throw new DOMException('Storage disabled', 'SecurityError')
+      },
     })
   })
   await page.goto('/')
-  await button(page,'直接测').click()
-  const input = page.getByRole('textbox',{name:'批量作答'})
+  await button(page, '直接测').click()
+  const input = page.getByRole('textbox', { name: '批量作答' })
   await input.fill('C,D,D')
   await expect(page.getByRole('status')).toContainText('尚未保存')
-  await button(page,'还剩 10 分钟').click()
-  await button(page,'开始冲刺').click()
-  await expect(page.getByRole('region',{name:'变式练习'})).toBeVisible()
+  await button(page, '还剩 10 分钟').click()
+  await button(page, '开始冲刺').click()
+  await expect(page.getByRole('region', { name: '变式练习' })).toBeVisible()
   await expect(input).toHaveCount(0)
-  await button(page,'退出冲刺').click()
+  await button(page, '退出冲刺').click()
   await expect(input).toHaveValue('C,D,D')
   await expect(page.getByRole('status')).toContainText('尚未保存')
-  await expect(page.getByRole('radio',{checked:true})).toHaveCount(3)
-  await button(page,'回到讲解').click()
+  await expect(page.getByRole('radio', { checked: true })).toHaveCount(3)
+  await button(page, '回到讲解').click()
 })
 
-
-test('editing excluded pages invalidates the old preview before starting a sprint', async ({page,request}) => {
-  const {id} = await (await request.post('/api/spaces',{data:{subject:'英语', chapter:'时态'}})).json()
+test('editing excluded pages invalidates the old preview before starting a sprint', async ({
+  page,
+  request,
+}) => {
+  const { id } = await (
+    await request.post('/api/spaces', { data: { subject: '英语', chapter: '时态' } })
+  ).json()
   try {
-    const url = '/api/spaces/'+id
-    const doc = await (await request.post(url+'/documents',{data:{name:'语法笔记',text:'时态\n现在时\n\n过去时\n\n将来时'}})).json()
-    await page.goto('/?space='+id)
-    const preview = page.getByRole('region',{name:'冲刺预览'})
-    await button(page,'还剩 10 分钟').click()
+    const url = '/api/spaces/' + id
+    const doc = await (
+      await request.post(url + '/documents', {
+        data: { name: '语法笔记', text: '时态\n现在时\n\n过去时\n\n将来时' },
+      })
+    ).json()
+    await page.goto('/?space=' + id)
+    const preview = page.getByRole('region', { name: '冲刺预览' })
+    await button(page, '还剩 10 分钟').click()
     await expect(preview).toContainText('语法笔记 第 1 页')
-    const materials = page.getByRole('region',{name:'学习资料'})
+    const materials = page.getByRole('region', { name: '学习资料' })
     await materials.getByText('语法笔记').click()
     await materials.getByLabel('排除第 1 页').check()
-    await materials.getByRole('button',{name:'保存范围'}).click()
+    await materials.getByRole('button', { name: '保存范围' }).click()
     await expect(materials).toContainText('已排除第 1 页')
     await expect(preview).toHaveCount(0)
-    await button(page,'还剩 10 分钟').click()
+    await button(page, '还剩 10 分钟').click()
     await expect(preview).toContainText('语法笔记 第 3 页')
     await expect(preview).not.toContainText('语法笔记 第 1 页')
-    await request.patch(url+'/documents/'+doc.id,{data:{chapter:'时态',topics:['时态'],excluded_pages:[1,2]}})
-    await button(page,'开始冲刺').click()
+    await request.patch(url + '/documents/' + doc.id, {
+      data: { chapter: '时态', topics: ['时态'], excluded_pages: [1, 2] },
+    })
+    await button(page, '开始冲刺').click()
     await expect(page.getByRole('alert')).toContainText('重新预览')
-    await expect(button(page,'退出冲刺')).toHaveCount(0)
+    await expect(button(page, '退出冲刺')).toHaveCount(0)
   } finally {
-    await request.delete('/api/spaces/'+id)
+    await request.delete('/api/spaces/' + id)
   }
 })
 
-
-test('a configured unit without readable sources remains uncovered in scope and sprint', async ({page,request}) => {
-  const data = {subject:'英语',chapter:'时态',coverage:{语法:['时态'],词汇:['短语']}}
-  const { id } = await (await request.post('/api/spaces',{data})).json()
+test('a configured unit without readable sources remains uncovered in scope and sprint', async ({
+  page,
+  request,
+}) => {
+  const data = { subject: '英语', chapter: '时态', coverage: { 语法: ['时态'], 词汇: ['短语'] } }
+  const { id } = await (await request.post('/api/spaces', { data })).json()
   try {
-    await request.post('/api/spaces/'+id+'/documents',{data:{name:'笔记',text:'时态\n一般过去时'}})
-    await page.goto('/?space='+id)
-    const units = page.getByRole('list',{name:'学科覆盖范围'}).getByRole('listitem')
-    await expect(units.filter({hasText:'语法'})).toContainText('已覆盖')
-    await expect(units.filter({hasText:'词汇'})).toContainText('未覆盖')
-    await button(page,'还剩 10 分钟').click()
-    await expect(page.getByRole('region',{name:'冲刺预览'})).toContainText('词汇 · 短语待补资料')
-    await button(page,'开始冲刺').click()
-    await expect(units.filter({hasText:'词汇'})).toContainText('未覆盖')
+    await request.post('/api/spaces/' + id + '/documents', {
+      data: { name: '笔记', text: '时态\n一般过去时' },
+    })
+    await page.goto('/?space=' + id)
+    const units = page.getByRole('list', { name: '学科覆盖范围' }).getByRole('listitem')
+    await expect(units.filter({ hasText: '语法' })).toContainText('已覆盖')
+    await expect(units.filter({ hasText: '词汇' })).toContainText('未覆盖')
+    await button(page, '还剩 10 分钟').click()
+    await expect(page.getByRole('region', { name: '冲刺预览' })).toContainText('词汇 · 短语待补资料')
+    await button(page, '开始冲刺').click()
+    await expect(units.filter({ hasText: '词汇' })).toContainText('未覆盖')
   } finally {
-    await request.delete('/api/spaces/'+id)
+    await request.delete('/api/spaces/' + id)
   }
 })

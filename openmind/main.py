@@ -8,10 +8,10 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import (
+    JSON,
     Boolean,
     Column,
     Integer,
-    JSON,
     Table,
     Text,
     Uuid,
@@ -197,13 +197,15 @@ async def workbench(db, space, vault: KnowledgeVault) -> Workbench:
             names[topic] += 1
             if names[topic] > 1:
                 topic += f"（第 {names[topic]} 份）"
-            cards.append({
-                "title": chapter,
-                "topic": topic,
-                "body": citation.passage,
-                "formula": formula,
-                "citation": citation.model_dump(),
-            })
+            cards.append(
+                {
+                    "title": chapter,
+                    "topic": topic,
+                    "body": citation.passage,
+                    "formula": formula,
+                    "citation": citation.model_dump(),
+                }
+            )
         available_chapters = list(dict.fromkeys(card["title"] for card in cards))
         space = {**space, **await reading_overlay(db, space["id"], cards)}
     review = await read_review(db, space["id"], conflict) if curated else Review(conflict)
@@ -250,16 +252,20 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
                     )
                     await db.execute(seed.on_conflict_do_nothing())
                 else:
-                    await db.execute(text("ALTER TABLE spaces ADD COLUMN IF NOT EXISTS coverage json"))
+                    await db.execute(
+                        text("ALTER TABLE spaces ADD COLUMN IF NOT EXISTS coverage json")
+                    )
                     await db.execute(
                         update(spaces)
                         .where(spaces.c.id == CURATED_ID, spaces.c.coverage.is_(None))
                         .values(coverage=SEED_COVERAGE)
                     )
-                    await db.execute(text(
-                        "UPDATE spaces SET coverage = json_build_object(subject, json_build_array(chapter)) "
-                        "WHERE coverage IS NULL"
-                    ))
+                    await db.execute(
+                        text(
+                            "UPDATE spaces SET coverage = json_build_object(subject, json_build_array(chapter)) "
+                            "WHERE coverage IS NULL"
+                        )
+                    )
             yield
         finally:
             await engine.dispose()

@@ -130,10 +130,7 @@ export function Quiz({ space, pending, back }: { space: Workbench; pending: bool
             <List aria-hidden />
             答题卡
           </h2>
-          <button
-            disabled={submit.isPending || previous === undefined}
-            onClick={() => edit(previous!, true)}
-          >
+          <button disabled={submit.isPending || previous === undefined} onClick={() => edit(previous!, true)}>
             撤销
           </button>
         </div>

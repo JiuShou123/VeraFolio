@@ -56,65 +56,109 @@ function Scope({ space }: { space: Workbench }) {
           <span>{space.subject}</span>
           <strong>{space.chapter}</strong>
           <span className="badge">{modes[space.study_mode]}</span>
-          {space.sprint && <span className="badge">{space.sprint.brief ? '单卡' : space.sprint.minutes ? space.sprint.minutes + ' 分钟' : '冲刺'}</span>}
+          {space.sprint && (
+            <span className="badge">
+              {space.sprint.brief ? '单卡' : space.sprint.minutes ? space.sprint.minutes + ' 分钟' : '冲刺'}
+            </span>
+          )}
         </div>
-          <ul className="coverage" aria-label="学科覆盖范围">
-            {Object.entries(space.coverage).map(([name, chapters]) => {
-              const count = chapters.filter(c => space.available_chapters?.includes(c)).length
-              const complete = count > 0 && count === chapters.length
-              return <li key={name} className={complete ? 'included' : ''}>
+        <ul className="coverage" aria-label="学科覆盖范围">
+          {Object.entries(space.coverage).map(([name, chapters]) => {
+            const count = chapters.filter((c) => space.available_chapters?.includes(c)).length
+            const complete = count > 0 && count === chapters.length
+            return (
+              <li key={name} className={complete ? 'included' : ''}>
                 {complete ? <CircleCheck aria-hidden /> : <CircleDashed aria-hidden />}
-                <span className={complete || !chapters.length ? "sr-only" : ""}>{complete ? '已覆盖' : count ? '部分覆盖' : '未覆盖'}</span>
-                <span>{name}{chapters.length ? ' · ' + chapters.join('、') : ''}</span>
+                <span className={complete || !chapters.length ? 'sr-only' : ''}>
+                  {complete ? '已覆盖' : count ? '部分覆盖' : '未覆盖'}
+                </span>
+                <span>
+                  {name}
+                  {chapters.length ? ' · ' + chapters.join('、') : ''}
+                </span>
               </li>
-            })}
-          </ul>
+            )
+          })}
+        </ul>
       </div>
     </header>
   )
 }
 
-function ScopeEditor({ space, pending, study }: {
+function ScopeEditor({
+  space,
+  pending,
+  study,
+}: {
   space: Workbench
   pending: boolean
   study: (action: Action) => void
 }) {
   const [units, setUnits] = useState(() =>
-    Object.entries(space.coverage).map(([name, chapters]) => ({ name, chapters: chapters.join('\n') }))
+    Object.entries(space.coverage).map(([name, chapters]) => ({ name, chapters: chapters.join('\n') })),
   )
   const [error, setError] = useState('')
   return (
     <details className="scope-editor">
       <summary>调整学习范围</summary>
-      <form onSubmit={event => {
-        event.preventDefault()
-        const coverage = Object.fromEntries(units.map(({name, chapters}) =>
-          [name.trim(), chapters.split('\n').map(chapter => chapter.trim()).filter(Boolean)]))
-        if (Object.keys(coverage).length !== units.length) {
-          setError('请为各单元填写不同的名称。')
-          return
-        }
-        setError('')
-        study({coverage})
-      }}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          const coverage = Object.fromEntries(
+            units.map(({ name, chapters }) => [
+              name.trim(),
+              chapters
+                .split('\n')
+                .map((chapter) => chapter.trim())
+                .filter(Boolean),
+            ]),
+          )
+          if (Object.keys(coverage).length !== units.length) {
+            setError('请为各单元填写不同的名称。')
+            return
+          }
+          setError('')
+          study({ coverage })
+        }}
+      >
         <p>每行一章，需保留当前章节「{space.chapter}」。章节留空表示暂未覆盖。</p>
         {units.map((unit, i) => (
           <fieldset key={i}>
-            <label>单元名称 {i+1}
-              <input required maxLength={80} pattern=".*\S.*" value={unit.name}
-                onChange={e => setUnits(units.map((u,j) => j === i ? {...unit, name:e.target.value} : u))} />
+            <label>
+              单元名称 {i + 1}
+              <input
+                required
+                maxLength={80}
+                pattern=".*\S.*"
+                value={unit.name}
+                onChange={(e) =>
+                  setUnits(units.map((u, j) => (j === i ? { ...unit, name: e.target.value } : u)))
+                }
+              />
             </label>
-            <label>所含章节 {i+1}
-              <textarea rows={2} value={unit.chapters}
-                onChange={e => setUnits(units.map((u,j) => j === i ? {...unit, chapters:e.target.value} : u))} />
+            <label>
+              所含章节 {i + 1}
+              <textarea
+                rows={2}
+                value={unit.chapters}
+                onChange={(e) =>
+                  setUnits(units.map((u, j) => (j === i ? { ...unit, chapters: e.target.value } : u)))
+                }
+              />
             </label>
-            {units.length > 1 && <button type="button" onClick={() => setUnits(units.filter((_,j) => i !== j))}>
-              移除单元 {i + 1}
-            </button>}
+            {units.length > 1 && (
+              <button type="button" onClick={() => setUnits(units.filter((_, j) => i !== j))}>
+                移除单元 {i + 1}
+              </button>
+            )}
           </fieldset>
         ))}
-        <button type="button" onClick={() => setUnits([...units, {name:'',chapters:''}])}>添加单元</button>
-        <button className="primary" disabled={pending}>保存学习范围</button>
+        <button type="button" onClick={() => setUnits([...units, { name: '', chapters: '' }])}>
+          添加单元
+        </button>
+        <button className="primary" disabled={pending}>
+          保存学习范围
+        </button>
         {error && <p role="alert">{error}</p>}
       </form>
     </details>
@@ -194,63 +238,95 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
     mutationFn: (action: Action) => request<Workbench>('/' + space.id, 'PATCH', action),
     onSuccess: (updated) => client.setQueryData(['space', updated.id], updated),
     onError: (_, action) => {
-      if ('start_sprint' in action) void client.invalidateQueries({queryKey:['space', space.id]})
+      if ('start_sprint' in action) void client.invalidateQueries({ queryKey: ['space', space.id] })
     },
   })
   const card = cards[position]
-  const sources = cards.map(({citation}) => [citation.document_id, citation.page])
+  const sources = cards.map(({ citation }) => [citation.document_id, citation.page])
   return (
     <>
       <aside className="panel settings" aria-label="学习设置">
         <SpacePicker id={space.id} catalog={catalog} />
-        {!space.sprint && <ScopeEditor key={JSON.stringify(space.coverage)} space={space} pending={isPending} study={mutate} />}
+        {!space.sprint && (
+          <ScopeEditor
+            key={JSON.stringify(space.coverage)}
+            space={space}
+            pending={isPending}
+            study={mutate}
+          />
+        )}
         {space.sprint ? (
           <section className="sprint">
-            <strong>{space.sprint.brief ? '单卡练习' : space.sprint.minutes ? '冲刺中 · ' + space.sprint.minutes + ' 分钟' : '按优先级冲刺'}</strong>
+            <strong>
+              {space.sprint.brief
+                ? '单卡练习'
+                : space.sprint.minutes
+                  ? '冲刺中 · ' + space.sprint.minutes + ' 分钟'
+                  : '按优先级冲刺'}
+            </strong>
             {space.sprint.minutes && <SprintClock space={space} />}
             <p>原进度已保留，时间到后不会自动交卷。</p>
-            <button disabled={isPending} onClick={() => mutate({ end_sprint: true })}>退出冲刺</button>
+            <button disabled={isPending} onClick={() => mutate({ end_sprint: true })}>
+              退出冲刺
+            </button>
           </section>
         ) : (
           <>
-        <h2>
-          <SlidersHorizontal aria-hidden />
-          学习模式
-        </h2>
-        <div className="mode" role="group" aria-label="学习模式">
-          {(Object.keys(modes) as Workbench['study_mode'][]).map((mode) => (
-            <button
-              key={mode}
-              aria-pressed={mode === space.study_mode}
-              disabled={isPending}
-              onClick={() => mutate({ study_mode: mode })}
-            >
-              {modes[mode]}
-            </button>
-          ))}
-        </div>
-        <p>{space.reading_only ? '本空间暂无已核验题。可先回看学习范围内的资料。' : space.study_mode === 'learn_then_test' ? '先读完讲解，再统一测验。' :
-          space.study_mode === 'direct_test' ? '直接进入本章测验。' : '每次只练一题，提交后核对解析。'}</p>
-        {(!space.reading_only || card) && <Sprint key={JSON.stringify([space.coverage,sources])} space={space} study={mutate} pending={isPending} />}
-        {card && (
-          <nav className="outline-chapter" aria-label="本章目录">
             <h2>
-              <List aria-hidden />
-              本章目录
+              <SlidersHorizontal aria-hidden />
+              学习模式
             </h2>
-            {cards.map(({ topic }, index) => (
-              <button
-                key={topic}
-                disabled={isPending}
-                aria-current={position === index ? 'step' : undefined}
-                onClick={() => mutate({ position: index })}
+            <div className="mode" role="group" aria-label="学习模式">
+              {(Object.keys(modes) as Workbench['study_mode'][]).map((mode) => (
+                <button
+                  key={mode}
+                  aria-pressed={mode === space.study_mode}
+                  disabled={isPending}
+                  onClick={() => mutate({ study_mode: mode })}
+                >
+                  {modes[mode]}
+                </button>
+              ))}
+            </div>
+            <p>
+              {space.reading_only
+                ? '本空间暂无已核验题。可先回看学习范围内的资料。'
+                : space.study_mode === 'learn_then_test'
+                  ? '先读完讲解，再统一测验。'
+                  : space.study_mode === 'direct_test'
+                    ? '直接进入本章测验。'
+                    : '每次只练一题，提交后核对解析。'}
+            </p>
+            {(!space.reading_only || card) && (
+              <Sprint
+                key={JSON.stringify([space.coverage, sources])}
+                space={space}
+                study={mutate}
+                pending={isPending}
+              />
+            )}
+            {card && (
+              <nav
+                className={space.reading_only ? 'outline-chapter sources' : 'outline-chapter'}
+                aria-label="本章目录"
               >
-                <span aria-hidden>{index + 1}</span>
-                {topic}
-              </button>
-            ))}
-          </nav>
-        )}
+                <h2>
+                  <List aria-hidden />
+                  本章目录
+                </h2>
+                {cards.map(({ topic }, index) => (
+                  <button
+                    key={topic}
+                    disabled={isPending}
+                    aria-current={position === index ? 'step' : undefined}
+                    onClick={() => mutate({ position: index })}
+                  >
+                    <span aria-hidden>{index + 1}</span>
+                    {topic}
+                  </button>
+                ))}
+              </nav>
+            )}
           </>
         )}
         <Remove
@@ -275,23 +351,40 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
         <Results space={space} result={space.result} pending={isPending} study={mutate} />
       ) : space.practice ? (
         <>
-          <Practice key={space.practice.batch_token} card={space.practice} space={space}
-            pending={isPending} study={mutate} />
+          <Practice
+            key={space.practice.batch_token}
+            card={space.practice}
+            space={space}
+            pending={isPending}
+            study={mutate}
+          />
           <nav className="panel question-index" aria-label="单题练习">
             <h2>{space.sprint ? '冲刺队列' : '本章练习'}</h2>
             {(space.sprint?.covered ?? space.recommendations).map(({ topic, minutes, reason }) => (
-              <button className="flex-col" key={topic} disabled={isPending || space.sprint_done.includes(topic)}
+              <button
+                className="flex-col"
+                key={topic}
+                disabled={isPending || space.sprint_done.includes(topic)}
                 aria-label={'练习 · ' + topic}
-                onClick={() => mutate({ practice: topic, round_token: space.practice!.round_token })}>
-                <span>{topic} · {minutes} 分钟</span>
+                onClick={() => mutate({ practice: topic, round_token: space.practice!.round_token })}
+              >
+                <span>
+                  {topic} · {minutes} 分钟
+                </span>
                 <small>{space.sprint_done.includes(topic) ? '已记录' : reason}</small>
               </button>
             ))}
-            {space.sprint && <>
-              {space.sprint.review_minutes > 0 && <p>留 {space.sprint.review_minutes} 分钟复盘。</p>}
-              <h3>本轮未覆盖</h3>
-              {space.sprint.deferred.map(({ topic, reason }) => <p key={topic}>{topic} · {reason}</p>)}
-            </>}
+            {space.sprint && (
+              <>
+                {space.sprint.review_minutes > 0 && <p>留 {space.sprint.review_minutes} 分钟复盘。</p>}
+                <h3>本轮未覆盖</h3>
+                {space.sprint.deferred.map(({ topic, reason }) => (
+                  <p key={topic}>
+                    {topic} · {reason}
+                  </p>
+                ))}
+              </>
+            )}
           </nav>
         </>
       ) : space.draft ? null : (
@@ -377,17 +470,29 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
         </article>
       )}
       {error && <p role="alert">{error.message}</p>}
-      {card?.diagram_type === 'circular_queue' && space.diagram && !space.sprint && <Queue key={space.conflict?.active} {...space.diagram} />}
+      {card?.diagram_type === 'circular_queue' && space.diagram && !space.sprint && (
+        <Queue key={space.conflict?.active} {...space.diagram} />
+      )}
       {card && space.reading_only && (
         <aside className="panel question-index" aria-label="学习记录">
           <h2>学习记录</h2>
-          <strong>{card.citation.document} · 第 {card.citation.page} 页</strong>
-          <p>阅读位置 · 第 {position + 1} / {cards.length} 张</p>
+          <strong>
+            {card.citation.document} · 第 {card.citation.page} 页
+          </strong>
+          <p>
+            阅读位置 · 第 {position + 1} / {cards.length} 张
+          </p>
           <p>待补题 · 回看原文不计独立复测。</p>
-          {space.sprint && <>
-            <h3>本轮未覆盖</h3>
-            {space.sprint.deferred.map(({topic,reason}) => <p key={topic}>{topic} · {reason}</p>)}
-          </>}
+          {space.sprint && (
+            <>
+              <h3>本轮未覆盖</h3>
+              {space.sprint.deferred.map(({ topic, reason }) => (
+                <p key={topic}>
+                  {topic} · {reason}
+                </p>
+              ))}
+            </>
+          )}
         </aside>
       )}
     </>

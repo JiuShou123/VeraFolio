@@ -1,5 +1,11 @@
 export type Space = { id: string; subject: string; chapter: string }
-export type Citation = { document_id?: string; document: string; page: number; page_text: string; passage: string }
+export type Citation = {
+  document_id?: string
+  document: string
+  page: number
+  page_text: string
+  passage: string
+}
 export type ConventionConflict = {
   tail: Citation
   next_slot: Citation
@@ -27,7 +33,11 @@ export type Attempt = {
   hints_used: number
   solution_viewed: boolean
 }
-type Feedback = Grade & { explanation: string; citation: Citation; diagram_type: 'circular_queue' | null }
+type Feedback = Grade & {
+  explanation: string
+  citation: Citation
+  diagram_type: 'circular_queue' | 'reserved_slot' | null
+}
 export type PracticeCard = Question & {
   topic: string
   round_token: string

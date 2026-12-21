@@ -56,7 +56,9 @@ async def preview_sprint(db, state, request):
         token = state.review.current_round or state.id
         session = await read_session(db, state.id, token)
         missing = estimates.keys() - available_variants(history, session, sprint=True).keys()
-        summary = state.result.summary if state.result else practice_summary(history, token, state.review)
+        summary = (
+            state.result.summary if state.result else practice_summary(history, token, state.review)
+        )
     if state.draft:
         entries = re.split(r"\r\n|[,，\r\n]", state.draft.sheet)
         skipped = {q["topic"] for q, item in zip(QUESTIONS, entries) if item.strip() == "跳"}
@@ -71,32 +73,43 @@ async def preview_sprint(db, state, request):
         missing=missing,
     )
     if state.reading_only:
-        return replace(plan, covered=[
-            replace(item, reason=item.reason.replace("尚未验证", "回看资料 · 待补题"))
-            for item in plan.covered
-        ])
+        return replace(
+            plan,
+            covered=[
+                replace(item, reason=item.reason.replace("尚未验证", "回看资料 · 待补题"))
+                for item in plan.covered
+            ],
+        )
     return plan
 
 
 def page_key(card):
     citation = card["citation"]
-    return f'{citation["document_id"]}:{citation["page"]}'
+    return f"{citation['document_id']}:{citation['page']}"
 
 
 async def reading_overlay(db, space_id, cards):
     session = await read_session(db, space_id, space_id)
     plan = session.get("sprint")
     if not plan:
-        return {"position": next((i for i, card in enumerate(cards) if page_key(card) == session["topic"]), 0)}
+        return {
+            "position": next(
+                (i for i, card in enumerate(cards) if page_key(card) == session["topic"]), 0
+            )
+        }
     available = {page_key(card): card for card in cards}
     current = [available[i["topic"]] for i in plan["covered"] if i["topic"] in available]
     cards[:] = current
     for group in ("covered", "deferred"):
         plan[group] = [
-            {**i, "topic": available[i["topic"]]["topic"]} for i in plan[group] if i["topic"] in available
+            {**i, "topic": available[i["topic"]]["topic"]}
+            for i in plan[group]
+            if i["topic"] in available
         ]
     return {
-        "position": next((n for n, card in enumerate(cards) if page_key(card) == session["topic"]), 0),
+        "position": next(
+            (n for n, card in enumerate(cards) if page_key(card) == session["topic"]), 0
+        ),
         "sprint": plan,
         "sprint_started_at": session["sprint_started_at"],
     }
@@ -166,15 +179,20 @@ class PracticeCard(BaseModel):
     def restore(cls, saved, review, topic):
         snapshot = review.snapshots.get((UUID(saved["batch_token"]), saved["id"]))
         q = review.question(snapshot or original_question(saved, topic))
-        card = cls(**(q | saved | {"hints": q["hints"][:saved["hints_used"]]}))
+        card = cls(**(q | saved | {"hints": q["hints"][: saved["hints_used"]]}))
         if card.attempt:
             card.feedback = review.feedback(card.attempt, q)
         return card
 
 
 def practice_summary(history, token, review):
-    summary = replay(history, token, suspended=review.suspended, disputed=review.disputed,
-                     answer_keys=review.answer_keys())
+    summary = replay(
+        history,
+        token,
+        suspended=review.suspended,
+        disputed=review.disputed,
+        answer_keys=review.answer_keys(),
+    )
     summary.mastery.update(dict.fromkeys(review.suspended, "conflict_suspended"))
     return summary
 
@@ -191,7 +209,8 @@ async def current_practice(db, space_id, result, single, review):
         saved = session["sprint_cards" if sprint else "cards"].get(session["topic"])
         return {
             "practice": PracticeCard.restore(saved, review, session["topic"])
-            if saved and session["topic"] not in review.suspended else None,
+            if saved and session["topic"] not in review.suspended
+            else None,
             "recommendations": plan.covered,
             "sprint": session.get("sprint"),
             "sprint_started_at": session.get("sprint_started_at"),
@@ -282,9 +301,9 @@ async def practice(db, state, action):
             await save_session(db, state.id, data)
             return
         else:
-            raw = available_variants(await read_history(db, state.id), data, sprint=bool(data.get("sprint"))).get(
-                action.practice
-            )
+            raw = available_variants(
+                await read_history(db, state.id), data, sprint=bool(data.get("sprint"))
+            ).get(action.practice)
             if raw is None:
                 raise HTTPException(409, "待补题")
             card = PracticeCard(**{**raw, "hints": []}, batch_token=uuid4(), round_token=token)
@@ -330,7 +349,9 @@ async def practice(db, state, action):
                 data["sprint_done"].append(card.topic)
     cards[card.topic] = {
         "question": raw,
-        **card.model_dump(mode="json", include={"id", "batch_token", "round_token", "sheet", "attempt"}),
+        **card.model_dump(
+            mode="json", include={"id", "batch_token", "round_token", "sheet", "attempt"}
+        ),
         "hints_used": len(card.hints),
     }
     data["topic"] = card.topic

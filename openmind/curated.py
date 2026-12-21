@@ -132,6 +132,7 @@ QUESTIONS = [
     },
     {
         "id": "queue-full",
+        "diagram_type": "reserved_slot",
         "verification_status": "curated",
         "topic": "循环队列判满",
         "prompt": "用长度为 N 的数组实现循环队列，保留一个空位。front 指向队头，rear 指向下一写入位。何时队满？",

@@ -119,7 +119,7 @@ class Grade(BaseModel):
 
 
 class Feedback(Grade):
-    diagram_type: Literal["circular_queue"] | None = None
+    diagram_type: Literal["circular_queue", "reserved_slot"] | None = None
     explanation: str
     citation: Citation
 
@@ -346,11 +346,14 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
             missing_topics=missing,
             retests=[
                 Retest(
-                    prompt=q["submitted_prompt"], options=q["options"],
-                    attempt=a, feedback=review.feedback(a, q),
+                    prompt=q["submitted_prompt"],
+                    options=q["options"],
+                    attempt=a,
+                    feedback=review.feedback(a, q),
                 )
                 for a in history
-                if a.variant and a.round_token == row.batch_token
+                if a.variant
+                and a.round_token == row.batch_token
                 and (q := questions.get((a.batch_token, a.question_id)))
             ],
         )
@@ -383,7 +386,9 @@ async def submit_batch(
             for original, q in zip(row.questions, questions, strict=True)
         ]
         await record_submission(db, space_id, batch.sheet, snapshots, facts)
-    return batch_result(history + facts, row, review, await read_session(db, space_id, row.batch_token))
+    return batch_result(
+        history + facts, row, review, await read_session(db, space_id, row.batch_token)
+    )
 
 
 async def record_submission(db, space_id, sheet, questions, facts):

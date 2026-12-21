@@ -165,7 +165,8 @@ article p { font-size: 17px; line-height: 1.95; }
   .picker form { grid-column: 1 / -1; }
   .settings h2, .settings > p, .outline-chapter span { display: none; }
   .mode { margin-top: 10px; }
-  .outline-chapter { grid-template-columns: repeat(4, 1fr); gap: 2px; margin-top: 10px; padding-top: 10px; }
+  .outline-chapter { grid-template-columns: repeat(auto-fit, minmax(68px, 1fr)); gap: 2px; margin-top: 10px; padding-top: 10px; }
+  .outline-chapter.sources { grid-template-columns: minmax(0, 1fr); }
   .outline-chapter button { justify-content: center; font-size: 14px; padding-inline: 0; }
   button { padding-inline: 11px; font-size: 14px; }
   h1 { font-size: 22px; }
