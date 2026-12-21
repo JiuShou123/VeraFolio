@@ -153,13 +153,18 @@ async def read_session(db, space_id, token):
     data = await db.scalar(select(sessions.c.state).where(sessions.c.space_id == space_id))
     if data and data["round_token"] == str(token):
         return data
-    seen = data["seen"] + [[topic, card["id"]] for topic, card in data["cards"].items()] if data else []
+    seen = data["seen"] if data else []
+    if data:
+        for bucket in ("cards", "sprint_cards"):
+            seen.extend([topic, card["id"]] for topic, card in data.get(bucket, {}).items())
     return {"round_token": str(token), "cards": {}, "topic": None, "seen": seen}
 
 
-def available_variants(history, session):
+def available_variants(history, session, *, sprint=False):
     seen = {(a.topic, a.question_id) for a in history}
     seen.update(tuple(item) for item in session["seen"] if isinstance(item, list))
+    other = session.get("cards" if sprint else "sprint_cards", {})
+    seen.update((topic, card["id"]) for topic, card in other.items())
     pool = {}
     for q in VARIANTS:
         if (
@@ -194,6 +199,7 @@ def _version(question):
 @dataclass
 class Review:
     conflict: ConventionConflict | None
+    current_round: UUID | None = None
     snapshots: dict[tuple[UUID, str], dict] = field(default_factory=dict)
     disputed: set[tuple[UUID, str]] = field(default_factory=set)
     corrections: dict[tuple[str, str, str, tuple[str, ...]], list[str]] = field(
@@ -246,10 +252,14 @@ class Review:
 async def read_review(db, space_id: UUID, conflict: ConventionConflict | None):
     query = select(disputes).where(disputes.c.space_id == space_id).order_by(disputes.c.id)
     review = Review(conflict)
-    snapshots = select(batches.c.batch_token, batches.c.questions).where(
-        batches.c.space_id == space_id
+    snapshots = (
+        select(batches.c.batch_token, batches.c.questions, drafts.c.batch_token.label("active"))
+        .outerjoin(drafts, drafts.c.space_id == batches.c.space_id)
+        .where(batches.c.space_id == space_id)
     )
     for row in await db.execute(snapshots):
+        if row.batch_token == row.active:
+            review.current_round = row.batch_token
         for q in row.questions:
             review.snapshots[row.batch_token, q["id"]] = q
     for event in await db.execute(query):

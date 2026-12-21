@@ -59,7 +59,7 @@ export function Quiz({ space, pending, back }: { space: Workbench; pending: bool
           setSheet(draft.sheet)
           setStatus('尚未保存')
         } else {
-          await localDraft(space.id, { space, pending: false })
+          if (!space.sprint) await localDraft(space.id, { space, pending: false })
           setStatus('已保存')
         }
       })
@@ -119,6 +119,8 @@ export function Quiz({ space, pending, back }: { space: Workbench; pending: bool
     edit(tokens.join(','))
   }
 
+  // Keep unsaved edits in this component even when storage is disabled.
+  if (space.sprint) return null
   if (status === '正在恢复…') return <p role="status">{status}</p>
   return (
     <>

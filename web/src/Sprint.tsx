@@ -1,6 +1,32 @@
 import { useMutation } from '@tanstack/react-query'
 import { Timer } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { request, type Action, type SprintOverlay, type SprintRequest, type Workbench } from './api'
+
+export function SprintClock({ space }: { space: Workbench }) {
+  const [now,setNow] = useState(Date.now)
+  useEffect(() => {
+    const tick = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(tick)
+  },[])
+  const plan = space.sprint
+  if (!plan?.minutes || !space.sprint_started_at) return null
+  const elapsed = Math.max(0, Math.floor((now - Date.parse(space.sprint_started_at))/60000))
+  const left = plan.minutes - elapsed
+  const available = left - plan.review_minutes
+  const remaining = plan.covered.filter(item => !space.sprint_done.includes(item.topic))
+  const over = remaining.reduce((total,item) => total + item.minutes, 0) > available
+  return (
+    <div role="timer">
+      <strong>{left > 0 ? '剩余 ' + left + ' 分钟' : '时间到，可继续或退出冲刺'}</strong>
+      {left > 0 && over && !space.reading_only && remaining.length > 0 && (
+        <p>{available > 0 ? '建议留 ' + available + ' 分钟复测、' + plan.review_minutes + ' 分钟复盘。' : '建议现在复盘。'}
+          {remaining.length > 1 ? remaining.slice(1).map(item => item.topic).join('、') + ' 留到下次。' : '未完成的练习可留到下次。'}
+        </p>
+      )}
+    </div>
+  )
+}
 
 export function Sprint({
   space, study, pending,
@@ -13,7 +39,11 @@ export function Sprint({
     mutationFn: (options: SprintRequest) => request<SprintOverlay>('/' + space.id + '/sprint', 'POST', options),
   })
   const plan = preview.data
-  const excluded = Object.keys(space.coverage).filter((subject) => !space.coverage[subject].length)
+  const excluded = Object.entries(space.coverage).flatMap(([name, chapters]) => {
+    if (!chapters.length) return [name]
+    const missing = chapters.filter(c => !space.available_chapters?.includes(c))
+    return missing.length ? [name + ' · ' + missing.join('、') + '待补资料'] : []
+  })
   return (
     <section className="sprint">
       <div className="sprint-actions">
@@ -85,7 +115,7 @@ export function Sprint({
           </details>
           <p>原范围和未交卷草稿都会保留。</p>
           <button className="primary" disabled={pending || !plan.covered.length}
-            onClick={() => study({ start_sprint: preview.variables! })}>开始冲刺</button>
+            onClick={() => study({ start_sprint: preview.variables!, confirmed_plan: plan })}>开始冲刺</button>
           <button disabled={pending} onClick={() => preview.reset()}>取消预览</button>
         </section>
       )}

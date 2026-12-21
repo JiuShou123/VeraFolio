@@ -1338,3 +1338,103 @@ async def test_variant_keeps_its_original_options_for_pending_and_regraded_attem
     assert retest["feedback"]["answer"] == "A"
     assert changed["result"]["summary"]["retest"]["passed"] == 1
     assert changed["practice"]["feedback"] == retest["feedback"]
+
+
+async def test_sprint_on_same_topic_cannot_edit_a_pending_card_or_remove_its_hint(client):
+    sample = (await client.get("/api/spaces")).json()[0]
+    url = "/api/spaces/" + sample["id"]
+    single = (await client.patch(url, json={"study_mode": "practice_one_by_one"})).json()
+    card = single["practice"]
+    action = {"practice_token": card["batch_token"]}
+    await client.patch(url, json={**action, "selection": "A"})
+    saved = (await client.patch(url, json={**action, "hint": 1})).json()["practice"]
+    start = {"start_sprint": {"brief": True, "focus": card["topic"]}}
+    overlay = (await client.patch(url, json=start)).json()["practice"]
+    assert overlay["topic"] == card["topic"] and overlay["id"] != card["id"]
+    assert not overlay["sheet"] and not overlay["hints"]
+    sprint = {"practice_token": overlay["batch_token"]}
+    await client.patch(url, json={**sprint, "selection": "B"})
+    solved = (await client.patch(url, json={**sprint, "reveal": True})).json()["practice"]
+    assert solved["attempt"]["solution_viewed"]
+    restored = (await client.patch(url, json={"end_sprint": True})).json()
+    assert restored["practice"] == saved
+    done = (await client.patch(url, json={**action, "response": "C"})).json()
+    assert done["practice"]["attempt"]["hints_used"] == 1
+    fresh = (await client.patch(url, json=start)).json()["practice"]
+    assert fresh["id"] not in (card["id"], overlay["id"])
+
+
+async def test_same_named_sources_keep_both_pages_in_preview_sprint_and_after_exclusions(client):
+    space = (await client.post("/api/spaces", json={"subject": "英语", "chapter": "时态"})).json()
+    url = "/api/spaces/" + space["id"]
+    documents = []
+    for body in ("现在时", "过去时"):
+        response = await client.post(url + "/documents", json={"name": "语法笔记", "text": "时态\n" + body})
+        documents.append(response.json()["id"])
+    options = {"minutes": 10}
+    preview = (await client.post(url + "/sprint", json=options)).json()
+    assert len({item["topic"] for item in preview["covered"]}) == 2
+    active = (await client.patch(url, json={"start_sprint": options})).json()
+    assert {card["citation"]["document_id"] for card in active["cards"]} == set(documents)
+    assert {card["body"] for card in active["cards"]} == {"时态\n现在时", "时态\n过去时"}
+    await client.delete(url + "/documents/" + documents[0])
+    remaining = (await client.get(url)).json()
+    assert len(remaining["cards"]) == len(remaining["sprint"]["covered"]) == 1
+    assert remaining["cards"][0]["citation"]["document_id"] == documents[1]
+
+
+async def test_excluding_a_prior_page_during_sprint_retains_reading_page_identity(client):
+    space = (await client.post("/api/spaces", json={"subject": "英语", "chapter": "时态"})).json()
+    url = "/api/spaces/" + space["id"]
+    doc = (await client.post(
+        url + "/documents", json={"name": "语法笔记", "text": "时态\n现在时\n\n过去时\n\n将来时"}
+    )).json()
+    await client.patch(url, json={"position": 1})
+    await client.patch(url, json={"start_sprint": {"minutes": 10}})
+    await client.patch(
+        url + "/documents/" + doc["id"],
+        json={"chapter": "时态", "topics": ["语法"], "excluded_pages": [1]},
+    )
+    active = (await client.get(url)).json()
+    assert [card["citation"]["page"] for card in active["cards"]] == [2]
+    restored = (await client.patch(url, json={"end_sprint": True})).json()
+    assert restored["cards"][restored["position"]]["citation"]["page"] == 2
+    assert "现在时" not in json.dumps(restored, ensure_ascii=False)
+
+
+async def test_confirming_stale_sprint_cannot_replace_an_excluded_page_with_an_unapproved_one(client):
+    space = (await client.post("/api/spaces", json={"subject": "英语", "chapter": "时态"})).json()
+    url = "/api/spaces/" + space["id"]
+    doc = (await client.post(
+        url + "/documents", json={"name": "语法笔记", "text": "时态\n现在时\n\n过去时\n\n将来时"}
+    )).json()
+    options = {"minutes": 10}
+    plan = (await client.post(url + "/sprint", json=options)).json()
+    await client.patch(
+        url + "/documents/" + doc["id"],
+        json={"chapter": "时态", "topics": ["语法"], "excluded_pages": [1]},
+    )
+    command = {"start_sprint": options, "confirmed_plan": plan}
+    rejected = await client.patch(url, json=command)
+    assert rejected.status_code == 409 and "重新预览" in rejected.json()["detail"]
+    assert not (await client.get(url)).json()["sprint"]
+    current = (await client.post(url + "/sprint", json=options)).json()
+    new = (await client.patch(url, json={**command, "confirmed_plan": current})).json()
+    assert [card["citation"]["page"] for card in new["cards"]] == [2, 3]
+
+
+async def test_sprint_from_reader_preserves_paused_remediation_and_retests_the_graded_round(client):
+    url, token, _ = await graded_quiz(client)
+    card = await start_practice(client, url, token, "循环队列判空")
+    select = {"practice_token": card["batch_token"], "selection": "A?"}
+    pending = (await client.patch(url, json=select)).json()["practice"]
+    reader = (await client.patch(url, json={"study_mode": "learn_then_test"})).json()
+    assert reader["result"] is None and not reader["practice"]
+    start = {"start_sprint": {"minutes": 10, "focus": "循环队列长度"}}
+    overlay = (await client.patch(url, json=start)).json()
+    assert overlay["practice"]["round_token"] == token
+    await client.patch(url, json={"practice_token": overlay["practice"]["batch_token"], "response": "C"})
+    assert (await client.patch(url, json={"end_sprint": True})).json() == reader
+    restored = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    assert restored["practice"] == pending
+    assert restored["result"]["summary"]["retest"]["passed"] == 1

@@ -22,7 +22,7 @@ import { Reading } from './Reading'
 import { Quiz } from './Quiz'
 import { Results } from './Results'
 import { Practice } from './Practice'
-import { Sprint } from './Sprint'
+import { Sprint, SprintClock } from './Sprint'
 import { Queue } from './Queue'
 import './styles.css'
 
@@ -59,13 +59,15 @@ function Scope({ space }: { space: Workbench }) {
           {space.sprint && <span className="badge">{space.sprint.brief ? '单卡' : space.sprint.minutes ? space.sprint.minutes + ' 分钟' : '冲刺'}</span>}
         </div>
           <ul className="coverage" aria-label="学科覆盖范围">
-            {Object.entries(space.coverage).map(([name, chapters]) => (
-              <li key={name} className={chapters.length ? 'included' : ''}>
-                {chapters.length ? <CircleCheck aria-hidden /> : <CircleDashed aria-hidden />}
-                <span className="sr-only">{chapters.length ? '已覆盖' : '未覆盖'}</span>
+            {Object.entries(space.coverage).map(([name, chapters]) => {
+              const count = chapters.filter(c => space.available_chapters?.includes(c)).length
+              const complete = count > 0 && count === chapters.length
+              return <li key={name} className={complete ? 'included' : ''}>
+                {complete ? <CircleCheck aria-hidden /> : <CircleDashed aria-hidden />}
+                <span className={complete || !chapters.length ? "sr-only" : ""}>{complete ? '已覆盖' : count ? '部分覆盖' : '未覆盖'}</span>
                 <span>{name}{chapters.length ? ' · ' + chapters.join('、') : ''}</span>
               </li>
-            ))}
+            })}
           </ul>
       </div>
     </header>
@@ -191,8 +193,12 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
   const { mutate, isPending, error } = useMutation({
     mutationFn: (action: Action) => request<Workbench>('/' + space.id, 'PATCH', action),
     onSuccess: (updated) => client.setQueryData(['space', updated.id], updated),
+    onError: (_, action) => {
+      if ('start_sprint' in action) void client.invalidateQueries({queryKey:['space', space.id]})
+    },
   })
   const card = cards[position]
+  const sources = cards.map(({citation}) => [citation.document_id, citation.page])
   return (
     <>
       <aside className="panel settings" aria-label="学习设置">
@@ -201,6 +207,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
         {space.sprint ? (
           <section className="sprint">
             <strong>{space.sprint.brief ? '单卡练习' : space.sprint.minutes ? '冲刺中 · ' + space.sprint.minutes + ' 分钟' : '按优先级冲刺'}</strong>
+            {space.sprint.minutes && <SprintClock space={space} />}
             <p>原进度已保留，时间到后不会自动交卷。</p>
             <button disabled={isPending} onClick={() => mutate({ end_sprint: true })}>退出冲刺</button>
           </section>
@@ -224,7 +231,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
         </div>
         <p>{space.reading_only ? '本空间暂无已核验题。可先回看学习范围内的资料。' : space.study_mode === 'learn_then_test' ? '先读完讲解，再统一测验。' :
           space.study_mode === 'direct_test' ? '直接进入本章测验。' : '每次只练一题，提交后核对解析。'}</p>
-        {(!space.reading_only || card) && <Sprint key={JSON.stringify(space.coverage)} space={space} study={mutate} pending={isPending} />}
+        {(!space.reading_only || card) && <Sprint key={JSON.stringify([space.coverage,sources])} space={space} study={mutate} pending={isPending} />}
         {card && (
           <nav className="outline-chapter" aria-label="本章目录">
             <h2>
@@ -256,6 +263,14 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
           }}
         />
       </aside>
+      {space.draft && (
+        <Quiz
+          key={space.draft.batch_token}
+          space={space}
+          pending={isPending}
+          back={() => mutate({ study_mode: 'learn_then_test' })}
+        />
+      )}
       {space.result && !space.sprint ? (
         <Results space={space} result={space.result} pending={isPending} study={mutate} />
       ) : space.practice ? (
@@ -279,14 +294,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
             </>}
           </nav>
         </>
-      ) : space.draft ? (
-        <Quiz
-          key={space.draft.batch_token}
-          space={space}
-          pending={isPending}
-          back={() => mutate({ study_mode: 'learn_then_test' })}
-        />
-      ) : (
+      ) : space.draft ? null : (
         <article className="panel" aria-label="学习区">
           {space.conflict && <Conventions conflict={space.conflict} pending={isPending} study={mutate} />}
           {!card && !questions.length && (

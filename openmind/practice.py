@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy.dialects.postgresql import insert
 
 from .curated import ESTIMATES, QUESTIONS, VARIANTS
-from .learning_ledger import Attempt, plan_sprint, replay, submit
+from .learning_ledger import Attempt, SprintOverlay, plan_sprint, replay, submit
 from .quiz import (
     Feedback,
     available_variants,
@@ -32,6 +32,7 @@ class SprintRequest(BaseModel, extra="forbid"):
 
 class StartSprint(BaseModel, extra="forbid"):
     start_sprint: SprintRequest
+    confirmed_plan: SprintOverlay | None = None
 
 
 class EndSprint(BaseModel, extra="forbid"):
@@ -52,9 +53,9 @@ async def preview_sprint(db, state, request):
         summary = replay([], state.id)
     else:
         history = await read_history(db, state.id)
-        token = state.result.attempts[0].batch_token if state.result else state.id
+        token = state.review.current_round or state.id
         session = await read_session(db, state.id, token)
-        missing = estimates.keys() - available_variants(history, session).keys()
+        missing = estimates.keys() - available_variants(history, session, sprint=True).keys()
         summary = state.result.summary if state.result else practice_summary(history, token, state.review)
     if state.draft:
         entries = re.split(r"\r\n|[,，\r\n]", state.draft.sheet)
@@ -86,7 +87,7 @@ async def reading_overlay(db, space_id, cards):
     session = await read_session(db, space_id, space_id)
     plan = session.get("sprint")
     if not plan:
-        return {}
+        return {"position": next((i for i, card in enumerate(cards) if page_key(card) == session["topic"]), 0)}
     available = {page_key(card): card for card in cards}
     current = [available[i["topic"]] for i in plan["covered"] if i["topic"] in available]
     cards[:] = current
@@ -179,14 +180,15 @@ def practice_summary(history, token, review):
 
 
 async def current_practice(db, space_id, result, single, review):
-    token = result.attempts[0].batch_token if result else space_id
+    token = review.current_round or space_id
     session = await read_session(db, space_id, token)
     if single or result or session.get("sprint"):
         history = await read_history(db, space_id)
         summary = result.summary if result else practice_summary(history, token, review)
-        pool = available_variants(history, session)
+        sprint = bool(session.get("sprint"))
+        pool = available_variants(history, session, sprint=sprint)
         plan = plan_sprint(ESTIMATES, summary, minutes=None, missing=ESTIMATES.keys() - pool.keys())
-        saved = session["cards"].get(session["topic"])
+        saved = session["sprint_cards" if sprint else "cards"].get(session["topic"])
         return {
             "practice": PracticeCard.restore(saved, review, session["topic"])
             if saved and session["topic"] not in review.suspended else None,
@@ -222,7 +224,7 @@ async def practice(db, state, action):
             if summary.mastery[topic] == "verified_once" and passed[-1].round_token == token
         }
     else:
-        token = state.id
+        token = state.review.current_round or state.id
         eligible = {item.topic for item in state.recommendations}
     card = state.practice
     data = await read_session(db, state.id, token)
@@ -245,6 +247,8 @@ async def practice(db, state, action):
         if state.sprint:
             raise HTTPException(409, "请先退出当前冲刺")
         plan = await preview_sprint(db, state, action.start_sprint)
+        if action.confirmed_plan is not None and action.confirmed_plan != plan:
+            raise HTTPException(409, "资料或练习进度已变化，请重新预览冲刺")
         if not plan.covered:
             raise HTTPException(409, "没有能放下的完整练习")
         data["previous_topic"] = data["topic"]
@@ -253,6 +257,7 @@ async def practice(db, state, action):
         data["sprint_done"] = []
         if state.reading_only:
             # Keep only page identities so exclusions and deletion take effect on every read.
+            data["previous_topic"] = page_key(state.cards[state.position])
             keys = {card["topic"]: page_key(card) for card in state.cards}
             for group in ("covered", "deferred"):
                 for item in data["sprint"][group]:
@@ -261,6 +266,8 @@ async def practice(db, state, action):
             await save_session(db, state.id, data)
             return
         action = OpenPractice(practice=plan.covered[0].topic, round_token=token)
+        data.setdefault("sprint_cards", {})
+    cards = data["sprint_cards" if data.get("sprint") else "cards"]
     if data.get("sprint"):
         eligible = {item["topic"] for item in data["sprint"]["covered"]} - set(data["sprint_done"])
     eligible -= state.review.suspended
@@ -269,13 +276,13 @@ async def practice(db, state, action):
             raise HTTPException(409, "测验已切换，请刷新")
         if action.practice not in eligible:
             raise HTTPException(409, "该考点不在本轮补弱队列中")
-        saved = data["cards"].get(action.practice)
+        saved = cards.get(action.practice)
         if saved and not saved["attempt"]:
             data["topic"] = action.practice
             await save_session(db, state.id, data)
             return
         else:
-            raw = available_variants(await read_history(db, state.id), data).get(
+            raw = available_variants(await read_history(db, state.id), data, sprint=bool(data.get("sprint"))).get(
                 action.practice
             )
             if raw is None:
@@ -295,7 +302,7 @@ async def practice(db, state, action):
             raise HTTPException(409, "这道练习已经结束")
         if card.topic not in eligible:
             raise HTTPException(409, "该考点不在本轮补弱队列中")
-        raw = original_question(data["cards"][card.topic], card.topic)
+        raw = original_question(cards[card.topic], card.topic)
         question = state.review.question(raw)
         if isinstance(action, SelectPractice):
             card.sheet = action.selection
@@ -321,7 +328,7 @@ async def practice(db, state, action):
             card.attempt = facts[0]
             if state.sprint:
                 data["sprint_done"].append(card.topic)
-    data["cards"][card.topic] = {
+    cards[card.topic] = {
         "question": raw,
         **card.model_dump(mode="json", include={"id", "batch_token", "round_token", "sheet", "attempt"}),
         "hints_used": len(card.hints),

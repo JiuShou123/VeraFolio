@@ -1,3 +1,4 @@
+from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Literal, NotRequired, TypedDict
@@ -159,6 +160,7 @@ class Workbench(SpaceSummary):
     position: int
     walkthrough_confirmed: bool
     coverage: dict[str, list[str]]
+    available_chapters: list[str]
     cards: list[Card]
     diagram: QueueDiagram | None = None
     questions: list[Question] = []
@@ -180,6 +182,7 @@ async def workbench(db, space, vault: KnowledgeVault) -> Workbench:
     quiz = single or space["study_mode"] == "direct_test" or space["walkthrough_confirmed"]
     conflict = await vault.convention_conflict(space["id"], connection=db)
     cards = CARDS if curated and not quiz else []
+    available_chapters = [space["chapter"]]
     if cards and conflict and conflict.active == "tail":
         cards = [CARDS[0]] + [
             {**card, **tail, "citation": conflict.tail.model_dump()}
@@ -187,17 +190,21 @@ async def workbench(db, space, vault: KnowledgeVault) -> Workbench:
         ]
     if not curated:
         chapters = [chapter for unit in space["coverage"].values() for chapter in unit]
+        names = Counter()
         for chapter, citation in await vault.readings(space["id"], chapters, db):
             formula = next((line for line in citation.passage.splitlines() if "=" in line), "")
+            topic = f"{chapter} · {citation.document} 第 {citation.page} 页"
+            names[topic] += 1
+            if names[topic] > 1:
+                topic += f"（第 {names[topic]} 份）"
             cards.append({
                 "title": chapter,
-                "topic": f"{chapter} · {citation.document} 第 {citation.page} 页",
+                "topic": topic,
                 "body": citation.passage,
                 "formula": formula,
                 "citation": citation.model_dump(),
             })
-        if space["position"] >= len(cards):
-            space = {**space, "position": 0}
+        available_chapters = list(dict.fromkeys(card["title"] for card in cards))
         space = {**space, **await reading_overlay(db, space["id"], cards)}
     review = await read_review(db, space["id"], conflict) if curated else Review(conflict)
     assessment = await current_quiz(db, space["id"], review) if curated and quiz else {}
@@ -209,6 +216,7 @@ async def workbench(db, space, vault: KnowledgeVault) -> Workbench:
     return Workbench(
         **space,
         reading_only=not curated,
+        available_chapters=available_chapters,
         review=review,
         cards=cards,
         diagram=diagram,
@@ -347,9 +355,9 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
             if isinstance(action, PracticeAction):
                 await practice(db, state, action)
                 return await workbench(db, space, vault)
-            if state.sprint and state.reading_only and isinstance(action, ReadCard):
+            if state.reading_only and isinstance(action, ReadCard):
                 if action.position >= len(state.cards):
-                    raise HTTPException(422, "当前冲刺没有这张资料卡")
+                    raise HTTPException(422, "当前范围没有这张资料卡")
                 data = await read_session(db, space_id, space_id)
                 data["topic"] = page_key(state.cards[action.position])
                 await save_session(db, space_id, data)

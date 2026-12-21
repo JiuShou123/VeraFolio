@@ -1,5 +1,5 @@
 export type Space = { id: string; subject: string; chapter: string }
-export type Citation = { document: string; page: number; page_text: string; passage: string }
+export type Citation = { document_id?: string; document: string; page: number; page_text: string; passage: string }
 export type ConventionConflict = {
   tail: Citation
   next_slot: Citation
@@ -81,7 +81,7 @@ export type Action =
   | { practice_token: string; selection: string }
   | { practice_token: string; reveal: true }
   | { pause_practice: string }
-  | { start_sprint: SprintRequest }
+  | { start_sprint: SprintRequest; confirmed_plan: SprintOverlay }
   | { end_sprint: true }
 export type SprintItem = { topic: string; minutes: number; reason: string }
 export type SprintRequest = {
@@ -103,6 +103,7 @@ export type Workbench = Space & {
   conflict: ConventionConflict | null
   study_mode: 'learn_then_test' | 'direct_test' | 'practice_one_by_one'
   coverage: Record<string, string[]>
+  available_chapters: string[]
   position: number
   cards: Card[]
   diagram: QueueDiagram | null
@@ -112,6 +113,7 @@ export type Workbench = Space & {
   practice: PracticeCard | null
   recommendations: SprintItem[]
   sprint: SprintOverlay | null
+  sprint_started_at: string | null
   sprint_done: string[]
 }
 
