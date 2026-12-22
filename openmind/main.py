@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from functools import partial
 from secrets import compare_digest
-from typing import Literal, NotRequired, TypedDict
+from typing import Annotated, Literal, NotRequired, TypedDict
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Response
@@ -338,7 +338,7 @@ def create_app(
         finally:
             await engine.dispose()
 
-    async def require_access(auth: HTTPAuthorizationCredentials = Depends(HTTPBearer())):
+    async def require_access(auth: Annotated[HTTPAuthorizationCredentials, Depends(HTTPBearer())]):
         if not compare_digest(auth.credentials.encode(), access_token.encode()):
             raise HTTPException(401, "访问令牌无效", headers={"WWW-Authenticate": "Bearer"})
 
