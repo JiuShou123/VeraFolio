@@ -164,3 +164,121 @@ test('an empty catalog still offers creation after the last space was deleted', 
     await request.delete('/api/spaces/' + id)
   }
 })
+
+test('T07 · an interrupted answer can be retried and checked against the source', async ({
+  page,
+  request,
+  space,
+}, info) => {
+  await request.post('/api/spaces/' + space + '/documents', {
+    data: { name: '笔记', text: '循环队列\n队列长度可用下标差表示。\n仅供本地阅读' },
+  })
+  await page.goto('/?space=' + space)
+  const tutor = page.getByRole('region', { name: 'AI 辅导' })
+  const input = tutor.getByLabel('向 AI 追问')
+  await input.fill('队列长度')
+  await input.press('Enter')
+  const send = tutor.getByRole('button', { name: '授权并发送' })
+  await expect(send).toBeVisible()
+  await send.press('Enter')
+  await expect(tutor.getByRole('status')).toContainText('正在生成，请稍候')
+  await expect(tutor.getByRole('alert')).toContainText('模型服务中断')
+  await expect(tutor.getByText('根据原文，')).toHaveCount(0)
+  await expect(input).toHaveValue('队列长度')
+  await tutor.getByRole('button', { name: '重试生成' }).press('Enter')
+  await expect(tutor).toContainText('根据原文，队列长度可用下标差表示。')
+  await expect(tutor.getByRole('alert')).toHaveCount(0)
+  const source = tutor.getByRole('button', { name: '回到原文' })
+  await source.press('Enter')
+  const evidence = tutor.getByRole('region', { name: '原文证据' })
+  await expect(evidence).toContainText('笔记 · 第 1 页')
+  await expect(evidence.locator('mark')).toHaveText('队列长度可用下标差表示。')
+  await page.screenshot({ path: info.outputPath('tutor-retry.png') })
+  await evidence.getByRole('button', { name: '收起原文' }).press('Enter')
+  await expect(source).toBeFocused()
+  await page.reload()
+  await expect(page.getByText('本空间已授权外发')).toBeVisible()
+})
+
+test('T01 · review the exact in-scope passages, then decline without granting access', async ({
+  page,
+  request,
+  space,
+}, info) => {
+  const other = await request.post('/api/spaces', { data: { subject: '另一学科', chapter: '循环队列' } })
+  const { id } = await other.json()
+  const first = '队列长度可以用下标差表示。'
+  const second = '队列长度公式 (rear - front + N) mod N。'
+  const own = '/api/spaces/' + space + '/documents'
+  try {
+    await request.post('/api/spaces/' + id + '/documents', {
+      data: { name: '讲义', text: '循环队列\n队列长度另一学科' },
+    })
+    const doc = await request.post(own, {
+      data: { name: '讲义', text: '循环队列\n' + first + '\n仅本页备注\n\n队列长度排除页\n\n' + second },
+    })
+    await request.patch(own + '/' + (await doc.json()).id, {
+      data: { chapter: '循环队列', topics: ['队列长度'], excluded_pages: [2] },
+    })
+    await page.goto('/?space=' + space)
+    const question = page.getByRole('textbox', { name: '向 AI 追问' })
+    await expect(question).toBeVisible()
+    await question.fill('队列长度')
+    await question.press('Enter')
+    const preview = page.getByRole('region', { name: '外发预览' })
+    await expect(preview).toBeFocused()
+    await expect(preview).toContainText('本机演示（不联网）')
+    await expect(preview).toContainText('openmind-test')
+    await expect(preview).toContainText('讲义 · 第 1 页')
+    await expect(preview).toContainText('讲义 · 第 3 页')
+    await expect(preview.locator('blockquote')).toHaveCount(2)
+    expect(await preview.locator('blockquote').allTextContents()).toEqual(expect.arrayContaining([first, second]))
+    await expect(preview).not.toContainText(/排除页|另一学科|仅本页备注/)
+    await expect(preview).toContainText('无法收回')
+    expect(await page.getByRole('main').evaluate((main) => main.scrollWidth <= main.clientWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('consent-preview.png') })
+    await preview.getByRole('button', { name: '取消外发' }).press('Enter')
+    await expect(preview).toHaveCount(0)
+    await expect(question).toBeFocused()
+    await expect(question).toHaveValue('队列长度')
+    await page.reload()
+    await expect(page.getByText('本空间尚未授权外发')).toBeVisible()
+    await expect(page.getByRole('button', { name: '撤销外发授权' })).toHaveCount(0)
+  } finally {
+    await request.delete('/api/spaces/' + id)
+  }
+})
+
+test('cancel a slow answer from the keyboard and revoke consent without losing local search', async ({
+  page,
+  request,
+  space,
+}) => {
+  await request.post('/api/spaces/' + space + '/documents', {
+    data: { name: '笔记', text: '循环队列\n空位判定需要核对约定。' },
+  })
+  await page.goto('/?space=' + space)
+  const tutor = page.getByRole('region', { name: 'AI 辅导' })
+  const input = tutor.getByLabel('向 AI 追问')
+  await input.fill('空位判定')
+  await input.press('Enter')
+  await tutor.getByRole('button', { name: '授权并发送' }).press('Enter')
+  await expect(tutor.getByRole('status')).toContainText('正在生成')
+  const cancel = tutor.getByRole('button', { name: '取消生成' })
+  await expect(cancel).toBeFocused()
+  await cancel.press('Enter')
+  await expect(tutor.getByRole('status')).toContainText('已取消生成')
+  await expect(input).toBeFocused()
+  await expect(input).toHaveValue('空位判定')
+  await expect(tutor.getByRole('region', { name: 'AI 回答' })).toHaveCount(0)
+  await input.press('Enter')
+  await expect(tutor.getByRole('button', { name: '确认发送' })).toBeVisible()
+  await page.getByRole('button', { name: '撤销外发授权' }).press('Enter')
+  await expect(page.getByText('本空间尚未授权外发')).toBeVisible()
+  await expect(tutor.getByRole('button', { name: '确认发送' })).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByText('本空间尚未授权外发')).toBeVisible()
+  await page.getByLabel('追问资料').fill('空位判定')
+  await page.getByRole('button', { name: '查原文' }).click()
+  await expect(page.getByRole('region', { name: '资料原文证据' })).toContainText('空位判定需要核对约定。')
+})

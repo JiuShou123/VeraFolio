@@ -24,6 +24,7 @@ import { Results } from './Results'
 import { Practice } from './Practice'
 import { Sprint, SprintClock } from './Sprint'
 import { Queue } from './Queue'
+import { Consent } from './Tutor'
 import './styles.css'
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, networkMode: 'always' } } })
@@ -330,6 +331,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
             )}
           </>
         )}
+        {(space.tutor_available || space.outbound_consent) && <Consent space={space} />}
         <Remove
           type="空间"
           name={space.subject + ' · ' + space.chapter}
@@ -489,7 +491,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
               </nav>
             </>
           )}
-          {!space.sprint && <Materials space={space.id} quizPending={space.quiz_pending} />}
+          {!space.sprint && <Materials workbench={space} />}
         </article>
       )}
       {error && <p role="alert">{error.message}</p>}

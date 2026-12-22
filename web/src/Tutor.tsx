@@ -1,0 +1,165 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import { request, tutorStream, type TutorPreview, type Workbench } from './api'
+import { Reading } from './Reading'
+
+export function Consent({ space }: { space: Workbench }) {
+  const client = useQueryClient()
+  const revoke = useMutation({
+    networkMode: 'always',
+    mutationFn: () => request<void>('/' + space.id + '/tutor/consent', 'DELETE'),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['space', space.id] }),
+  })
+  return (
+    <div className="mt-4 grid gap-2 text-sm text-[var(--muted)]">
+      <span aria-live="polite">{space.outbound_consent ? '本空间已授权外发' : '本空间尚未授权外发'}</span>
+      {space.outbound_consent && (
+        <button disabled={revoke.isPending} onClick={() => revoke.mutate()}>撤销外发授权</button>
+      )}
+      {revoke.error && <span role="alert">未能撤销授权，请检查连接后重试。</span>}
+    </div>
+  )
+}
+
+export function Tutor({ space, doubt }: { space: Workbench; doubt?: string }) {
+  const input = useRef<HTMLInputElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const refocus = () => (input.current ?? trigger.current)?.focus()
+  const review = useRef<HTMLElement>(null)
+  const client = useQueryClient()
+  const [progress, setProgress] = useState('')
+  const [answer, setAnswer] = useState('')
+  const controller = useRef<AbortController | null>(null)
+  useEffect(() => () => controller.current?.abort(), [])
+  const generate = useMutation({
+    networkMode: 'always',
+    gcTime: 0,
+    mutationFn: (token: string) => {
+      setProgress('正在连接模型…')
+      setAnswer('')
+      controller.current = new AbortController()
+      return tutorStream(space.id, token, controller.current.signal, setProgress, (text) =>
+        setAnswer((value) => value + text),
+      )
+    },
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: ['space', space.id] })
+    },
+  })
+  const preview = useMutation({
+    networkMode: 'always',
+    gcTime: 0,
+    onMutate: () => generate.reset(),
+    mutationFn: (query: string) =>
+      request<TutorPreview>('/' + space.id + '/tutor/preview', 'POST', { query }),
+  })
+  const data = preview.data
+  const pending = preview.isPending || generate.isPending
+  useEffect(() => {
+    if (!space.outbound_consent) {
+      controller.current?.abort()
+      preview.reset()
+    }
+  }, [space.outbound_consent])
+  useEffect(() => {
+    if (data) review.current?.focus()
+  }, [data])
+  return (
+    <section className="tutor" aria-label="AI 辅导">
+      <form
+        className="follow-up"
+        onSubmit={(event) => {
+          event.preventDefault()
+          preview.mutate(doubt ?? input.current!.value.trim())
+        }}
+      >
+        {!doubt && (
+          <label>
+            向 AI 追问
+            <input
+              ref={input}
+              required
+              maxLength={500}
+              pattern=".*\S.*"
+              placeholder="输入问题"
+              readOnly={pending}
+              onChange={() => preview.reset()}
+            />
+          </label>
+        )}
+        <button disabled={pending} ref={trigger}>{doubt ? '预览这条追问' : '预览外发'}</button>
+      </form>
+      {preview.error && (
+        <p role="alert">{preview.error instanceof TypeError ? '连接失败，请重新预览。' : preview.error.message}</p>
+      )}
+      {data && generate.isIdle && (
+        <section className="detail" aria-label="外发预览" ref={review} tabIndex={-1}>
+          <h2>外发预览</h2>
+          <p>服务提供方 · {data.provider}</p>
+          <p>模型 · {data.model}</p>
+          <p className="whitespace-pre-wrap">问题 · {preview.variables}</p>
+          {data.passages.map((source, index) => (
+            <div key={index}>
+              <h3>{source.document} · 第 {source.page} 页</h3>
+              <blockquote className="whitespace-pre-wrap">{source.passage}</blockquote>
+            </div>
+          ))}
+          <p>确认后将发送以上问题和原文片段。撤销授权可阻止后续外发，已发送的内容无法收回。</p>
+          <div className="flex flex-wrap gap-x-2">
+            <button
+              onClick={() => {
+                preview.reset()
+                refocus()
+              }}
+            >
+              取消外发
+            </button>
+            <button className="primary" onClick={() => generate.mutate(data.token)}>
+              {data.granted ? '确认发送' : '授权并发送'}
+            </button>
+          </div>
+        </section>
+      )}
+      {data && generate.isError && controller.current?.signal.aborted ? (
+        <p role="status">已取消生成。问题已保留。</p>
+      ) : data && !generate.isIdle && (
+        <section className="detail" aria-label="AI 回答">
+          {generate.isPending && (
+            <>
+              <p role="status">{progress}</p>
+              <button
+                autoFocus
+                onClick={() => {
+                  controller.current?.abort()
+                  refocus()
+                }}
+              >
+                取消生成
+              </button>
+            </>
+          )}
+          {generate.error ? (
+            <>
+              <p role="alert">
+                {generate.error instanceof TypeError || generate.error instanceof SyntaxError
+                  ? '连接中断，请重试。'
+                  : generate.error.message}
+              </p>
+              <button onClick={() => generate.mutate(data.token)}>重试生成</button>
+            </>
+          ) : (
+            <>
+              <p className="whitespace-pre-wrap">{answer}</p>
+              {generate.data?.map((source, index) => (
+                <div key={index}>
+                  <h3>{source.document} · 第 {source.page} 页</h3>
+                  <Reading citation={source} />
+                </div>
+              ))}
+            </>
+          )}
+        </section>
+      )}
+    </section>
+  )
+}
