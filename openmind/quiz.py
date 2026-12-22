@@ -720,6 +720,15 @@ async def delete_history(db, space_id: UUID):
 async def current_quiz(db, space_id: UUID, review: Review):
     query = select(drafts).where(drafts.c.space_id == space_id)
     row = (await db.execute(query)).mappings().first()
+    if (
+        row
+        and not review.curated
+        and review.current_round
+        and ([q["id"] for q in row.questions] != [q["id"] for q in review.bank])
+    ):
+        await restart_batch(db, space_id, review.bank)
+        row = (await db.execute(query)).mappings().one()
+        review.current_round = None
     if row is None:
         start = insert(drafts).values(space_id=space_id, batch_token=uuid4(), questions=review.bank)
         await db.execute(start.on_conflict_do_nothing())

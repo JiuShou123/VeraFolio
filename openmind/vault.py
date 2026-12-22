@@ -480,6 +480,7 @@ class KnowledgeVault:
             {
                 "id": f"imported-{q.id}",
                 "topic": q.topic,
+                "chapter": card["title"],
                 "prompt": q.prompt,
                 "options": q.options,
                 "answer": q.answer,

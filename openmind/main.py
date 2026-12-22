@@ -570,6 +570,13 @@ def create_app(
                 return await workbench(db, space)
             if isinstance(action, ConfigureScope):
                 validate_coverage(action.coverage, state.chapter)
+                chapters = {chapter for unit in action.coverage.values() for chapter in unit}
+                if (
+                    state.material_space
+                    and state.quiz_pending
+                    and any(q["chapter"] not in chapters for q in state.review.bank)
+                ):
+                    raise HTTPException(409, "请先交卷，再移除本轮测验涉及的章节。")
                 changes = {"coverage": action.coverage}
             elif isinstance(action, ReadCard):
                 if action.position >= len(state.cards):

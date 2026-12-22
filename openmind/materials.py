@@ -126,7 +126,18 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
         )
 
     @router.patch("/documents/{document_id}", status_code=204)
-    async def save_draft(space_id: UUID, document_id: UUID, draft: Draft):
+    async def save_draft(space_id: UUID, document_id: UUID, draft: Draft, state: State):
+        if (
+            state.material_space
+            and state.quiz_pending
+            and any(
+                q["citation"]["document_id"] == str(document_id)
+                and q["citation"]["page"] not in draft.excluded_pages
+                and (q["chapter"] != draft.chapter or q["topic"] not in draft.topics)
+                for q in state.review.bank
+            )
+        ):
+            raise HTTPException(409, "请先交卷，再修改本轮测验涉及的章节与考点。")
         await vault.revise(space_id, document_id, **draft.model_dump())
 
     @router.post("/search")

@@ -164,3 +164,32 @@ async def test_personal_single_practice_and_sprints_use_only_the_imported_questi
     switched = (await client.patch(url, json={"study_mode": "practice_one_by_one"})).json()
     assert "公比是相邻两项的商" not in str(switched) and not switched.get("practice")
     assert not (await client.post(url + "/sprint", json={"minutes": 10})).json().get("covered")
+
+
+async def test_active_imports_follow_scope_edits_without_stranding_the_unsubmitted_sheet(
+    client, personal
+):
+    url, item = personal
+    other = (
+        await client.post(url + "/documents", json={"name": "课本", "text": "函数\n单调性"})
+    ).json()
+    coverage = {"数学": ["数列", "函数"]}
+    await client.patch(url, json={"coverage": coverage})
+    also = dict(item, topic="单调性", document_id=other["id"], prompt="一次函数的斜率是多少？")
+    await client.post(url + "/questions", json=item)
+    await client.post(url + "/questions", json=also)
+    quiz = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    draft = (await client.put(url + "/draft", json={**quiz["draft"], "sheet": "A,B"})).json()
+    await client.patch(url, json={"study_mode": "learn_then_test"})
+    shrink = {"coverage": {"数学": ["数列"]}}
+    assert (await client.patch(url, json=shrink)).status_code == 409
+    revise = {"chapter": "函数", "topics": ["奇偶性"], "excluded_pages": []}
+    assert (await client.patch(url + "/documents/" + other["id"], json=revise)).status_code == 409
+    assert (await client.patch(url, json={"study_mode": "direct_test"})).json()["draft"] == draft
+    result = await client.post(url + "/submissions", json={**draft, "confirm_submission": True})
+    assert result.status_code == 200
+    await client.patch(url, json={"study_mode": "learn_then_test"})
+    assert (await client.patch(url, json=shrink)).status_code == 200
+    current = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    assert [q["prompt"] for q in current["questions"]] == [item["prompt"]]
+    assert current["quiz_pending"] and current["draft"]["sheet"] == ""
