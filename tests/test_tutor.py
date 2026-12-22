@@ -490,6 +490,22 @@ async def exhaust_pool(client, url, topic):
         await client.patch(url, json={"practice_token": card["batch_token"], "response": "?"})
 
 
+async def test_unfinished_generated_variant_is_not_unseen_after_restarting_a_quiz(database_url):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
+        url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        topic = "循环队列长度"
+        await exhaust_pool(client, url, topic)
+        assert (await generate(client, url, topic))[-1][0] == "done"
+        first = (await client.get(url)).json()["practice"]
+        await client.patch(url, json={"practice_token": first["batch_token"], "hint": 1})
+        quiz = (await client.patch(url, json={"restart_batch": first["round_token"]})).json()
+        batch = {**quiz["draft"], "sheet": "A,B,D,C,D", "confirm_submission": True}
+        assert (await client.post(url + "/submissions", json=batch)).status_code == 200
+        frames = await generate(client, url, topic)
+        assert frames[-1][0] == "error" and "重复" in frames[-1][1]["text"]
+        assert (await client.get(url)).json()["practice"] is None
+
+
 async def test_loopback_provider_only_fills_an_exhausted_pool_and_invalid_json_cannot_score(
     database_url,
 ):

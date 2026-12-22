@@ -33,7 +33,9 @@ from .quiz import (
     VariantQuestion,
     candidate_variants,
     metadata,
+    read_history,
     read_session,
+    unseen_variants,
 )
 from .vault import search_terms
 from .workflow import generation
@@ -335,7 +337,8 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
                 candidates = candidate_variants(
                     [candidate], space_id, state.review, parents=[parent]
                 )
-                raw = next((q for q in candidates if q["topic"] == question.topic), None)
+                history = await read_history(db, space_id)
+                raw = next(unseen_variants(candidates, history, session), None)
                 if not raw:
                     raise HTTPException(409, "待补题，题目重复或选项无效。")
                 raw["verification_status"] = status
