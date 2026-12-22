@@ -282,3 +282,45 @@ test('cancel a slow answer from the keyboard and revoke consent without losing l
   await page.getByRole('button', { name: '查原文' }).click()
   await expect(page.getByRole('region', { name: '资料原文证据' })).toContainText('空位判定需要核对约定。')
 })
+
+test('generate a practice-only variant from a personal card, pause and resume with the same pick', async ({
+  page,
+  request,
+  space,
+}, info) => {
+  await request.post('/api/spaces/' + space + '/documents', {
+    data: { name: '个人笔记', text: '循环队列\n取模运算保证下标不越界。\n\n下一页的讲义' },
+  })
+  await page.goto('/?space=' + space)
+  const generate = page.getByRole('button', { name: '生成本页变式' })
+  await expect(generate).toBeVisible()
+  await generate.press('Enter')
+  const review = page.getByRole('region', { name: '外发预览' })
+  await expect(review).toContainText('生成变式')
+  await expect(review).toContainText('个人笔记 · 第 1 页')
+  await expect(review).toContainText('取模运算保证下标不越界。')
+  await expect(review).not.toContainText('下一页的讲义')
+  await review.getByRole('button', { name: '授权并发送' }).press('Enter')
+  await expect(page.getByRole('button', { name: '取消生成' })).toBeVisible()
+  const card = page.getByRole('region', { name: '变式练习' })
+  await expect(card).toContainText('根据原文，以下哪项与资料一致？', { timeout: 9000 })
+  await expect(card).toContainText('待核验 · 仅供练习')
+  await expect(card).not.toContainText('参考答案')
+  await card.getByRole('button', { name: '提示 1' }).press('Enter')
+  await expect(card).toContainText('第 1 步')
+  await card.getByRole('radio').first().press('Space')
+  await expect(card).toContainText('已保存')
+  await card.getByRole('button', { name: '返回资料' }).press('Enter')
+  await page.getByRole('button', { name: '继续本页练习' }).press('Enter')
+  await expect(card.getByRole('radio').first()).toBeChecked()
+  await expect(card).toContainText('第 1 步')
+  await page.reload()
+  await expect(card.getByRole('radio').first()).toBeChecked()
+  await card.getByRole('button', { name: '提交这题' }).press('Enter')
+  await expect(card).toContainText('参考答案 A')
+  await expect(card).not.toContainText(/标准答案|复测通过|暂时掌握/)
+  await card.getByRole('button', { name: '回到原文' }).press('Enter')
+  await expect(card.locator('mark')).toContainText('取模运算保证下标不越界。')
+  expect(await page.getByRole('main').evaluate((main) => main.scrollWidth <= main.clientWidth)).toBe(true)
+  await page.screenshot({ path: info.outputPath('personal-variant.png') })
+})

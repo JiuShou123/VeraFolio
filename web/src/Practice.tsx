@@ -101,6 +101,7 @@ export function Practice({ card, space, study, pending }: PracticeProps & { card
           )}
           {feedback.citation && <Reading citation={feedback.citation} />}
           {!space.sprint &&
+            !space.reading_only &&
             !mastered &&
             !skipped &&
             (!available.includes(topic) ? (
@@ -190,9 +191,9 @@ export function Practice({ card, space, study, pending }: PracticeProps & { card
           {remaining?.[0]?.topic === next ? '继续' : '换一个'}
         </button>
       )}
-      {result && !space.sprint && (
+      {(result || space.reading_only) && !space.sprint && (
         <button disabled={pending} onClick={() => study({ pause_practice: practice_token })}>
-          回到逐题回顾
+          {space.reading_only ? '返回资料' : '回到逐题回顾'}
         </button>
       )}
     </section>
