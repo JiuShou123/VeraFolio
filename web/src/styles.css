@@ -1503,7 +1503,7 @@
   }
 
   .om-ledger-summary h3,
-  .om-practice-queue h3 {
+  .om-sprint-deferred {
     margin: 4px 0 0;
     font-size: 12.5px;
     font-weight: 600;
