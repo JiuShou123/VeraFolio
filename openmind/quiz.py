@@ -95,9 +95,18 @@ disputes = Table(
 )
 
 
-class Dispute(BaseModel, extra="forbid"):
+class QuizItem(BaseModel, extra="forbid"):
     batch_token: UUID
     question_id: str = Field(min_length=1, max_length=128, pattern=r"^[^\x00]+$")
+
+
+class Doubt(QuizItem):
+    doubt: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500, pattern=r"^[^\x00]+$")
+    ]
+
+
+class Dispute(QuizItem):
     disputed: StrictBool
     corrected_answer: Literal["A", "B", "C", "D"] | None = None
 
@@ -201,6 +210,7 @@ class PreviousAttempt(BaseModel):
 
 class BatchResult(BaseModel):
     attempts: list[Attempt]
+    doubts: dict[str, list[str]]
     summary: Replay
     feedback: list[Feedback | None]
     diagram: QueueDiagram | None
@@ -390,6 +400,10 @@ async def record_dispute(db, state, action: Dispute):
     raise HTTPException(409, "请先选择本空间已判分的作答")
 
 
+def _doubts(questions):
+    return {q["id"]: q["doubts"] for q in questions if q.get("doubts")}
+
+
 def batch_result(history: list[Attempt], row, review: Review, session) -> BatchResult | None:
     current = [a for a in history if a.batch_token == row.batch_token]
     if current:
@@ -406,6 +420,7 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
             diagram = TAIL_DIAGRAM if conflict and conflict.active == "tail" else DIAGRAM
         return BatchResult(
             attempts=current,
+            doubts=_doubts(row.questions),
             summary=replay(
                 history,
                 row.batch_token,
@@ -530,6 +545,22 @@ async def save_draft(db, space_id: UUID, draft: DraftSubmission) -> DraftSubmiss
     return draft.model_copy(update={"revision": row.revision + 1})
 
 
+async def quiz_help(db, state, action: Doubt):
+    if not state.draft or action.batch_token != state.draft.batch_token:
+        raise HTTPException(409, "请返回当前未交卷的测验")
+    row = await locked_draft(db, state.id, state.draft)
+    question = next((q for q in row.questions if q["id"] == action.question_id), None)
+    if question is None:
+        raise HTTPException(409, "本轮测验没有这道题")
+    doubts = question.setdefault("doubts", [])
+    if action.doubt in doubts:
+        return
+    doubts.append(action.doubt)
+    await db.execute(
+        update(drafts).where(drafts.c.space_id == state.id).values(questions=row.questions)
+    )
+
+
 async def pending_quiz(db, space_id: UUID) -> bool:
     submitted = select(batches.c.id).where(
         batches.c.space_id == space_id, batches.c.batch_token == drafts.c.batch_token
@@ -549,6 +580,7 @@ async def current_quiz(db, space_id: UUID, review: Review):
     result = batch_result(await read_history(db, space_id), row, review, session)
     return {
         "result": result,
+        "doubts": _doubts(row.questions) if result is None else {},
         "draft": DraftSubmission(
             batch_token=row.batch_token, sheet=row.sheet, revision=row.revision
         )

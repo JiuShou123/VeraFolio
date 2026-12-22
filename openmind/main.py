@@ -55,12 +55,14 @@ from .quiz import (
     BatchResult,
     ConfirmBatch,
     Dispute,
+    Doubt,
     DraftSubmission,
     Review,
     VariantQuestion,
     current_quiz,
     metadata,
     pending_quiz,
+    quiz_help,
     read_review,
     read_session,
     record_dispute,
@@ -170,6 +172,7 @@ class Workbench(SpaceSummary):
     diagram: QueueDiagram | None = None
     questions: list[Question] = []
     quiz_pending: bool
+    doubts: dict[str, list[str]] = {}
     draft: DraftSubmission | None = None
     result: BatchResult | None = None
     practice: PracticeCard | None = None
@@ -387,6 +390,7 @@ def create_app(
         | RestartBatch
         | ChooseConvention
         | PracticeAction
+        | Doubt
         | Dispute,
     ) -> Workbench:
         async with engine.begin() as db:
@@ -408,6 +412,9 @@ def create_app(
                 return await workbench(db, space)
             if state.sprint:
                 raise HTTPException(409, "请先退出冲刺，原进度会保留")
+            if isinstance(action, Doubt):
+                await quiz_help(db, state, action)
+                return await workbench(db, space)
             if isinstance(action, ChooseConvention):
                 if state.draft:
                     raise HTTPException(409, "请先交卷或回到讲解核对约定")
