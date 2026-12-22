@@ -254,8 +254,8 @@ function Chapter({
 }) {
   const navigate = route.useNavigate()
   const isDesktop = useIsDesktop()
-  const [sourceRefresh, setSourceRefresh] = useState<'pending' | 'failed'>()
-  async function refreshSources(document?: string, excluded?: number[]) {
+  const [sourceRefresh, setSourceRefresh] = useState<'pending' | 'history' | 'materials'>()
+  async function refreshWorkspace(change: 'history' | 'materials', document?: string, excluded?: number[]) {
     // A failed refetch keeps React Query's previous data, including withdrawn passages.
     setSourceRefresh('pending')
     try {
@@ -268,7 +268,8 @@ function Chapter({
         await retainQuestions(space.id, quiz.batch_token, { ...quiz, pages }).catch(() => {})
       }
       await Promise.all([
-        client.invalidateQueries({ queryKey: ['documents', space.id] }, { throwOnError: true }),
+        change === 'materials' &&
+          client.invalidateQueries({ queryKey: ['documents', space.id] }, { throwOnError: true }),
         client.invalidateQueries({ queryKey: ['space', space.id] }, { throwOnError: true }),
       ])
       const refreshed = client.getQueryData<Workbench>(['space', space.id])
@@ -276,7 +277,7 @@ function Chapter({
         await retainQuestions(space.id, quiz.batch_token, refreshed.paused_quiz).catch(() => {})
       setSourceRefresh(undefined)
     } catch {
-      setSourceRefresh('failed')
+      setSourceRefresh(change)
     }
   }
   const { position, cards, questions } = space
@@ -1100,11 +1101,11 @@ function Chapter({
         {(sourceRefresh || offlineError || error) && (
           <div className="om-workspace-alerts">
             {sourceRefresh === 'pending' ? (
-              <p role="status" className="om-offline-alert">正在刷新学习资料…</p>
-            ) : sourceRefresh === 'failed' ? (
+              <p role="status" className="om-offline-alert">正在刷新学习内容…</p>
+            ) : sourceRefresh ? (
               <div role="alert" className="om-offline-alert">
-                资料已变更，暂时无法刷新学习内容。
-                <button onClick={() => refreshSources()}>重试刷新</button>
+                {sourceRefresh === 'history' ? '学习记录已删除' : '资料已变更'}，暂时无法刷新学习内容。
+                <button onClick={() => refreshWorkspace(sourceRefresh)}>重试刷新</button>
               </div>
             ) : offlineError && (
               <p role="alert" className="om-offline-alert">
@@ -1122,7 +1123,7 @@ function Chapter({
         <aside id="om-pane-left" className="om-pane-left" aria-label="资料与目录">
           {showSources ? (
             <section className="om-pane-section">
-              <Materials workbench={space} refresh={refreshSources} />
+              <Materials workbench={space} refresh={(doc, pages) => refreshWorkspace('materials', doc, pages)} />
             </section>
           ) : (
             <section className="om-pane-section">
@@ -1218,7 +1219,7 @@ function Chapter({
               type="学习记录"
               name={space.subject + ' · ' + space.chapter}
               path={'/' + space.id + '/history'}
-              onRemoved={refreshSources}
+              onRemoved={() => refreshWorkspace('history')}
             />
             <Remove
               type="空间"
