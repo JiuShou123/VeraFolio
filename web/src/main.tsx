@@ -444,7 +444,11 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
                   </tbody>
                 </table>
               ) : (
-                card.formula && <div className="formula">{card.formula}</div>
+                card.formula && (
+                  <section className="formula" aria-label="公式" tabIndex={0}>
+                    {card.formula}
+                  </section>
+                )
               )}
               {card.citation && (
                 <Reading

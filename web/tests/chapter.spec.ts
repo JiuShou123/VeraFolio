@@ -166,3 +166,43 @@ test('advance through the chapter and confirm before the first question appears'
     await expect(heading).toContainText(title)
   }
 })
+
+test('wide math scrolls in place and long definitions wrap above quiz controls', async ({ page }, info) => {
+  const equation = 'S = ' + Array.from({ length: 24 }, (_, i) => '(a' + i + ' + b' + i + ')').join(' × ')
+  const definition = 'interdisciplinary'.repeat(9) + ' · 涉及多门学科的，跨学科的'
+  await page.route('**/api/spaces/*', async (route) => {
+    const response = await route.fetch()
+    const space = await response.json()
+    if (space.cards.length) {
+      space.cards[0].comparison = null
+      space.cards[0].formula = equation
+    } else if (space.questions.length) {
+      space.questions[0].prompt = '请选择对应的英文义项。'.repeat(5)
+      space.questions[0].options[0] = definition
+    }
+    await route.fulfill({ response, json: space })
+  })
+  await page.goto('/')
+  const formula = page.getByRole('region', { name: '公式' })
+  await expect(formula).toHaveText(equation)
+  await formula.press('ArrowRight')
+  await expect.poll(() => formula.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0)
+  await checkFlow(page)
+  const next = page.getByRole('button', { name: '下一张' })
+  const box = (await formula.boundingBox())!
+  expect(box.y + box.height).toBeLessThan((await next.boundingBox())!.y)
+  await page.screenshot({ path: info.outputPath('wide-formula.png') })
+  await page.getByRole('button', { name: '直接测' }).click()
+  const group = page.getByRole('group', { name: /^1\./ })
+  const option = group.getByText(definition, { exact: false })
+  await option.click()
+  await expect(group.getByRole('radio').first()).toBeChecked()
+  await expect(group.getByText('已选 A')).toBeVisible()
+  await checkFlow(page)
+  expect(await option.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+  const bounds = (await option.boundingBox())!
+  expect(bounds.y + bounds.height).toBeLessThan((await group.getByRole('button').first().boundingBox())!.y)
+  await page.screenshot({ path: info.outputPath('long-option.png') })
+  await page.getByRole('button', { name: '回到讲解' }).click()
+  await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
+})
