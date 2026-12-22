@@ -113,3 +113,113 @@ async def test_t02_all_five_questions_stay_sealed_until_confirmation(client, cha
     assert result["doubts"] == doubts
     assert [a["choice"] for a in result["attempts"]] == ["A", "B", None, None, "D"]
     assert [a["answer"] for a in result["feedback"]] == ["A", "B", "D", "C", "B"]
+
+
+@pytest.fixture
+async def graded(client, chapter):
+    quiz = (await client.patch(chapter, json={"study_mode": "direct_test"})).json()
+    batch = {**quiz["draft"], "sheet": "A，B?，?，跳，D", "confirm_submission": True}
+    result = await client.post(chapter + "/submissions", json=batch)
+    assert result.status_code == 200
+    return batch, result.json()
+
+
+async def test_t03_repeated_confirmation_produces_one_round_and_three_weak_topics(
+    client, chapter, graded
+):
+    batch, result = graded
+    assert (await client.post(chapter + "/submissions", json=batch)).json() == result
+    assert (await client.get(chapter)).json()["result"] == result
+    assert result["previous"] == result["retests"] == []
+    assert {a["batch_token"] for a in result["attempts"]} == {batch["batch_token"]}
+    assert [a["correct"] for a in result["attempts"]] == [True, True, None, None, False]
+    summary = result["summary"]
+    assert summary["counts"] == {"right": 2, "wrong": 1, "unknown": 1, "self_skipped": 1}
+    assert summary["queue"] == ["循环队列判满", "循环队列长度", "循环队列判空"]
+    assert summary["mastery"] == {
+        "栈的先进后出": "verified_once",
+        "循环队列判空": "needs_verification",
+        "循环队列判满": "needs_remediation",
+        "共享栈": "unverified",
+        "循环队列长度": "needs_remediation",
+    }
+    assert "(1 − 6 + 8) mod 8 = 3" in result["feedback"][4]["explanation"]
+    assert result["diagram"]["path"] == [6, 7, 0]
+
+
+async def test_t04_six_new_variants_separate_aided_and_independent_retests(client, chapter, graded):
+    batch, original = graded
+    variants = [
+        ("循环队列长度", "queue-length-rear", "C", "2"),
+        ("循环队列长度", "queue-length-front", "A", "10"),
+        ("循环队列判满", "queue-full-rear", "B", "7"),
+        ("循环队列判满", "queue-full-push", "D", "2"),
+        ("循环队列判空", "queue-empty-pop", "C", "3"),
+        ("循环队列判空", "queue-empty-wrap", "B", "0"),
+    ]
+    for topic, question_id, letter, value in variants:
+        start = {"round_token": batch["batch_token"], "practice": topic}
+        card = (await client.patch(chapter, json=start)).json()["practice"]
+        assert card["id"] == question_id and card["verification_status"] == "curated"
+        assert card["feedback"] is None and card["hints"] == []
+        assert card["options"]["ABCD".index(letter)] == value
+        token = {"practice_token": card["batch_token"]}
+        if question_id == "queue-length-rear":
+            for step in [1, 2]:
+                hinted = await client.patch(chapter, json={**token, "hint": step})
+                assert hinted.json()["practice"]["hints"] == [
+                    "先在环上找出起点和移动方向。",
+                    "从 8 出发，走两格后回到 0，还要再走两格。",
+                ][:step]
+        done = (await client.patch(chapter, json={**token, "response": letter})).json()
+        assert done["practice"]["attempt"]["correct"] is True
+        result = done["result"]
+        assert result["attempts"] == original["attempts"]
+    assert [r["attempt"]["hints_used"] for r in result["retests"]] == [2, 0, 0, 0, 0, 0]
+    summary = result["summary"]
+    assert summary["retest"] == {
+        "total": 3, "passed": 2, "assisted": 1, "missing": 0,
+        "failed": 0, "abandoned": 0, "not_started": 0,
+    }
+    assert summary["mastery"]["循环队列长度"] == "verified_once"
+    assert summary["mastery"]["循环队列判空"] == summary["mastery"]["循环队列判满"] == "provisionally_mastered"
+    assert [a["question_id"] for a in summary["evidence"]["循环队列长度"]] == ["queue-length-front"]
+
+
+async def test_t05_suspend_exactly_the_three_rear_topics_then_replay_and_dispute(client, chapter):
+    for name, text in [
+        ("样例甲", "栈与队列\n队长计算结果为 3，rear 指向下一写入位。"),
+        ("样例乙", "栈与队列\nrear 指向队尾元素。队长计算结果为 4。"),
+    ]:
+        source = await client.post(chapter + "/documents", json={"name": name, "text": text})
+        assert source.status_code == 201
+    quiz = (await client.patch(chapter, json={"study_mode": "direct_test"})).json()
+    assert quiz["conflict"] is None
+    paused = (await client.patch(chapter, json={"study_mode": "learn_then_test"})).json()
+    assert paused["conflict"]["active"] is None and "队长计算结果" not in str(paused)
+    assert paused["conflict"]["next_slot"]["passage"] == "rear 指向下一写入位。"
+    assert paused["conflict"]["tail"]["passage"] == "rear 指向队尾元素。"
+    await client.patch(chapter, json={"study_mode": "direct_test"})
+    batch = {**quiz["draft"], "sheet": "A,D,B,B,C", "confirm_submission": True}
+    raw = (await client.post(chapter + "/submissions", json=batch)).json()
+    assert [a["correct"] for a in raw["attempts"]] == [True, None, None, False, None]
+    assert [i for i, f in enumerate(raw["feedback"], 1) if f is None] == [2, 3, 5]
+    assert raw["summary"]["mastery"] == {
+        "栈的先进后出": "verified_once",
+        "循环队列判空": "conflict_suspended",
+        "循环队列判满": "conflict_suspended",
+        "共享栈": "needs_remediation",
+        "循环队列长度": "conflict_suspended",
+    }
+    resolved = (await client.patch(chapter, json={"active_convention": "tail"})).json()["result"]
+    assert resolved["attempts"] == raw["attempts"]
+    assert [f["answer"] for f in resolved["feedback"]] == ["A", "D", "B", "C", "C"]
+    assert resolved["summary"]["counts"] == {"right": 4, "wrong": 1}
+    for i in (0, 3):
+        assert resolved["feedback"][i] == raw["feedback"][i]
+    item = {"batch_token": batch["batch_token"], "question_id": "queue-length"}
+    held = (await client.patch(chapter, json={**item, "disputed": True})).json()["result"]
+    assert held["summary"]["counts"] == {"right": 3, "wrong": 1}
+    assert held["attempts"] == raw["attempts"]
+    restored = await client.patch(chapter, json={**item, "disputed": False})
+    assert restored.json()["result"] == resolved

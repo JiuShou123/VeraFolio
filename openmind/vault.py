@@ -141,6 +141,11 @@ class ConventionConflict(BaseModel):
     next_slot: Citation
     active: Rear | None = None
 
+    def limit_to_definitions(self):
+        for source in (self.tail, self.next_slot):
+            definition = _REAR.search(source.passage)
+            source.page_text = source.passage = definition[0].strip() if definition else ""
+
 
 _REAR = re.compile(
     r"(?<![a-z])rear\s*(?:指针\s*)?(?:指向|表示|指的是|为|[:：→])\s*"
