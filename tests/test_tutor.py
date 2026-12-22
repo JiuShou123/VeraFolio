@@ -246,3 +246,32 @@ async def test_personal_page_generates_private_practice_with_hints_and_its_own_c
         assert result["feedback"]["citation"] == preview.json()["passages"][0]
         assert result["feedback"]["answer"] == "A"
         assert (await client.get(url)).json()["practice"] == result
+
+
+async def generate(client, url, topic):
+    preview = await client.post(url + "/tutor/preview", json={"topic": topic})
+    assert preview.status_code == 200, preview.text
+    body = {"token": preview.json()["token"], "confirm": True}
+    return events(await client.post(url + "/tutor/stream", json=body))
+
+
+async def test_pending_page_practice_cannot_be_overwritten_or_swapped_across_documents(database_url):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
+        url, _ = await notes(client)
+        await client.post(url + "/documents", json={"name": "笔记", "text": "数列\n等差数列"})
+        topic = (await client.get(url)).json()["cards"][1]["topic"]
+        await client.patch(url, json={"position": 1})
+        await generate(client, url, topic)
+        card = (await client.get(url)).json()["practice"]
+        token = {"practice_token": card["batch_token"]}
+        await client.patch(url, json={**token, "selection": "D"})
+        resume = {"practice": topic, "round_token": card["round_token"]}
+        pause = await client.patch(url, json={"pause_practice": token["practice_token"]})
+        assert pause.json()["position"] == 1 and not pause.json()["practice"]
+        assert pause.json()["candidate_topics"] == [topic]
+        assert (await client.post(url + "/tutor/preview", json={"topic": topic})).status_code == 409
+        await client.patch(url, json={"position": 0})
+        assert (await client.patch(url, json=resume)).status_code == 409
+        await client.patch(url, json={"position": 1})
+        restored = (await client.patch(url, json=resume)).json()["practice"]
+        assert restored == {**card, "sheet": "D"}

@@ -103,7 +103,11 @@ async def reading_overlay(db, space_id, cards, review):
         saved = session["cards"].get(page_key(cards[position])) if cards else None
         state = {"position": position}
         if saved:
-            state["practice"] = PracticeCard.restore(saved, review, cards[position]["topic"])
+            topic = cards[position]["topic"]
+            if not saved["attempt"]:
+                state["candidate_topics"] = [topic]
+            if not saved.get("paused"):
+                state["practice"] = PracticeCard.restore(saved, review, topic)
         return state
     available = {page_key(card): card for card in cards}
     current = [available[i["topic"]] for i in plan["covered"] if i["topic"] in available]
@@ -259,7 +263,7 @@ async def save_practice(db, state, data, card, raw):
 
 
 async def practice(db, state, action, verify_variant):
-    if state.reading_only and not state.practice and not isinstance(action, (StartSprint, EndSprint)):
+    if state.reading_only and not state.practice and not isinstance(action, (StartSprint, EndSprint, OpenPractice)):
         raise HTTPException(409, "当前空间没有练习题")
     if not (
         state.result
@@ -287,7 +291,10 @@ async def practice(db, state, action, verify_variant):
     if isinstance(action, PausePractice):
         if state.sprint or not card or action.pause_practice != card.batch_token:
             raise HTTPException(409, "当前练习已切换")
-        data["topic"] = None
+        if state.reading_only:
+            data["cards"][data["topic"]]["paused"] = True
+        else:
+            data["topic"] = None
         await save_session(db, state.id, data)
         return
     if isinstance(action, EndSprint):
@@ -337,6 +344,13 @@ async def practice(db, state, action, verify_variant):
     if isinstance(action, OpenPractice):
         if token != action.round_token:
             raise HTTPException(409, "测验已切换，请刷新")
+        if state.reading_only:
+            if state.sprint or action.practice not in state.candidate_topics:
+                raise HTTPException(409, "当前资料没有待完成的练习。")
+            key = page_key(state.cards[state.position])
+            cards[key].pop("paused", None)
+            await save_session(db, state.id, data)
+            return
         if action.practice not in eligible:
             raise HTTPException(409, "该考点不在本轮补弱队列中")
         saved = cards.get(action.practice)

@@ -161,7 +161,7 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
     async def variant_parent(db, state, question):
         if state.reading_only and state.cards and not state.sprint:
             card = state.cards[state.position]
-            if card["topic"] == question.topic and not (state.practice and not state.practice.attempt):
+            if card["topic"] == question.topic and not state.candidate_topics:
                 return dict(id=page_key(card), topic=card["topic"], citation=jsonable_encoder(card["citation"]))
         raise HTTPException(409, "请先完成当前练习或选择范围内的资料。")
 
