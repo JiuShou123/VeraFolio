@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 import uvicorn
 
-from conftest import workbench_client
+from conftest import events, workbench_client
 from httpx import AsyncClient, MockTransport, Response
 
 from openmind.main import create_app
@@ -52,14 +52,6 @@ async def test_preview_only_includes_live_in_scope_passages_before_consent(datab
         assert [p["passage"] for p in data["passages"]] == ["指数极限趋于零"]
         state = (await client.get(url)).json()
         assert state["tutor_available"] and not state["outbound_consent"]
-
-
-def events(response):
-    return [
-        (lines[0][7:], json.loads(lines[1][6:]))
-        for frame in response.text.strip().split("\n\n")
-        if (lines := frame.splitlines()) and lines[0].startswith("event: ")
-    ]
 
 
 async def test_explicit_space_consent_streams_a_grounded_answer_and_can_be_revoked(database_url):

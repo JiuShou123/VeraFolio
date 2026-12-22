@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from contextlib import asynccontextmanager
 from uuid import uuid4
@@ -34,6 +35,16 @@ def database_url():
 async def client(database_url):
     async with workbench_client(database_url, sandbox=LocalDeterministicSandboxAdapter()) as http:
         yield http
+
+
+def events(response):
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    return [
+        (lines[0][7:], json.loads(lines[1][6:]))
+        for frame in response.text.strip().split("\n\n")
+        if (lines := frame.splitlines()) and lines[0].startswith("event: ")
+    ]
 
 
 @asynccontextmanager
