@@ -32,7 +32,7 @@ import {
 import { Materials, QuestionEntry, Remove } from './Materials'
 import { CitedPage, Reading } from './Reading'
 import { Quiz } from './Quiz'
-import { masteryBadgeClass, masteryLabels, ResultsLedger, ResultsReview } from './Results'
+import { masteryBadgeClass, masteryLabels, PersonalHistory, ResultsLedger, ResultsReview } from './Results'
 import { Practice } from './Practice'
 import { Sprint, SprintClock } from './Sprint'
 import { Queue } from './Queue'
@@ -801,6 +801,9 @@ function Chapter({
               </>
             )}
           </article>
+        )}
+        {showReading && !space.quiz_pending && (
+          <PersonalHistory space={space} pending={isPending} study={mutate} />
         )}
         {showTutor && (
           <div className="om-card">

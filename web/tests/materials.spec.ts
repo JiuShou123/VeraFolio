@@ -141,6 +141,49 @@ test('confirm personal questions from the current page and grade a mixed answer 
   await expect(summary).toContainText('答对 2 · 答错 0')
 })
 
+test('personal practice remains open to review and dispute after returning to the reading card', async ({
+  page, request, space,
+}) => {
+  const path = '/api/spaces/' + space
+  const { id } = await (await request.post(path + '/documents', {
+    data: { name: '课堂记录', text: '循环队列\n判空' },
+  })).json()
+  const prompt = '预留一格时，front 等于 rear 表示队空。'
+  const posted = await request.post(path + '/questions', {
+    data: {
+      document_id: id, page: 1, topic: '判空', prompt, options: ['√', '×'], answer: '√', confirm: true,
+    },
+  })
+  expect(posted.status()).toBe(201)
+  await page.goto('/?space=' + space)
+  await page.getByRole('button', { name: '逐题练', exact: true }).click()
+  const practice = page.getByRole('region', { name: '变式练习' })
+  await expect(practice).toContainText('个人题库 · 已确认')
+  await practice.getByRole('radio', { name: '×', exact: true }).check()
+  await practice.getByRole('button', { name: '不确定' }).click()
+  await expect(practice).toContainText('已选 ×?')
+  await practice.getByRole('button', { name: '提交这题' }).click()
+  await expect(practice).toContainText('答错')
+  await expect(practice).not.toContainText('已看解析')
+  await page.getByRole('button', { name: '先学后测', exact: true }).click()
+  const expand = page.getByText('查看个人作答记录', { exact: true })
+  await expand.click()
+  const history = page.getByRole('region', { name: '个人作答记录' })
+  await expect(history).toContainText(prompt)
+  await expect(history).toContainText('待补')
+  await history.getByRole('button', { name: '提出异议' }).click()
+  await expect(history).toContainText('异议处理中')
+  await page.reload()
+  await expand.press('Enter')
+  await history.getByRole('button', { name: '撤回异议' }).press('Enter')
+  await expect(history).toContainText('答错')
+  await history.getByRole('button', { name: '提出异议' }).click()
+  await history.getByLabel('更正答案').selectOption('×')
+  await history.getByRole('button', { name: '确认更正' }).click()
+  await expect(history).toContainText('答对但不确定')
+  await expect(history).toContainText('待独立验证')
+})
+
 test('paste a personal chapter, edit its topics and save exclusions in this space', async ({
   page,
   space,

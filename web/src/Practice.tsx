@@ -1,7 +1,7 @@
 import { useIsMutating } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { AttemptGrade } from './AttemptGrade'
-import type { Action, Attempt, Workbench, PracticeCard, VariantOrigin } from './api'
+import { choiceKeys, type Action, type Attempt, type Workbench, type PracticeCard, type VariantOrigin } from './api'
 import { Reading } from './Reading'
 import { SyncStatus } from './Privacy'
 import { practiceSelection } from './storage'
@@ -9,6 +9,7 @@ import { Tutor } from './Tutor'
 
 export function variantLabel(origin: VariantOrigin, status: Attempt['verification_status']) {
   if (origin.provenance === 'curated') return '自编变式 · 已核验'
+  if (origin.provenance === 'imported') return '个人题库 · 已确认'
   const source = origin.sample ? 'AI 生成样例' : 'AI 生成变式'
   return source + (status === 'rule_verified' ? ' · 规则已核验' : ' · 待核验 · 仅供练习')
 }
@@ -59,7 +60,8 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
     study({ practice_token, selection })
   }
   const { result } = space
-  const state = result?.summary.mastery[topic]
+  const state = (result?.summary ?? space.personal_summary)?.mastery[topic]
+  const readingMaterials = space.material_space && (space.reading_only || space.cards.length > 0)
   const mastered = state === 'provisionally_mastered'
   const reference = card.verification_status === 'unverified'
   const available = space.recommendations.map((item) => item.topic)
@@ -90,7 +92,9 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
           {!reference && !feedback.disputed && (
             <div role="status">
               <strong>
-                {attempt.solution_viewed
+                {card.provenance === 'imported'
+                  ? '录入时已知答案，本题不计入独立正确记录。'
+                  : attempt.solution_viewed
                   ? '已看解析'
                   : skipped
                     ? '本轮跳过'
@@ -118,7 +122,7 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
           )}
           {feedback.citation && <Reading citation={feedback.citation} />}
           {!space.sprint &&
-            !space.reading_only &&
+            !readingMaterials &&
             !mastered &&
             !skipped &&
             !result?.summary.skipped.includes(topic) &&
@@ -139,7 +143,7 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
           <fieldset className="question" disabled={pending}>
             <legend>{card.prompt}</legend>
             {card.options.map((option, i) => {
-              const key = 'ABCD'[i]
+              const key = choiceKeys(card.options)[i]
               return (
                 <label key={option}>
                   <input
@@ -148,13 +152,13 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
                     checked={sheet.startsWith(key)}
                     onChange={() => pick(key)}
                   />
-                  {key} · {option}
+                  {key === option ? key : key + ' · ' + option}
                 </label>
               )
             })}
             <div className="answer-flags">
               <button
-                disabled={!/^[ABCD]/.test(sheet)}
+                disabled={!sheet || !choiceKeys(card.options).includes(sheet[0])}
                 aria-pressed={uncertain}
                 onClick={() => pick(uncertain ? sheet[0] : sheet + '?')}
               >
@@ -212,9 +216,9 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
           {remaining?.[0]?.topic === next ? '继续' : '换一个'}
         </button>
       )}
-      {(result || space.reading_only) && !space.sprint && (
+      {(result || readingMaterials) && !space.sprint && (
         <button disabled={pending} onClick={() => study({ pause_practice: practice_token })}>
-          {space.reading_only ? '返回资料' : '回到逐题回顾'}
+          {readingMaterials ? '返回资料' : '回到逐题回顾'}
         </button>
       )}
     </section>

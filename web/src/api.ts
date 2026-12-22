@@ -148,6 +148,8 @@ export type Workbench = Space & {
   questions: Question[]
   draft: DraftSubmission | null
   result: BatchResult | null
+  personal_history: BatchResult['retests']
+  personal_summary: BatchResult['summary'] | null
   practice: PracticeCard | null
   recommendations: SprintItem[]
   pending_retests: string[]

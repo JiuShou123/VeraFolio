@@ -201,6 +201,28 @@ function HistoryRecord({
   )
 }
 
+export function PersonalHistory({ space, pending, study }: Omit<RecordProps, 'paused'> & { space: Workbench }) {
+  if (!space.personal_history?.length || !space.personal_summary) return null
+  const { mastery } = space.personal_summary
+  return (
+    <details className="om-card">
+      <summary>查看个人作答记录</summary>
+      <section aria-label="个人作答记录">
+        {space.personal_history.map(record => {
+          const { batch_token, question_id, topic } = record.attempt
+          const state = mastery[topic]
+          return (
+            <div className="review" key={batch_token + question_id}>
+              <h2>{topic} <span className={masteryBadgeClass(state)}>{masteryLabels[state]}</span></h2>
+              <HistoryRecord record={record} pending={pending} study={study} paused="待核对约定" />
+            </div>
+          )
+        })}
+      </section>
+    </details>
+  )
+}
+
 export function ResultsReview({
   space,
   result,
