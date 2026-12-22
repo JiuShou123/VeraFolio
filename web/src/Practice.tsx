@@ -50,7 +50,7 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
     if (attempt) return
     practiceSelection(space.id, practice_token)
       .then((local) => {
-        if (local) setSelection((current) => current ?? { sheet: local, local: true })
+        if (local) setSelection((current) => current ?? local)
       })
       .catch(() => {})
   }, [space.id, practice_token, attempt])

@@ -94,12 +94,12 @@ export function localReview(id: string, value?: Workbench | null) {
 export async function practiceSelection(id: string, batch: string, value?: string | null) {
   const key = memoryKey(id, batch)
   const local = unsaved.get(key)
-  if (value === undefined && typeof local === 'string') return local
+  if (value === undefined && typeof local === 'string') return { sheet: local, local: false }
   if (value === null) unsaved.delete(key)
   else if (value !== undefined) unsaved.set(key, value)
   const result = await draft([server, id, batch], value)
   if (value !== undefined && unsaved.get(key) === value) unsaved.delete(key)
-  return result
+  if (value === undefined && result) return { sheet: result, local: true }
 }
 
 export function removeDrafts(matches: (id: string) => boolean) {
