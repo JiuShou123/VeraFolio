@@ -155,6 +155,7 @@ async function send(path: string, method: string, body?: object, signal?: AbortS
     body: body instanceof FormData ? body : JSON.stringify(body),
   })
   if (!response.ok) {
+    if (response.status >= 500 && path.endsWith('/draft')) throw new Error('服务暂时不可用，请稍后重试。')
     const detail = (await response.json().catch(() => null))?.detail
     if (typeof detail === 'string') throw new Error(detail)
     throw new Error(response.status === 422 ? '请检查填写内容。' : '无法打开学习空间，请检查连接后重试。')
