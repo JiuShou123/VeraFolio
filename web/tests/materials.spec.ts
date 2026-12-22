@@ -182,6 +182,16 @@ test('personal practice remains open to review and dispute after returning to th
   await history.getByRole('button', { name: '确认更正' }).click()
   await expect(history).toContainText('答对但不确定')
   await expect(history).toContainText('待独立验证')
+  await openPane(page, '资料与目录')
+  await page.route(path, route => route.fulfill({ status: 503 }), { times: 1 })
+  await page.getByRole('button', { name: '删除学习记录', exact: true }).click()
+  await page.getByRole('button', { name: '永久删除学习记录' }).click()
+  await expect(page.getByText('已删除本空间的学习记录。')).toBeVisible()
+  await expect(page.getByText(prompt, { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: '重试刷新' }).click()
+  await openPane(page, '学习主区')
+  await expect(page.getByRole('article')).toContainText('循环队列')
+  await expect(expand).toHaveCount(0)
 })
 
 test('paste a personal chapter, edit its topics and save exclusions in this space', async ({

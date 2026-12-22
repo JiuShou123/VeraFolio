@@ -1218,10 +1218,7 @@ function Chapter({
               type="学习记录"
               name={space.subject + ' · ' + space.chapter}
               path={'/' + space.id + '/history'}
-              onRemoved={async () => {
-                await localReview(space.id, null).catch(() => {})
-                await client.invalidateQueries({ queryKey: ['space', space.id] })
-              }}
+              onRemoved={refreshSources}
             />
             <Remove
               type="空间"
