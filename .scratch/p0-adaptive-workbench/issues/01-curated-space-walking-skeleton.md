@@ -4,13 +4,13 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] First visit offers direct entry into the curated 408 "Stack & Queue" **Space** within two actions (`R01`).
-- [ ] Creating or switching to a second **Space** keeps active **Scope**, chapters, and reading position strictly isolated (`R01`, `T01`).
-- [ ] Active **Scope** (subject, chapter, four-subcourse 408 coverage summary, **StudyMode**) remains continuously visible (`R01`).
-- [ ] In *learn_then_test* **StudyMode**, quiz prompts are withheld until the student confirms chapter walkthrough completion, while *direct_test* opens assessment immediately (`R04`).
-- [ ] Clicking *"how did this step come about?"* on a walkthrough card expands only that step in place and collapses back to the original card position without repeating the chapter (`R03`).
-- [ ] Clicking a **Citation** trigger expands the supporting textbook page and passage inline and restores focus when closed (`4.1`).
-- [ ] The circular-queue diagram displays slots `0..7`, `front = 6`, `rear = 1`, supports single-step forward (`6 -> 7 -> 0` stopping before `1`), single-step back, and reset, and leaves study records untouched (`4.3`).
-- [ ] All action buttons stay inside normal document flow (zero floating bars occluding text) across `1440px` three-pane and `360px` single-column viewports (`4.1`, `7.2`), verified through Seam 4 and Seam 5.
+- [x] First visit offers direct entry into the curated 408 "Stack & Queue" **Space** within two actions (`R01`).
+- [x] Creating or switching to a second **Space** keeps active **Scope**, chapters, and reading position strictly isolated (`R01`, `T01`).
+- [x] Active **Scope** (subject, chapter, four-subcourse 408 coverage summary, **StudyMode**) remains continuously visible (`R01`).
+- [x] In *learn_then_test* **StudyMode**, quiz prompts are withheld until the student confirms chapter walkthrough completion, while *direct_test* opens assessment immediately (`R04`).
+- [x] Clicking *"how did this step come about?"* on a walkthrough card expands only that step in place and collapses back to the original card position without repeating the chapter (`R03`).
+- [x] Clicking a **Citation** trigger expands the supporting textbook page and passage inline and restores focus when closed (`4.1`).
+- [x] The circular-queue diagram displays slots `0..7`, `front = 6`, `rear = 1`, supports single-step forward (`6 -> 7 -> 0` stopping before `1`), single-step back, and reset, and leaves study records untouched (`4.3`).
+- [x] All action buttons stay inside normal document flow (zero floating bars occluding text) across `1440px` three-pane and `360px` single-column viewports (`4.1`, `7.2`), verified through Seam 4 and Seam 5.

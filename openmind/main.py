@@ -1,0 +1,636 @@
+from collections import Counter
+from contextlib import asynccontextmanager
+from datetime import datetime
+from functools import partial
+from secrets import compare_digest
+from typing import Annotated, Literal, NotRequired, TypedDict
+from uuid import UUID, uuid4
+
+from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.sse import EventSourceResponse, ServerSentEvent
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Column,
+    Integer,
+    Table,
+    Text,
+    Uuid,
+    inspect,
+    select,
+    text,
+    update,
+)
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from .curated import (
+    CARDS,
+    DIAGRAM,
+    QUESTIONS,
+    SAMPLE_CANDIDATES,
+    SEED_COVERAGE,
+    STEPS,
+    TAIL_CARDS,
+    TAIL_DIAGRAM,
+    TAIL_STEPS,
+    Citation,
+    QueueDiagram,
+)
+from .learning_ledger import Replay, SprintItem, SprintOverlay
+from .materials import Heading, register_materials
+from .practice import (
+    OpenPractice,
+    PracticeAction,
+    PracticeCard,
+    SprintRequest,
+    current_practice,
+    page_key,
+    practice,
+    practice_summary,
+    preview_sprint,
+    reading_overlay,
+    save_session,
+)
+from .quiz import (
+    Assistance,
+    BatchResult,
+    ConfirmAid,
+    ConfirmBatch,
+    Dispute,
+    Doubt,
+    DraftSubmission,
+    ImportedQuestion,
+    Retest,
+    Review,
+    VariantQuestion,
+    current_quiz,
+    delete_history,
+    metadata,
+    pending_quiz,
+    quiz_help,
+    read_history,
+    read_review,
+    read_session,
+    record_dispute,
+    restart_batch,
+    save_draft,
+    submit_batch,
+)
+from .sandbox import DockerSandboxAdapter, VerificationSandbox
+from .tutor import consent_active, register_tutor, requests
+from .vault import (
+    ConventionConflict,
+    HashFakeEmbedder,
+    KnowledgeVault,
+    OpenAICompatibleEmbedder,
+    Rear,
+)
+from .workflow import checkpointer
+
+CURATED_ID = UUID("00000000-0000-4000-8000-000000000408")
+spaces = Table(
+    "spaces",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("subject", Text, nullable=False),
+    Column("chapter", Text, nullable=False),
+    Column("coverage", JSON, nullable=False),
+    Column("study_mode", Text, nullable=False, server_default="learn_then_test"),
+    Column("position", Integer, nullable=False, server_default="0"),
+    Column("walkthrough_confirmed", Boolean, nullable=False, server_default="false"),
+)
+
+
+class ReadCard(BaseModel, extra="forbid"):
+    position: int = Field(strict=True, ge=0)
+
+
+StudyMode = Literal["learn_then_test", "direct_test", "practice_one_by_one"]
+
+
+class ChooseMode(BaseModel, extra="forbid"):
+    study_mode: StudyMode
+
+
+class ConfirmWalkthrough(BaseModel, extra="forbid"):
+    confirm_walkthrough: StrictBool
+
+
+class RestartBatch(BaseModel, extra="forbid"):
+    restart_batch: UUID
+
+
+class DeleteHistory(BaseModel, extra="forbid"):
+    confirm: StrictBool
+
+
+class ChooseConvention(BaseModel, extra="forbid"):
+    active_convention: Rear
+
+
+Coverage = dict[Heading, list[Heading]]
+
+
+def validate_coverage(coverage: Coverage, chapter: str):
+    if not any(chapter in chapters for chapters in coverage.values()):
+        raise HTTPException(422, "学习范围需包含当前章节")
+    if any(len(set(chapters)) != len(chapters) for chapters in coverage.values()):
+        raise HTTPException(422, "同一单元内不能有重复章节")
+
+
+class Scope(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    subject: str = Field(pattern=r"^[^\x00-\x1f\x7f]+$", max_length=32)
+    chapter: Heading
+
+
+class SpaceSummary(Scope):
+    id: UUID
+
+
+class CreateSpace(Scope):
+    coverage: Coverage | None = None
+
+
+class ConfigureScope(BaseModel, extra="forbid", str_strip_whitespace=True):
+    coverage: Coverage
+
+
+class Card(TypedDict):
+    diagram_type: NotRequired[Literal["circular_queue"]]
+    topic: str
+    topics: NotRequired[list[str]]
+    title: str
+    body: str
+    formula: str
+    comparison: NotRequired[list[tuple[str, str, str]]]
+    citation: NotRequired[Citation]
+
+
+class Question(TypedDict):
+    id: str
+    prompt: str
+    options: list[str]
+
+
+class PausedQuiz(TypedDict):
+    batch_token: UUID
+    pages: dict[str, tuple[UUID, int]]
+
+
+class Workbench(SpaceSummary):
+    tutor_available: bool
+    outbound_consent: bool
+    review: Review = Field(exclude=True)
+    material_space: bool
+    reading_only: bool
+    study_mode: StudyMode
+    position: int
+    walkthrough_confirmed: bool
+    coverage: dict[str, list[str]]
+    available_chapters: list[str]
+    cards: list[Card]
+    diagram: QueueDiagram | None = None
+    questions: list[Question] = []
+    quiz_pending: bool
+    paused_quiz: PausedQuiz | None = None
+    doubts: dict[str, list[str]] = {}
+    assistance: dict[str, Assistance] = {}
+    draft: DraftSubmission | None = None
+    result: BatchResult | None = None
+    practice: PracticeCard | None = None
+    personal_history: list[Retest] = []
+    personal_summary: Replay | None = None
+    sprint: SprintOverlay | None = None
+    sprint_started_at: datetime | None = None
+    sprint_done: list[str] = []
+    recommendations: list[SprintItem] = []
+    pending_retests: list[str] = []
+    candidate_topics: list[str] = []
+    conflict: ConventionConflict | None = None
+
+    @property
+    def reading_materials(self):
+        return self.material_space and (self.reading_only or bool(self.cards))
+
+
+async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> Workbench:
+    if space is None:
+        raise HTTPException(404, "学习空间不存在")
+    curated = space["id"] == CURATED_ID
+    single = space["study_mode"] == "practice_one_by_one"
+    quiz = single or space["study_mode"] == "direct_test" or space["walkthrough_confirmed"]
+    conflict = await vault.convention_conflict(space["id"], connection=db)
+    cards = CARDS if curated and not quiz else []
+    bank = QUESTIONS
+    available_chapters = [space["chapter"]]
+    if cards and conflict and conflict.active == "tail":
+        cards = [CARDS[0]] + [
+            {**card, **tail, "citation": conflict.tail.model_dump()}
+            for card, tail in zip(CARDS[1:], TAIL_CARDS, strict=True)
+        ]
+    if not curated:
+        chapters = [chapter for unit in space["coverage"].values() for chapter in unit]
+        names = Counter()
+        for chapter, citation, topics in await vault.readings(space["id"], chapters, db):
+            formula = next((line for line in citation.passage.splitlines() if "=" in line), "")
+            topic = f"{chapter} · {citation.document} 第 {citation.page} 页"
+            names[topic] += 1
+            if names[topic] > 1:
+                topic += f"（第 {names[topic]} 份）"
+            cards.append(
+                {
+                    "title": chapter,
+                    "topic": topic,
+                    "topics": topics,
+                    "body": citation.passage,
+                    "formula": formula,
+                    "citation": citation.model_dump(),
+                }
+            )
+        available_chapters = list(dict.fromkeys(card["title"] for card in cards))
+        bank = await vault.question_bank(db, space["id"], cards)
+    review = await read_review(db, space["id"], conflict, bank)
+    if not curated and not (quiz and bank):
+        space = {**space, **await reading_overlay(db, space["id"], cards, review)}
+    elif quiz:
+        cards = []
+    assessment = {}
+    if bank and quiz and (not single or review.current_round):
+        assessment = await current_quiz(db, space["id"], review)
+    pending = await pending_quiz(db, space["id"])
+    if pending and cards:
+        cards = [
+            {
+                "topic": card["topic"] if curated else f"第 {i} 张资料卡",
+                "title": card["title"] if curated else "资料目录",
+                "body": "本章统测尚未交卷。请返回测验标记疑问，交卷后再看讲解。",
+                "formula": "",
+            }
+            for i, card in enumerate(cards, 1)
+        ]
+    diagram = None
+    if cards and cards[space["position"]].get("diagram_type") == "circular_queue":
+        diagram = TAIL_DIAGRAM if conflict and conflict.active == "tail" else DIAGRAM
+    state = Workbench(
+        **space,
+        tutor_available=llm is not None,
+        outbound_consent=await consent_active(db, space["id"]),
+        material_space=not curated,
+        reading_only=not bank,
+        available_chapters=available_chapters,
+        review=review,
+        quiz_pending=bool(pending),
+        cards=cards,
+        diagram=diagram,
+        conflict=None if bank and quiz else conflict,
+        **(
+            await current_practice(
+                db, space["id"], assessment.get("result"), single, review, candidates
+            )
+            if curated or (bank and quiz and not pending)
+            else {}
+        ),
+        **assessment,
+    )
+    if pending and state.conflict:
+        state.conflict.limit_to_definitions()
+    if not curated and not pending and not state.result:
+        history = await read_history(db, state.id)
+        state.personal_summary = practice_summary(history, review.current_round or state.id, review)
+        state.personal_history = [
+            Retest.from_attempt(a, review.question(q), review)
+            for a in history
+            if (q := review.snapshots.get((a.batch_token, a.question_id))) and q["options"]
+        ]
+    if not curated and pending:
+        state.practice = None
+        state.candidate_topics = []
+        if not state.draft:
+            state.paused_quiz = {
+                "batch_token": pending.batch_token,
+                "pages": {
+                    q["id"]: (UUID(q["citation"]["document_id"]), q["citation"]["page"])
+                    for q in pending.questions
+                },
+            }
+    if (
+        state.practice
+        and pending
+        and any(
+            q["topic"] == state.practice.topic and not q.get("solution_viewed")
+            for q in pending.questions
+        )
+    ):
+        state.practice.hints = [
+            "先列出已知条件和要求的量。",
+            "按题意逐步记录中间状态，再核对选项。",
+        ][: len(state.practice.hints)]
+    if pending and state.practice and state.practice.feedback:
+        state.practice.feedback.citation = None
+        state.practice.feedback.explanation = "本章统测尚未交卷，交卷后再看这道变式的解析。"
+    return state
+
+
+def create_app(
+    database_url: str,
+    *,
+    embedder: OpenAICompatibleEmbedder | None = None,
+    candidates: list[dict] | None = None,
+    sandbox: VerificationSandbox | None = None,
+    verification_timeout_ms: int = 5000,
+    llm=None,
+    access_token: str = "",
+    web_origin: str = "",
+) -> FastAPI:
+    engine = create_async_engine(
+        make_url(database_url).set(drivername="postgresql+psycopg"), hide_parameters=True
+    )
+    vault = KnowledgeVault(engine, embedder or HashFakeEmbedder())
+    sandbox = sandbox or DockerSandboxAdapter()
+    verify_variant = partial(sandbox.verify_variant, timeout_ms=verification_timeout_ms)
+    if candidates is None:
+        candidates = [dict(q, space_id=CURATED_ID, sample=True) for q in SAMPLE_CANDIDATES]
+    workbench = partial(
+        load_workbench, vault=vault, candidates=[VariantQuestion(**q) for q in candidates], llm=llm
+    )
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        try:
+            async with engine.connect() as connection:
+                db = await connection.execution_options(isolation_level="AUTOCOMMIT")
+                saver = await checkpointer(db)
+                await saver.setup()
+            async with engine.begin() as db:
+                await db.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+                initialized = await db.run_sync(lambda conn: inspect(conn).has_table("spaces"))
+                await db.run_sync(spaces.metadata.create_all)
+                await vault.initialize(db)
+                if not initialized:
+                    seed = insert(spaces).values(
+                        id=CURATED_ID, subject="408", chapter="栈与队列", coverage=SEED_COVERAGE
+                    )
+                    await db.execute(seed.on_conflict_do_nothing())
+                else:
+                    await db.execute(
+                        text("ALTER TABLE spaces ADD COLUMN IF NOT EXISTS coverage json")
+                    )
+                    await db.execute(
+                        update(spaces)
+                        .where(spaces.c.id == CURATED_ID, spaces.c.coverage.is_(None))
+                        .values(coverage=SEED_COVERAGE)
+                    )
+                    await db.execute(
+                        text(
+                            "UPDATE spaces SET coverage = json_build_object(subject, json_build_array(chapter)) "
+                            "WHERE coverage IS NULL"
+                        )
+                    )
+            yield
+        finally:
+            await engine.dispose()
+
+    async def require_access(auth: Annotated[HTTPAuthorizationCredentials, Depends(HTTPBearer())]):
+        if not compare_digest(auth.credentials.encode(), access_token.encode()):
+            raise HTTPException(401, "访问令牌无效", headers={"WWW-Authenticate": "Bearer"})
+
+    app = FastAPI(
+        title="OpenMind",
+        lifespan=lifespan,
+        dependencies=[Depends(require_access)] if access_token else [],
+    )
+    origins = [
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        "tauri://localhost",
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+    ]
+    if web_origin.startswith(("https://", "http://")):
+        origins.append(web_origin.rstrip("/"))
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+    app.state.vault = vault
+
+    @app.get("/api/health")
+    async def health(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        async with engine.connect() as db:
+            await db.execute(select(1))
+        return {"status": "ok"}
+
+    @app.get("/api/spaces")
+    async def list_spaces() -> list[SpaceSummary]:
+        async with engine.connect() as db:
+            query = select(spaces.c.id, spaces.c.subject, spaces.c.chapter).order_by(
+                (spaces.c.id == CURATED_ID).desc(), spaces.c.subject, spaces.c.chapter, spaces.c.id
+            )
+            return (await db.execute(query)).mappings().all()
+
+    @app.post("/api/spaces", status_code=201)
+    async def create_space(scope: CreateSpace) -> Workbench:
+        if scope.coverage is None:
+            scope.coverage = {scope.subject: [scope.chapter]}
+        validate_coverage(scope.coverage, scope.chapter)
+        async with engine.begin() as db:
+            query = insert(spaces).values(id=uuid4(), **scope.model_dump()).returning(spaces)
+            return await workbench(db, (await db.execute(query)).mappings().one())
+
+    @app.get("/api/spaces/{space_id}")
+    async def read_space(space_id: UUID) -> Workbench:
+        async with engine.begin() as db:
+            current = select(spaces).where(spaces.c.id == space_id).with_for_update(read=True)
+            space = (await db.execute(current)).mappings().first()
+            return await workbench(db, space)
+
+    @app.delete("/api/spaces/{space_id}/history", status_code=204)
+    async def clear_history(space_id: UUID, action: DeleteHistory):
+        if not action.confirm:
+            raise HTTPException(422, "请确认删除当前空间的学习记录")
+        async with engine.begin() as db:
+            current = select(spaces.c.id).where(spaces.c.id == space_id).with_for_update()
+            if not await db.scalar(current):
+                raise HTTPException(404, "学习空间不存在")
+            await delete_history(db, space_id)
+
+    @app.post("/api/spaces/{space_id}/questions", status_code=201)
+    async def import_question(space_id: UUID, item: ImportedQuestion):
+        item.validate_key()
+        async with engine.begin() as db:
+            current = select(spaces).where(spaces.c.id == space_id).with_for_update()
+            state = await workbench(db, (await db.execute(current)).mappings().first())
+            if (
+                state.quiz_pending
+                or state.sprint
+                or not any(
+                    item.topic in card.get("topics", [])
+                    and card["citation"]["document_id"] == item.document_id
+                    and card["citation"]["page"] == item.page
+                    for card in state.cards
+                )
+            ):
+                raise HTTPException(409, "请选择当前范围内的资料页和考点。")
+            if any(q["prompt"] == item.prompt for q in state.review.bank):
+                raise HTTPException(409, "本轮范围已包含这道题。")
+            await vault.import_question(db, space_id, item)
+
+    async def current_step(space_id: UUID, position: int):
+        state = await read_space(space_id)
+        if state.quiz_pending or not state.cards or position != state.position:
+            raise HTTPException(404, "当前没有这一步讲解")
+        if space_id != CURATED_ID:
+            return state.cards[position]["citation"]["page_text"]
+        steps = TAIL_STEPS if state.conflict and state.conflict.active == "tail" else STEPS
+        return steps[position]
+
+    @app.get("/api/spaces/{space_id}/steps/{position}", response_class=EventSourceResponse)
+    async def explain_step(step: str = Depends(current_step)):
+        yield ServerSentEvent(event="step", data=step)
+
+    @app.put("/api/spaces/{space_id}/draft")
+    async def edit_draft(space_id: UUID, draft: DraftSubmission) -> DraftSubmission:
+        async with engine.begin() as db:
+            if not await db.scalar(select(spaces.c.id).where(spaces.c.id == space_id)):
+                raise HTTPException(404, "学习空间不存在")
+            return await save_draft(db, space_id, draft)
+
+    @app.post("/api/spaces/{space_id}/submissions")
+    async def confirm_batch(space_id: UUID, batch: ConfirmBatch) -> BatchResult:
+        async with engine.begin() as db:
+            active = await db.scalar(
+                select((spaces.c.study_mode == "direct_test") | spaces.c.walkthrough_confirmed)
+                .where(spaces.c.id == space_id)
+                .with_for_update()
+            )
+            if active is None:
+                raise HTTPException(404, "学习空间不存在")
+            if not active or (await read_session(db, space_id, space_id)).get("sprint"):
+                raise HTTPException(409, "当前没有进行中的测验")
+            conflict = await vault.convention_conflict(space_id, connection=db)
+            return await submit_batch(db, space_id, batch, conflict)
+
+    @app.post("/api/spaces/{space_id}/sprint")
+    async def sprint(space_id: UUID, request: SprintRequest) -> SprintOverlay:
+        async with engine.begin() as db:
+            current = select(spaces).where(spaces.c.id == space_id).with_for_update(read=True)
+            space = (await db.execute(current)).mappings().first()
+            state = await workbench(db, space)
+            return await preview_sprint(db, state, request)
+
+    @app.patch("/api/spaces/{space_id}")
+    async def study(
+        space_id: UUID,
+        action: ReadCard
+        | ConfigureScope
+        | ChooseMode
+        | ConfirmWalkthrough
+        | RestartBatch
+        | ChooseConvention
+        | PracticeAction
+        | Doubt
+        | ConfirmAid
+        | Dispute,
+    ) -> Workbench:
+        async with engine.begin() as db:
+            current = select(spaces).where(spaces.c.id == space_id).with_for_update()
+            space = (await db.execute(current)).mappings().first()
+            state = await workbench(db, space)
+            if isinstance(
+                action,
+                ChooseMode
+                | ConfigureScope
+                | ConfirmWalkthrough
+                | RestartBatch
+                | ChooseConvention
+                | ReadCard,
+            ):
+                await db.execute(
+                    update(requests).where(requests.c.space_id == space_id).values(token=uuid4())
+                )
+            if isinstance(action, PracticeAction):
+                await practice(db, state, action, verify_variant)
+                return await workbench(db, space)
+            if state.material_space and isinstance(action, ReadCard):
+                if action.position >= len(state.cards):
+                    raise HTTPException(422, "当前范围没有这张资料卡")
+                if state.quiz_pending:
+                    raise HTTPException(409, "请先交卷，再切换资料页。")
+                data = await read_session(db, space_id, state.review.current_round or space_id)
+                data["topic"] = page_key(state.cards[action.position])
+                await save_session(db, space_id, data)
+                return await workbench(db, space)
+            if isinstance(action, Dispute):
+                await record_dispute(db, state, action)
+                return await workbench(db, space)
+            if state.sprint:
+                raise HTTPException(409, "请先退出冲刺，原进度会保留")
+            if isinstance(action, Doubt | ConfirmAid):
+                await quiz_help(db, state, action)
+                return await workbench(db, space)
+            if isinstance(action, ChooseConvention):
+                if state.draft:
+                    raise HTTPException(409, "请先交卷或回到讲解核对约定")
+                await vault.choose_convention(space_id, action.active_convention, connection=db)
+                return await workbench(db, space)
+            if isinstance(action, RestartBatch):
+                if not state.result or state.result.attempts[0].batch_token != action.restart_batch:
+                    raise HTTPException(409, "只能重做已交卷的本次测验")
+                await restart_batch(db, space_id, state.review.bank)
+                return await workbench(db, space)
+            if isinstance(action, ConfigureScope):
+                validate_coverage(action.coverage, state.chapter)
+                chapters = {chapter for unit in action.coverage.values() for chapter in unit}
+                if (
+                    state.material_space
+                    and state.quiz_pending
+                    and any(q["chapter"] not in chapters for q in state.review.bank)
+                ):
+                    raise HTTPException(409, "请先交卷，再移除本轮测验涉及的章节。")
+                changes = {"coverage": action.coverage}
+            elif isinstance(action, ReadCard):
+                if action.position >= len(state.cards):
+                    raise HTTPException(422, "本章没有这张讲解卡")
+                changes = {"position": action.position}
+            elif isinstance(action, ChooseMode):
+                changes = {"study_mode": action.study_mode, "walkthrough_confirmed": False}
+            else:
+                if not action.confirm_walkthrough or state.position != len(state.cards) - 1:
+                    raise HTTPException(409, "请在最后一张讲解卡确认学完本章")
+                changes = {"walkthrough_confirmed": True}
+            query = update(spaces).where(spaces.c.id == space_id).values(**changes)
+            updated = (await db.execute(query.returning(spaces))).mappings().one()
+            state = await workbench(db, updated)
+            if (
+                not state.reading_only
+                and state.study_mode == "practice_one_by_one"
+                and not state.practice
+            ):
+                token = state.result.attempts[0].batch_token if state.result else space_id
+                topic = next(
+                    (
+                        item.topic
+                        for item in state.recommendations
+                        if not state.result or item.topic in state.result.summary.queue
+                    ),
+                    None,
+                )
+                if topic:
+                    await practice(
+                        db, state, OpenPractice(practice=topic, round_token=token), verify_variant
+                    )
+                    return await workbench(db, updated)
+            return state
+
+    register_materials(app, vault, read_space)
+    register_tutor(app, vault, spaces, workbench, llm, verify_variant)
+    return app

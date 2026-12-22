@@ -1,0 +1,263 @@
+import { server, tokenForServer } from './storage'
+
+export type Space = { id: string; subject: string; chapter: string }
+export type Citation = {
+  document_id?: string
+  document: string
+  page: number
+  page_text: string
+  passage: string
+}
+export type TutorPreview = {
+  token: string
+  provider: string
+  model: string
+  passages: Citation[]
+  granted: boolean
+}
+export type ConventionConflict = {
+  tail: Citation
+  next_slot: Citation
+  active: 'tail' | 'next_slot' | null
+}
+export type Card = {
+  diagram_type?: 'circular_queue'
+  topic: string
+  topics?: string[]
+  title: string
+  body: string
+  formula: string
+  comparison?: string[][]
+  citation?: Citation
+}
+export type Question = { id: string; prompt: string; options: string[] }
+export function choiceKeys(options: string[]) {
+  return options.length === 2 ? '√×' : 'ABCD'
+}
+export type DraftSubmission = { batch_token: string; sheet: string; revision: number }
+export type QueueDiagram = { path: number[]; rear: number; captions: string[]; notes: string[] }
+export type Attempt = {
+  verification_status: 'curated' | 'user_confirmed' | 'rule_verified' | 'unverified'
+  batch_token: string
+  round_token: string | null
+  question_id: string
+  topic: string
+  choice: string | null
+  confidence: 'confident' | 'uncertain' | 'unknown' | 'self_skipped' | 'unanswered'
+  correct: boolean | null
+  hints_used: number
+  solution_viewed: boolean
+}
+type Feedback = Grade & {
+  explanation: string
+  citation: Citation
+  diagram_type: 'circular_queue' | 'reserved_slot' | null
+}
+export type VariantOrigin = { provenance: 'curated' | 'ai_generated' | 'imported'; sample: boolean }
+export type PracticeCard = Question & VariantOrigin & {
+  verification_status: Attempt['verification_status']
+  topic: string
+  round_token: string
+  batch_token: string
+  sheet: string
+  hints: string[]
+  attempt: Attempt | null
+  feedback: (Omit<Feedback, 'citation'> & { citation: Citation | null }) | null
+}
+export type Grade = {
+  answer: string
+  correct: boolean | null
+  disputed: boolean
+  corrections: string[]
+}
+export type BatchResult = {
+  doubts: Record<string, string[]>
+  attempts: Attempt[]
+  missing_topics: string[]
+  deleted_source_topics: string[]
+  retests: (VariantOrigin & { prompt: string; options: string[]; attempt: Attempt; feedback: Feedback | null })[]
+  feedback: (Feedback | null)[]
+  previous: { attempt: Attempt; feedback: Grade | null; prompt: string; options: string[] }[]
+  conflict: ConventionConflict | null
+  summary: {
+    counts: Record<string, number>
+    mastery: Record<string, string>
+    queue: string[]
+    skipped: string[]
+    evidence: Record<string, Attempt[]>
+    retest: {
+      total: number
+      passed: number
+      not_started: number
+      assisted: number
+      missing: number
+      failed: number
+      abandoned: number
+    }
+  }
+  diagram: QueueDiagram | null
+}
+export type Action =
+  | { coverage: Workbench['coverage'] }
+  | { batch_token: string; question_id: string; doubt: string }
+  | { batch_token: string; question_id: string; confirm_aid: true }
+  | { batch_token: string; question_id: string; disputed: boolean; corrected_answer?: string }
+  | { active_convention: 'tail' | 'next_slot' }
+  | { position: number }
+  | { confirm_walkthrough: true }
+  | { study_mode: Workbench['study_mode'] }
+  | { restart_batch: string }
+  | { practice: string; round_token: string }
+  | { practice_token: string; hint: number }
+  | { practice_token: string; response: string }
+  | { practice_token: string; selection: string }
+  | { practice_token: string; reveal: true }
+  | { pause_practice: string }
+  | { start_sprint: SprintRequest; confirmed_plan: SprintOverlay }
+  | { end_sprint: true }
+export type SprintItem = { topic: string; minutes: number; reason: string }
+export type SprintRequest = {
+  minutes: number | null
+  brief?: boolean
+  focus?: string
+  important?: string[]
+  estimates?: Record<string, number>
+}
+export type SprintOverlay = {
+  brief: boolean
+  minutes: number | null
+  covered: SprintItem[]
+  deferred: SprintItem[]
+  review_minutes: number
+}
+export type Workbench = Space & {
+  material_space: boolean
+  reading_only: boolean
+  outbound_consent: boolean
+  tutor_available: boolean
+  quiz_pending: boolean
+  paused_quiz: { batch_token: string; pages: Record<string, [string, number]> } | null
+  doubts: Record<string, string[]>
+  assistance: Record<string, { answer: string; explanation: string }>
+  conflict: ConventionConflict | null
+  study_mode: 'learn_then_test' | 'direct_test' | 'practice_one_by_one'
+  coverage: Record<string, string[]>
+  available_chapters: string[]
+  position: number
+  cards: Card[]
+  diagram: QueueDiagram | null
+  questions: Question[]
+  draft: DraftSubmission | null
+  result: BatchResult | null
+  personal_history: BatchResult['retests']
+  personal_summary: BatchResult['summary'] | null
+  practice: PracticeCard | null
+  recommendations: SprintItem[]
+  pending_retests: string[]
+  candidate_topics: string[]
+  sprint: SprintOverlay | null
+  sprint_started_at: string | null
+  sprint_done: string[]
+}
+
+export class AccessDenied extends Error {}
+export class EmbeddingApproval extends Error {
+  readonly preview: { space_id: string; provider: string; model: string; passages: string[] }
+  constructor(preview: EmbeddingApproval['preview']) {
+    super('请核对向量服务和待发送的内容。')
+    this.preview = preview
+  }
+}
+
+async function send(path: string, init: RequestInit, address = server, token = tokenForServer()) {
+  const headers = new Headers(init.headers)
+  if (token) headers.set('Authorization', 'Bearer ' + token)
+  const response = await fetch(address + '/api' + path, {
+    ...init,
+    headers,
+    redirect: 'error',
+    cache: 'no-store',
+  })
+  if (response.status === 401) throw new AccessDenied('访问令牌无效，请检查 ACCESS_TOKEN。')
+  if (!response.ok) {
+    if (response.status >= 500 && path.endsWith('/draft')) throw new Error('服务暂时不可用，请稍后重试。')
+    const { detail, preview } = (await response.json().catch(() => null)) ?? {}
+    if (response.status === 403 && preview && path.startsWith('/spaces/' + preview.space_id + '/') &&
+      typeof preview.provider === 'string' && typeof preview.model === 'string' &&
+      Array.isArray(preview.passages) && preview.passages.every((line: unknown) => typeof line === 'string'))
+      throw new EmbeddingApproval(preview)
+    if (typeof detail === 'string') throw new Error(detail)
+    throw new Error(response.status === 422 ? '请检查填写内容。' : '无法打开学习空间，请检查连接后重试。')
+  }
+  return response
+}
+
+export async function checkServer(address: string, token: string) {
+  const response = await send('/health', { signal: AbortSignal.timeout(8000) }, address, token)
+  if ((await response.json())?.status !== 'ok') throw new Error()
+}
+
+function spaces(path: string, method: string, body?: object, signal?: AbortSignal) {
+  return send('/spaces' + path, {
+    method,
+    signal,
+    headers: body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined,
+    body: body instanceof FormData ? body : JSON.stringify(body),
+  })
+}
+
+export async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
+  const response = await spaces(path, method, body)
+  if (response.status === 204) return undefined as T
+  return response.json()
+}
+
+async function* events(response: Response) {
+  const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader()
+  const interrupted = new Error('模型服务中断，请重试。')
+  if (!reader || !response.headers.get('Content-Type')?.startsWith('text/event-stream')) throw interrupted
+  let pending = ''
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) return
+      const frames = (pending + value).split(/\r?\n\r?\n/)
+      pending = frames.pop()!
+      for (const frame of frames) {
+        const event = /^event: *(.+)$/m.exec(frame)?.[1]
+        if (!event) continue
+        const data = JSON.parse(/^data: *(.+)$/m.exec(frame)?.[1] ?? 'null')
+        yield { event, data }
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+export async function readStep(path: string, signal: AbortSignal) {
+  const response = await spaces(path, 'GET', undefined, signal)
+  for await (const { event, data } of events(response)) {
+    if (event === 'step' && typeof data === 'string') return data
+  }
+  throw new Error('未收到讲解。')
+}
+
+export async function tutorStream(
+  space: string,
+  token: string,
+  signal: AbortSignal,
+  progress: (text: string) => void,
+  answer: (text: string) => void,
+): Promise<{ kind: 'answer' | 'variant'; citations: Citation[] }> {
+  const response = await spaces('/' + space + '/tutor/stream', 'POST', { token, confirm: true }, signal)
+  for await (const { event, data } of events(response)) {
+    if (event === 'done' && ['answer', 'variant'].includes(data?.kind) && Array.isArray(data.citations))
+      return data
+    if (typeof data?.text !== 'string') break
+    if (event === 'error') throw new Error(data.text)
+    if (event === 'progress') progress(data.text)
+    if (event === 'delta') answer(data.text)
+  }
+  throw new Error('模型服务中断，请重试。')
+}
