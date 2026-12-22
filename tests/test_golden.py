@@ -1,9 +1,12 @@
 """§8.1 acceptance through HTTP and SSE, using the supplied 408 sample."""
 
+import os
+
 import pymupdf
 import pytest
 from conftest import events, workbench_client
 
+from openmind.sandbox import LocalDeterministicSandboxAdapter
 from openmind.tutor import DeterministicFakeLLM
 
 
@@ -184,6 +187,47 @@ async def test_t04_six_new_variants_separate_aided_and_independent_retests(clien
     assert summary["mastery"]["循环队列长度"] == "verified_once"
     assert summary["mastery"]["循环队列判空"] == summary["mastery"]["循环队列判满"] == "provisionally_mastered"
     assert [a["question_id"] for a in summary["evidence"]["循环队列长度"]] == ["queue-length-front"]
+
+
+@pytest.mark.parametrize(
+    "script, status, correct, mastery",
+    [
+        ("print((3 - 9 + 11) % 11)", "rule_verified", True, "verified_once"),
+        ("print((3 - 9 + 10) % 10)", "unverified", None, "needs_remediation"),
+    ],
+)
+async def test_only_a_matching_sandbox_result_can_add_evidence(
+    chapter, graded, database_url, script, status, correct, mastery
+):
+    batch, _ = graded
+    topic = "循环队列长度"
+    candidate = {
+        "space_id": chapter.rsplit("/", 1)[1],
+        "parent_id": "queue-length",
+        "topic": topic,
+        "prompt": "循环队列长 11，front = 9，rear = 3 指向下一写入位，队长是多少？",
+        "options": ["3", "4", "5", "6"],
+        "answer": "C",
+        "explanation": "9、10、0、1、2 共五项。",
+        "hints": ["从队头开始数。", "末尾有两项。"],
+        "script": script,
+    }
+    sandbox = None if os.getenv("OPENMIND_TEST_DOCKER") == "1" else LocalDeterministicSandboxAdapter()
+    async with workbench_client(database_url, candidates=[candidate], sandbox=sandbox) as http:
+        start = {"practice": topic, "round_token": batch["batch_token"]}
+        for _ in range(3):
+            curated = (await http.patch(chapter, json=start)).json()["practice"]
+            assert curated["verification_status"] == "curated"
+            skip = {"practice_token": curated["batch_token"], "response": "?"}
+            assert (await http.patch(chapter, json=skip)).status_code == 200
+        card = (await http.patch(chapter, json=start)).json()["practice"]
+        assert card["provenance"] == "ai_generated" and card["verification_status"] == status
+        response = {"practice_token": card["batch_token"], "response": "C"}
+        done = (await http.patch(chapter, json=response)).json()
+        assert done["practice"]["attempt"]["correct"] is correct
+        summary = done["result"]["summary"]
+        assert summary["mastery"][topic] == mastery
+        assert (topic in summary["evidence"]) is (correct is True)
 
 
 async def test_t05_suspend_exactly_the_three_rear_topics_then_replay_and_dispute(client, chapter):
