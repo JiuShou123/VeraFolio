@@ -179,8 +179,8 @@ def _stem(prompt):
     return re.sub(r"[\s。.,?!、]+", "", unicodedata.normalize("NFKC", prompt).casefold())
 
 
-def candidate_variants(candidates, space_id, review, session, *, parents=QUESTIONS):
-    for card in session["cards"].values():
+def candidate_variants(candidates, space_id, review, session=None, *, parents=QUESTIONS):
+    for card in session["cards"].values() if session else ():
         if (
             not card["attempt"]
             and card.get("question", {}).get("verification_status") == "unverified"
@@ -188,7 +188,7 @@ def candidate_variants(candidates, space_id, review, session, *, parents=QUESTIO
             yield card["question"]
     parents = {(q["id"], q["topic"]): q for q in parents}
     seen = {
-        (q["topic"], _stem(q[part]))
+        (q["topic"], q.get("citation", {}).get("document_id"), _stem(q[part]))
         for q in chain(QUESTIONS, VARIANTS, review.snapshots.values())
         for part in ("prompt", "submitted_prompt")
         if part in q
@@ -198,7 +198,8 @@ def candidate_variants(candidates, space_id, review, session, *, parents=QUESTIO
         if not parent or candidate.space_id != space_id:
             continue
         stem = _stem(candidate.prompt)
-        if not stem or (candidate.topic, stem) in seen or len(set(candidate.options)) != 4:
+        identity = candidate.topic, parent["citation"].get("document_id"), stem
+        if not stem or identity in seen or len(set(candidate.options)) != 4:
             continue
         yield dict(
             candidate.model_dump(mode="json", exclude={"space_id"}),

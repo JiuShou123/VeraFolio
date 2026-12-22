@@ -279,7 +279,7 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
                 token_round = state.review.current_round or space_id
                 session = await read_session(db, space_id, token_round)
                 candidates = candidate_variants(
-                    [candidate], space_id, state.review, session, parents=[parent]
+                    [candidate], space_id, state.review, parents=[parent]
                 )
                 raw = next((q for q in candidates if q["topic"] == question.topic), None)
                 if not raw:

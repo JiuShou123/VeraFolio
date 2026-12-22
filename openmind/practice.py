@@ -107,7 +107,7 @@ async def reading_overlay(db, space_id, cards, review):
             if not saved["attempt"]:
                 state["candidate_topics"] = [topic]
             if not saved.get("paused"):
-                state["practice"] = PracticeCard.restore(saved, review, topic)
+                state["practice"] = PracticeCard.restore(saved, review, topic).model_copy(update={"topic": topic})
         return state
     available = {page_key(card): card for card in cards}
     current = [available[i["topic"]] for i in plan["covered"] if i["topic"] in available]

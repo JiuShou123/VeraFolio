@@ -422,3 +422,24 @@ async def test_pause_after_an_exclusion_targets_the_visible_fallback_page(databa
         paused = await client.patch(url, json={"pause_practice": state["practice"]["batch_token"]})
         assert paused.status_code == 200
         assert not paused.json()["practice"] and paused.json()["candidate_topics"] == [topic]
+
+
+async def test_equal_titles_within_one_space_never_reuse_another_pages_pending_variant(database_url):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
+        url, _ = await notes(client, "第一份原文")
+        await client.post(url + "/documents", json={"name": "讲义", "text": "数列\n第二份原文"})
+        a, b = (await client.get(url)).json()["cards"]
+        await client.patch(url, json={"position": 1})
+        await generate(client, url, b["topic"])
+        b_card = (await client.get(url)).json()["practice"]
+        await client.patch(url, json={"pause_practice": b_card["batch_token"]})
+        await client.patch(url, json={"position": 0})
+        await generate(client, url, a["topic"])
+        await client.delete(url + "/documents/" + a["citation"]["document_id"])
+        state = (await client.get(url)).json()
+        assert state["candidate_topics"] == [a["topic"]]
+        resume = {"practice": a["topic"], "round_token": state["id"]}
+        restored = (await client.patch(url, json=resume)).json()["practice"]
+        assert restored["batch_token"] == b_card["batch_token"]
+        assert restored["topic"] == a["topic"]
+        assert restored["options"][0] == b["body"] and a["body"] not in str(restored)
