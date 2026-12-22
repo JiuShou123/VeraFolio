@@ -651,6 +651,8 @@
   .sprint,
   .sprint-plan {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
     gap: 10px;
     font-size: 13.5px;
   }
@@ -681,6 +683,7 @@
 
   .sprint form {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 8px;
     margin-top: 8px;
   }
@@ -695,6 +698,11 @@
 
   .sprint input[type="number"] {
     width: 64px;
+    flex: none;
+  }
+
+  .sprint select {
+    width: 100%;
   }
 
   .sprint input[type="checkbox"] {

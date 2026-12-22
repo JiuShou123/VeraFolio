@@ -441,6 +441,38 @@ test('custom scope keeps the user’s units and chapter names after a reload', a
   }
 })
 
+test('long document names fit the sprint preview and time controls', async ({ page, request }) => {
+  const { id } = await (await request.post('/api/spaces', { data: { subject: '数学一', chapter: '导数' } })).json()
+  const url = '/api/spaces/' + id
+  const name = 'W'.repeat(80)
+  try {
+    await request.post(url + '/documents', { data: { name, text: '导数\n变化率\n\n单调性\n\n极值' } })
+    await page.goto('/?space=' + id)
+    await openSprint(page)
+    await button(page, '还剩 10 分钟').click()
+    const preview = page.getByRole('region', { name: '冲刺预览' })
+    await expect(preview).toContainText(name)
+    for (const width of page.viewportSize()!.width === 360 ? [360, 600, 820] : [1440]) {
+      await page.setViewportSize({ width, height: 800 })
+      const toggle = preview.getByText('调整顺序和用时')
+      for (const expanded of [false, true]) {
+        if (expanded) await toggle.click()
+        const sizes = await preview.evaluate((plan) => {
+          const bar = plan.closest('.om-inline-bar')!
+          return [bar, plan, ...plan.querySelectorAll('form, select, label, input')].map((el) => {
+            const { left, right } = el.getBoundingClientRect()
+            return { element: el.tagName, left, right, width: el.clientWidth, scroll: el.scrollWidth }
+          })
+        })
+        expect(sizes.filter((el) => el.scroll > el.width || el.left < 0 || el.right > width)).toEqual([])
+      }
+      await toggle.click()
+    }
+  } finally {
+    await request.delete(url)
+  }
+})
+
 test('personal notes sprint stays inside this subject with a citation and no invented grade', async ({
   page,
   request,
