@@ -6,6 +6,7 @@ import { localDraft } from './drafts'
 import { Queue, ReservedSlot } from './Queue'
 import { Reading } from './Reading'
 import { MissingVariant, Practice, variantLabel } from './Practice'
+import { Tutor } from './Tutor'
 
 const states: Record<string, string> = {
   unverified: '未验证',
@@ -156,6 +157,14 @@ export function Results({
                   <span className="badge">{states[mastery[attempt.topic]]}</span>
                 </h2>
                 <p>{question.prompt}</p>
+                {result.doubts?.[question.id]?.map((note) => (
+                  <div key={note}>
+                    <p className="whitespace-pre-wrap">
+                      <strong>交卷前的疑问</strong> · {note}
+                    </p>
+                    {space.tutor_available && <Tutor space={space} doubt={note} />}
+                  </div>
+                ))}
                 <AttemptGrade
                   attempt={attempt}
                   grade={grade}

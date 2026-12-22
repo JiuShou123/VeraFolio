@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AttemptGrade } from './AttemptGrade'
 import type { Action, Attempt, Workbench, PracticeCard, VariantOrigin } from './api'
 import { Reading } from './Reading'
+import { Tutor } from './Tutor'
 
 export function variantLabel(origin: VariantOrigin, status: Attempt['verification_status']) {
   if (origin.provenance === 'curated') return '自编变式 · 已核验'
@@ -25,6 +26,7 @@ export function MissingVariant({ topic, space, pending, study }: PracticeProps &
           AI 变式 · {topic}
         </button>
       )}
+      {round && space.tutor_available && !space.quiz_pending && <Tutor space={space} topic={topic} />}
     </>
   )
 }
@@ -99,8 +101,9 @@ export function Practice({ card, space, study, pending }: PracticeProps & { card
               <p>{feedback.explanation}</p>
             </div>
           )}
-          <Reading citation={feedback.citation} />
+          {feedback.citation && <Reading citation={feedback.citation} />}
           {!space.sprint &&
+            !space.reading_only &&
             !mastered &&
             !skipped &&
             (!available.includes(topic) ? (
@@ -190,9 +193,9 @@ export function Practice({ card, space, study, pending }: PracticeProps & { card
           {remaining?.[0]?.topic === next ? '继续' : '换一个'}
         </button>
       )}
-      {result && !space.sprint && (
+      {(result || space.reading_only) && !space.sprint && (
         <button disabled={pending} onClick={() => study({ pause_practice: practice_token })}>
-          回到逐题回顾
+          {space.reading_only ? '返回资料' : '回到逐题回顾'}
         </button>
       )}
     </section>

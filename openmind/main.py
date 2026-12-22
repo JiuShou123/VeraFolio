@@ -52,14 +52,19 @@ from .practice import (
     save_session,
 )
 from .quiz import (
+    Assistance,
     BatchResult,
+    ConfirmAid,
     ConfirmBatch,
     Dispute,
+    Doubt,
     DraftSubmission,
     Review,
     VariantQuestion,
     current_quiz,
     metadata,
+    pending_quiz,
+    quiz_help,
     read_review,
     read_session,
     record_dispute,
@@ -68,6 +73,7 @@ from .quiz import (
     submit_batch,
 )
 from .sandbox import DockerSandboxAdapter, VerificationSandbox
+from .tutor import consent_active, register_tutor, requests
 from .vault import (
     ConventionConflict,
     HashFakeEmbedder,
@@ -75,6 +81,7 @@ from .vault import (
     OpenAICompatibleEmbedder,
     Rear,
 )
+from .workflow import checkpointer
 
 CURATED_ID = UUID("00000000-0000-4000-8000-000000000408")
 spaces = Table(
@@ -148,7 +155,7 @@ class Card(TypedDict):
     body: str
     formula: str
     comparison: NotRequired[list[tuple[str, str, str]]]
-    citation: Citation
+    citation: NotRequired[Citation]
 
 
 class Question(TypedDict):
@@ -158,6 +165,8 @@ class Question(TypedDict):
 
 
 class Workbench(SpaceSummary):
+    tutor_available: bool
+    outbound_consent: bool
     review: Review = Field(exclude=True)
     reading_only: bool
     study_mode: StudyMode
@@ -168,6 +177,9 @@ class Workbench(SpaceSummary):
     cards: list[Card]
     diagram: QueueDiagram | None = None
     questions: list[Question] = []
+    quiz_pending: bool
+    doubts: dict[str, list[str]] = {}
+    assistance: dict[str, Assistance] = {}
     draft: DraftSubmission | None = None
     result: BatchResult | None = None
     practice: PracticeCard | None = None
@@ -179,13 +191,14 @@ class Workbench(SpaceSummary):
     conflict: ConventionConflict | None = None
 
 
-async def load_workbench(db, space, vault: KnowledgeVault, candidates) -> Workbench:
+async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> Workbench:
     if space is None:
         raise HTTPException(404, "学习空间不存在")
     curated = space["id"] == CURATED_ID
     single = space["study_mode"] == "practice_one_by_one"
     quiz = single or space["study_mode"] == "direct_test" or space["walkthrough_confirmed"]
     conflict = await vault.convention_conflict(space["id"], connection=db)
+    review = await read_review(db, space["id"], conflict)
     cards = CARDS if curated and not quiz else []
     available_chapters = [space["chapter"]]
     if cards and conflict and conflict.active == "tail":
@@ -212,19 +225,32 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates) -> Workbe
                 }
             )
         available_chapters = list(dict.fromkeys(card["title"] for card in cards))
-        space = {**space, **await reading_overlay(db, space["id"], cards)}
-    review = await read_review(db, space["id"], conflict) if curated else Review(conflict)
-    assessment = await current_quiz(db, space["id"], review) if curated and quiz else {}
-    if single and not assessment.get("result"):
-        assessment = {}
+        space = {**space, **await reading_overlay(db, space["id"], cards, review)}
+    assessment = {}
+    if curated and quiz and (not single or review.current_round):
+        assessment = await current_quiz(db, space["id"], review)
+    pending = curated and await pending_quiz(db, space["id"])
+    if pending and cards:
+        cards = [
+            {
+                "topic": card["topic"],
+                "title": card["title"],
+                "body": "本章统测尚未交卷。请返回测验标记疑问，交卷后再看讲解。",
+                "formula": "",
+            }
+            for card in cards
+        ]
     diagram = None
     if cards and cards[space["position"]].get("diagram_type") == "circular_queue":
         diagram = TAIL_DIAGRAM if conflict and conflict.active == "tail" else DIAGRAM
-    return Workbench(
+    state = Workbench(
         **space,
+        tutor_available=llm is not None,
+        outbound_consent=await consent_active(db, space["id"]),
         reading_only=not curated,
         available_chapters=available_chapters,
         review=review,
+        quiz_pending=pending,
         cards=cards,
         diagram=diagram,
         conflict=None if curated and quiz else conflict,
@@ -237,6 +263,12 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates) -> Workbe
         ),
         **assessment,
     )
+    if pending and state.conflict:
+        state.conflict.limit_to_definitions()
+    if pending and state.practice and state.practice.feedback:
+        state.practice.feedback.citation = None
+        state.practice.feedback.explanation = "本章统测尚未交卷，交卷后再看这道变式的解析。"
+    return state
 
 
 def create_app(
@@ -246,6 +278,7 @@ def create_app(
     candidates: list[dict] | None = None,
     sandbox: VerificationSandbox | None = None,
     verification_timeout_ms: int = 5000,
+    llm=None,
 ) -> FastAPI:
     engine = create_async_engine(
         make_url(database_url).set(drivername="postgresql+psycopg"), hide_parameters=True
@@ -256,12 +289,16 @@ def create_app(
     if candidates is None:
         candidates = [dict(q, space_id=CURATED_ID, sample=True) for q in SAMPLE_CANDIDATES]
     workbench = partial(
-        load_workbench, vault=vault, candidates=[VariantQuestion(**q) for q in candidates]
+        load_workbench, vault=vault, candidates=[VariantQuestion(**q) for q in candidates], llm=llm
     )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         try:
+            async with engine.connect() as connection:
+                db = await connection.execution_options(isolation_level="AUTOCOMMIT")
+                saver = await checkpointer(db)
+                await saver.setup()
             async with engine.begin() as db:
                 await db.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
                 initialized = await db.run_sync(lambda conn: inspect(conn).has_table("spaces"))
@@ -314,14 +351,13 @@ def create_app(
     @app.get("/api/spaces/{space_id}")
     async def read_space(space_id: UUID) -> Workbench:
         async with engine.begin() as db:
-            space = (
-                (await db.execute(select(spaces).where(spaces.c.id == space_id))).mappings().first()
-            )
+            current = select(spaces).where(spaces.c.id == space_id).with_for_update(read=True)
+            space = (await db.execute(current)).mappings().first()
             return await workbench(db, space)
 
     async def current_step(space_id: UUID, position: int):
         state = await read_space(space_id)
-        if not state.cards or position != state.position:
+        if state.quiz_pending or not state.cards or position != state.position:
             raise HTTPException(404, "当前没有这一步讲解")
         if space_id != CURATED_ID:
             return state.cards[position]["citation"]["page_text"]
@@ -357,9 +393,8 @@ def create_app(
     @app.post("/api/spaces/{space_id}/sprint")
     async def sprint(space_id: UUID, request: SprintRequest) -> SprintOverlay:
         async with engine.begin() as db:
-            space = (
-                (await db.execute(select(spaces).where(spaces.c.id == space_id))).mappings().first()
-            )
+            current = select(spaces).where(spaces.c.id == space_id).with_for_update(read=True)
+            space = (await db.execute(current)).mappings().first()
             state = await workbench(db, space)
             return await preview_sprint(db, state, request)
 
@@ -373,12 +408,26 @@ def create_app(
         | RestartBatch
         | ChooseConvention
         | PracticeAction
+        | Doubt
+        | ConfirmAid
         | Dispute,
     ) -> Workbench:
         async with engine.begin() as db:
             current = select(spaces).where(spaces.c.id == space_id).with_for_update()
             space = (await db.execute(current)).mappings().first()
             state = await workbench(db, space)
+            if isinstance(
+                action,
+                ChooseMode
+                | ConfigureScope
+                | ConfirmWalkthrough
+                | RestartBatch
+                | ChooseConvention
+                | ReadCard,
+            ):
+                await db.execute(
+                    update(requests).where(requests.c.space_id == space_id).values(token=uuid4())
+                )
             if isinstance(action, PracticeAction):
                 await practice(db, state, action, verify_variant)
                 return await workbench(db, space)
@@ -394,6 +443,9 @@ def create_app(
                 return await workbench(db, space)
             if state.sprint:
                 raise HTTPException(409, "请先退出冲刺，原进度会保留")
+            if isinstance(action, Doubt | ConfirmAid):
+                await quiz_help(db, state, action)
+                return await workbench(db, space)
             if isinstance(action, ChooseConvention):
                 if state.draft:
                     raise HTTPException(409, "请先交卷或回到讲解核对约定")
@@ -442,4 +494,5 @@ def create_app(
             return state
 
     register_materials(app, vault, read_space)
+    register_tutor(app, vault, spaces, workbench, llm, verify_variant)
     return app

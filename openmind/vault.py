@@ -1,4 +1,5 @@
 import hashlib
+import json
 import re
 import unicodedata
 from contextlib import nullcontext
@@ -13,6 +14,8 @@ from httpx import AsyncClient, HTTPError
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+
+from .workflow import checkpointer
 
 
 class InvalidMaterial(ValueError):
@@ -41,7 +44,7 @@ def _tokenizer():
     return tokenizer
 
 
-def _terms(body: str) -> list[str]:
+def search_terms(body: str) -> list[str]:
     normalized = (
         unicodedata.normalize("NFKC", body)
         .lower()
@@ -116,7 +119,7 @@ class HashFakeEmbedder:
         vectors = []
         for passage in passages:
             vector = [0.0] * 1024
-            for token in _terms(passage):
+            for token in search_terms(passage):
                 digest = hashlib.blake2s(token.encode(), digest_size=2).digest()
                 vector[int.from_bytes(digest) % 1024] += 1
             vectors.append(vector)
@@ -139,6 +142,11 @@ class ConventionConflict(BaseModel):
     next_slot: Citation
     active: Rear | None = None
 
+    def limit_to_definitions(self):
+        for source in (self.tail, self.next_slot):
+            definition = _REAR.search(source.passage)
+            source.page_text = source.passage = definition[0].strip() if definition else ""
+
 
 _REAR = re.compile(
     r"(?<![a-z])rear\s*(?:指针\s*)?(?:指向|表示|指的是|为|[:：→])\s*"
@@ -156,6 +164,7 @@ _SEARCH = text("""
         FROM source_chunks c JOIN source_documents d
             ON d.space_id = c.space_id AND d.id = c.document_id
         WHERE c.space_id = :space AND NOT (c.page_no = ANY(d.excluded_pages))
+            AND (CAST(:chapters AS text[]) IS NULL OR d.chapter = ANY(:chapters))
     ), lexical AS (
         SELECT document_id, page_no, start_pos, end_pos,
             dense_rank() OVER (ORDER BY ts_rank(words, to_tsquery('simple', :terms)) DESC) AS rank
@@ -373,7 +382,7 @@ class KnowledgeVault:
                     "page": page,
                     "start": start,
                     "end": end,
-                    "terms": " ".join(_terms(passage)),
+                    "terms": " ".join(search_terms(passage)),
                     "vector": str(vector),
                 }
                 for (page, start, end, passage), vector in zip(chunks, vectors, strict=True)
@@ -386,11 +395,13 @@ class KnowledgeVault:
         query: str,
         *,
         consent: OutboundConsent | None = None,
+        chapters: list[str] | None = None,
+        connection: AsyncConnection | None = None,
     ) -> list[Citation]:
-        terms = _terms(query)
+        terms = search_terms(query)
         if not terms:
             return []
-        async with self.engine.connect() as db:
+        async with self.engine.connect() if connection is None else nullcontext(connection) as db:
             if isinstance(self.embedder, OpenAICompatibleEmbedder):
                 live = await db.scalar(
                     text("""
@@ -407,6 +418,7 @@ class KnowledgeVault:
                     "space": space_id,
                     "terms": " | ".join(terms),
                     "vector": str(vector),
+                    "chapters": chapters,
                 },
             )
             return [Citation(**row) for row in rows.mappings()]
@@ -443,6 +455,7 @@ class KnowledgeVault:
 
     async def delete_document(self, space_id: UUID, document_id: UUID):
         async with self.engine.begin() as db:
+            await self._changing_materials(db, space_id)
             removed = await db.execute(
                 text("""
                 DELETE FROM source_documents WHERE space_id = :space AND id = :id RETURNING id
@@ -451,6 +464,7 @@ class KnowledgeVault:
             )
             if removed.first() is None:
                 raise MissingMaterial("学习资料不存在")
+            await self._forget_generated(db, space_id, document_id)
 
     async def delete_space(self, space_id: UUID):
         async with self.engine.begin() as db:
@@ -459,6 +473,54 @@ class KnowledgeVault:
             )
             if removed.first() is None:
                 raise MissingMaterial("学习空间不存在")
+            saver = await checkpointer(db)
+            await saver.adelete_thread(str(space_id))
+            await saver.adelete_thread("tutor/" + str(space_id))
+
+    @staticmethod
+    async def _changing_materials(db, space_id):
+        # Serialize source changes with review, dispatch and final generated-card writes.
+        await db.execute(text("SELECT id FROM spaces WHERE id = :id FOR UPDATE"), {"id": space_id})
+        await db.execute(text("DELETE FROM tutor_requests WHERE space_id = :id"), {"id": space_id})
+
+    @staticmethod
+    async def _forget_generated(db, space_id, document_id, pages=None):
+        # Each generated variant has a single-item batch. Keep the Attempt, drop its source and key.
+        await db.execute(
+            text("""
+            UPDATE submission_batches
+            SET questions = jsonb_build_array(jsonb_build_object(
+                'id', questions->0->'id', 'topic', questions->0->'topic',
+                'provenance', 'ai_generated', 'prompt', '题源已删除',
+                'options', jsonb_build_array(), 'answer', NULL
+            ))
+            WHERE space_id = :space AND questions->0->>'provenance' = 'ai_generated'
+              AND questions->0->'citation'->>'document_id' = :document
+              AND (CAST(:pages AS integer[]) IS NULL
+                OR CAST(questions->0->'citation'->>'page' AS integer) = ANY(:pages))
+            """),
+            {"space": space_id, "document": str(document_id), "pages": pages},
+        )
+        data = await db.scalar(
+            text("SELECT state FROM practice_sessions WHERE space_id = :space FOR UPDATE"),
+            {"space": space_id},
+        )
+        if not data:
+            return
+        for bucket in ("cards", "sprint_cards"):
+            cards = data.get(bucket, {})
+            for key, card in list(cards.items()):
+                source = card.get("question", {}).get("citation", {})
+                if source.get("document_id") == str(document_id) and (
+                    pages is None or source["page"] in pages
+                ):
+                    del cards[key]
+        await db.execute(
+            text(
+                "UPDATE practice_sessions SET state = CAST(:state AS jsonb) WHERE space_id = :space"
+            ),
+            {"space": space_id, "state": json.dumps(data)},
+        )
 
     async def ingest(
         self,
@@ -495,6 +557,7 @@ class KnowledgeVault:
             scan_pages=[i for i, page in enumerate(pages, 1) if not page],
         )
         async with self.engine.begin() as db:
+            await self._changing_materials(db, space_id)
             added = await db.execute(
                 text("""
                 INSERT INTO source_documents (space_id, id, name, chapter, topics, page_count)
@@ -530,6 +593,7 @@ class KnowledgeVault:
         if not body.strip() or "\x00" in body:
             raise InvalidMaterial("请提供非空的有效正文")
         async with self.engine.begin() as db:
+            await self._changing_materials(db, space_id)
             changed = await db.execute(
                 text("""
                 UPDATE source_pages SET page_text = :body WHERE space_id = :space
@@ -553,6 +617,7 @@ class KnowledgeVault:
         if any(type(page) is not int or not 1 <= page <= 2**31 - 1 for page in excluded_pages):
             raise InvalidMaterial("排除页必须是资料中的有效页码")
         async with self.engine.begin() as db:
+            await self._changing_materials(db, space_id)
             changed = await db.execute(
                 text("""
                 UPDATE source_documents SET chapter = :chapter, topics = :topics,
@@ -572,6 +637,7 @@ class KnowledgeVault:
             if changed.first() is None:
                 raise InvalidMaterial("资料不存在或排除页超出范围")
             if excluded_pages:
+                await self._forget_generated(db, space_id, document_id, excluded_pages)
                 await db.execute(
                     text("""
                     INSERT INTO convention_conflicts (space_id, tail_id, tail_page, next_id, next_page)

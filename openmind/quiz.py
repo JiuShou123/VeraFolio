@@ -37,6 +37,7 @@ from .curated import (
 )
 from .learning_ledger import Attempt, Replay, replay, submit
 from .vault import ConventionConflict
+from .workflow import checkpoint_quiz
 
 metadata = MetaData()
 drafts = Table(
@@ -95,9 +96,30 @@ disputes = Table(
 )
 
 
-class Dispute(BaseModel, extra="forbid"):
+class QuizItem(BaseModel, extra="forbid"):
     batch_token: UUID
     question_id: str = Field(min_length=1, max_length=128, pattern=r"^[^\x00]+$")
+
+
+class Doubt(QuizItem):
+    doubt: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True, min_length=1, max_length=500, pattern=r"^[^\x00]+$"
+        ),
+    ]
+
+
+class ConfirmAid(QuizItem):
+    confirm_aid: StrictBool
+
+
+class Assistance(BaseModel):
+    answer: str
+    explanation: str
+
+
+class Dispute(QuizItem):
     disputed: StrictBool
     corrected_answer: Literal["A", "B", "C", "D"] | None = None
 
@@ -123,7 +145,7 @@ class Grade(BaseModel):
 class Feedback(Grade):
     diagram_type: Literal["circular_queue", "reserved_slot"] | None = None
     explanation: str
-    citation: Citation
+    citation: Citation | None
 
 
 class VariantOrigin(BaseModel):
@@ -137,33 +159,36 @@ Content = Annotated[
 ]
 
 
-class VariantQuestion(BaseModel, extra="forbid"):
-    space_id: UUID
-    parent_id: Content
-    topic: Content
+class VariantContent(BaseModel, extra="forbid"):
     prompt: Content
     options: tuple[Content, Content, Content, Content]
     answer: Literal["A", "B", "C", "D"]
     hints: tuple[Content, Content]
     explanation: Content
-    sample: bool = False
     script: str | None = None
+
+
+class VariantQuestion(VariantContent):
+    space_id: UUID
+    parent_id: Content
+    topic: Content
+    sample: bool = False
 
 
 def _stem(prompt):
     return re.sub(r"[\s。.,?!、]+", "", unicodedata.normalize("NFKC", prompt).casefold())
 
 
-def candidate_variants(candidates, space_id, review, session):
-    for card in session["cards"].values():
+def candidate_variants(candidates, space_id, review, session=None, *, parents=QUESTIONS):
+    for card in session["cards"].values() if session else ():
         if (
             not card["attempt"]
             and card.get("question", {}).get("verification_status") == "unverified"
         ):
             yield card["question"]
-    parents = {(q["id"], q["topic"]): q for q in QUESTIONS}
+    parents = {(q["id"], q["topic"]): q for q in parents}
     seen = {
-        (q["topic"], _stem(q[part]))
+        (q["topic"], q.get("citation", {}).get("document_id"), _stem(q[part]))
         for q in chain(QUESTIONS, VARIANTS, review.snapshots.values())
         for part in ("prompt", "submitted_prompt")
         if part in q
@@ -173,7 +198,8 @@ def candidate_variants(candidates, space_id, review, session):
         if not parent or candidate.space_id != space_id:
             continue
         stem = _stem(candidate.prompt)
-        if not stem or (candidate.topic, stem) in seen or len(set(candidate.options)) != 4:
+        identity = candidate.topic, parent["citation"].get("document_id"), stem
+        if not stem or identity in seen or len(set(candidate.options)) != 4:
             continue
         yield dict(
             candidate.model_dump(mode="json", exclude={"space_id"}),
@@ -201,6 +227,7 @@ class PreviousAttempt(BaseModel):
 
 class BatchResult(BaseModel):
     attempts: list[Attempt]
+    doubts: dict[str, list[str]]
     summary: Replay
     feedback: list[Feedback | None]
     diagram: QueueDiagram | None
@@ -284,7 +311,8 @@ class Review:
         if not question.get("parent_id"):
             return True
         identity = question["parent_id"], question["topic"]
-        return _convention(None, *identity) == _convention(self.conflict, *identity)
+        convention = question.get("convention", _convention(None, *identity))
+        return convention == _convention(self.conflict, *identity)
 
     def question(self, original):
         q = original.copy()
@@ -317,8 +345,11 @@ class Review:
     def answer_keys(self):
         return {key: self.question(q)["answer"] for key, q in self.snapshots.items()}
 
+    def can_explain(self, q):
+        return q["topic"] not in self.suspended and bool(q["answer"])
+
     def feedback(self, a: Attempt, q: dict) -> Feedback | None:
-        if a.topic in self.suspended or not q["answer"]:
+        if not self.can_explain(q):
             return None
         disputed = (a.batch_token, a.question_id) in self.disputed
         return Feedback(
@@ -390,6 +421,10 @@ async def record_dispute(db, state, action: Dispute):
     raise HTTPException(409, "请先选择本空间已判分的作答")
 
 
+def _doubts(questions):
+    return {q["id"]: q["doubts"] for q in questions if q.get("doubts")}
+
+
 def batch_result(history: list[Attempt], row, review: Review, session) -> BatchResult | None:
     current = [a for a in history if a.batch_token == row.batch_token]
     if current:
@@ -406,6 +441,7 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
             diagram = TAIL_DIAGRAM if conflict and conflict.active == "tail" else DIAGRAM
         return BatchResult(
             attempts=current,
+            doubts=_doubts(row.questions),
             summary=replay(
                 history,
                 row.batch_token,
@@ -468,6 +504,7 @@ async def submit_batch(
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     if facts:
+        await checkpoint_quiz(db, space_id, batch.batch_token, confirm=True)
         snapshots = [
             dict(original, submitted_prompt=q["prompt"])
             for original, q in zip(row.questions, questions, strict=True)
@@ -530,6 +567,37 @@ async def save_draft(db, space_id: UUID, draft: DraftSubmission) -> DraftSubmiss
     return draft.model_copy(update={"revision": row.revision + 1})
 
 
+async def quiz_help(db, state, action: Doubt | ConfirmAid):
+    if not state.draft or action.batch_token != state.draft.batch_token:
+        raise HTTPException(409, "请返回当前未交卷的测验")
+    row = await locked_draft(db, state.id, state.draft)
+    question = next((q for q in row.questions if q["id"] == action.question_id), None)
+    if question is None:
+        raise HTTPException(409, "本轮测验没有这道题")
+    if isinstance(action, Doubt):
+        doubts = question.setdefault("doubts", [])
+        if action.doubt in doubts:
+            return
+        doubts.append(action.doubt)
+    else:
+        if not action.confirm_aid:
+            raise HTTPException(422, "请先确认将本题转为有辅助练习")
+        if not state.review.can_explain(state.review.question(question)):
+            raise HTTPException(409, "教材约定或答案待确认，暂时无法提供解析")
+        question["solution_viewed"] = True
+    await db.execute(
+        update(drafts).where(drafts.c.space_id == state.id).values(questions=row.questions)
+    )
+
+
+async def pending_quiz(db, space_id: UUID) -> bool:
+    submitted = select(batches.c.id).where(
+        batches.c.space_id == space_id, batches.c.batch_token == drafts.c.batch_token
+    )
+    pending = select(drafts).where(drafts.c.space_id == space_id, ~submitted.exists())
+    return await db.scalar(select(pending.exists()))
+
+
 async def current_quiz(db, space_id: UUID, review: Review):
     query = select(drafts).where(drafts.c.space_id == space_id)
     row = (await db.execute(query)).mappings().first()
@@ -539,16 +607,24 @@ async def current_quiz(db, space_id: UUID, review: Review):
         row = (await db.execute(query)).mappings().one()
     session = await read_session(db, space_id, row.batch_token)
     result = batch_result(await read_history(db, space_id), row, review, session)
+    if result is None:
+        await checkpoint_quiz(db, space_id, row.batch_token)
+    questions = [review.question(q) for q in row.questions]
     return {
         "result": result,
+        "doubts": _doubts(row.questions) if result is None else {},
+        "assistance": {
+            q["id"]: Assistance(**q)
+            for q in questions
+            if result is None and q.get("solution_viewed") and review.can_explain(q)
+        },
         "draft": DraftSubmission(
             batch_token=row.batch_token, sheet=row.sheet, revision=row.revision
         )
         if result is None
         else None,
         "questions": [
-            {"id": q["id"], "prompt": review.question(q)["prompt"], "options": q["options"]}
-            for q in row.questions
+            {"id": q["id"], "prompt": q["prompt"], "options": q["options"]} for q in questions
         ],
     }
 

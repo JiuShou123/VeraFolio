@@ -57,7 +57,7 @@ test('T04 · two hints and new independent passes preserve the first retest and 
   await button(page, '重新作答').click()
   await expect(page.getByRole('textbox', { name: '批量作答' })).toHaveValue('')
   await button(page, '回到讲解').click()
-  await expect(page.getByRole('figure')).toBeVisible()
+  await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
 test('viewing a solution and guessing leave honest pending work when the pool runs out', async ({ page }) => {
@@ -99,7 +99,7 @@ test('viewing a solution and guessing leave honest pending work when the pool ru
   await button(page, '重新作答').click()
   await expect(page.getByRole('textbox', { name: '批量作答' })).toHaveValue('')
   await button(page, '回到讲解').click()
-  await expect(page.getByRole('figure')).toBeVisible()
+  await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
 test('practice one by one changes topics without touching the saved chapter assessment', async ({ page }) => {
@@ -121,6 +121,8 @@ test('practice one by one changes topics without touching the saved chapter asse
   await expect(practice).toContainText('标准答案 B · 4')
   await page.reload()
   await expect(practice).toContainText('标准答案 B · 4')
+  await expect(practice).toContainText('交卷后再看这道变式的解析')
+  await expect(practice.getByRole('button', { name: '回到原文' })).toHaveCount(0)
   await expect(practice.getByRole('button', { name: '提出异议' })).toBeVisible()
   await button(page, '提出异议').press('Enter')
   await expect(practice).toContainText('异议处理中')
@@ -133,7 +135,7 @@ test('practice one by one changes topics without touching the saved chapter asse
   await expect(input).toHaveValue('A，B?，C')
   await expect(page.getByRole('radio', { checked: true })).toHaveCount(3)
   await button(page, '回到讲解').click()
-  await expect(page.getByRole('figure')).toBeVisible()
+  await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
 test('T06 · preview, start, refresh and exit a ten-minute sprint with three picks intact', async ({
@@ -186,7 +188,7 @@ test('T06 · preview, start, refresh and exit a ten-minute sprint with three pic
   expect(await page.getByRole('banner').innerText()).toBe(scope)
   await expect(page.getByRole('region', { name: '交卷摘要' })).toHaveCount(0)
   await button(page, '回到讲解').click()
-  await expect(page.getByRole('figure')).toBeVisible()
+  await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
 test('low-burden view takes one chosen topic and returns to the same reading step', async ({ page }) => {
@@ -231,7 +233,7 @@ test('time too short offers a recap and a days-only budget does not invent daily
   await expect(preview).toContainText('只按优先级排序')
   await expect(preview).not.toContainText('小时')
   await button(page, '取消预览').click()
-  await expect(page.getByRole('figure')).toBeVisible()
+  await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
 test('disputing a scored variant updates the visible first retest while preserving the first grade', async ({
@@ -280,7 +282,7 @@ test('disputing a scored variant updates the visible first retest while preservi
   await button(page, '重新作答').click()
   await expect(page.getByRole('textbox', { name: '批量作答' })).toHaveValue('')
   await button(page, '回到讲解').click()
-  await expect(page.getByRole('figure')).toBeVisible()
+  await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
 test('custom scope keeps the user’s units and chapter names after a reload', async ({ page, request }) => {

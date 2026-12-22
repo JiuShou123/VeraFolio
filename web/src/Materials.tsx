@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Files, Search, Text, Upload } from 'lucide-react'
 import { useState } from 'react'
-import { request, type Citation } from './api'
+import { request, type Citation, type Workbench } from './api'
+import { Tutor } from './Tutor'
 import './materials.css'
 
 type SourceDocument = {
@@ -56,7 +57,8 @@ export function Remove({
   )
 }
 
-export function Materials({ space }: { space: string }) {
+export function Materials({ workbench }: { workbench: Workbench }) {
+  const { id: space, quiz_pending: quizPending } = workbench
   const client = useQueryClient()
   const path = '/' + space + '/documents'
   const documents = useQuery({
@@ -118,11 +120,17 @@ export function Materials({ space }: { space: string }) {
 
   return (
     <section className="materials" aria-label="学习资料">
+      {!quizPending && workbench.tutor_available && documents.data && (
+        <Tutor
+          key={JSON.stringify([workbench.coverage, workbench.position, workbench.conflict?.active, documents.data])}
+          space={workbench}
+        />
+      )}
       <h2>
         <Files aria-hidden />
         学习资料
       </h2>
-      <p>仅在本地检索，资料不会发送给外部模型。</p>
+      <p>“查原文”仅在本地检索，不会把资料发送给外部模型。</p>
       {documents.error && <p role="alert">无法读取资料，请刷新重试。</p>}
       <fieldset disabled={saving || searching}>
         <div className="flex gap-2 flex-wrap">
@@ -267,7 +275,7 @@ export function Materials({ space }: { space: string }) {
               )}
             </div>
           ))}
-        {!documents.error && !!documents.data?.length && (
+        {!quizPending && !documents.error && !!documents.data?.length && (
           <form
             className="follow-up"
             onSubmit={(event) => {
@@ -294,7 +302,7 @@ export function Materials({ space }: { space: string }) {
       </fieldset>
       {failure && <p role="alert">{failure}</p>}
       <p role="status">{saving ? '正在保存…' : searching ? '正在检索…' : message}</p>
-      {!documents.error &&
+      {!quizPending && !documents.error &&
         result &&
         result.sources === documents.data &&
         (result.hits.length ? (

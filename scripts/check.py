@@ -15,7 +15,9 @@ import psycopg
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("suite", choices=["all", "backend", "web"], nargs="?", default="all")
+    parser.add_argument(
+        "suite", choices=["all", "backend", "golden", "web"], nargs="?", default="all"
+    )
     args = parser.parse_args()
     os.chdir(Path(__file__).resolve().parents[1])
     subprocess.run(["docker", "build", "-t", "openmind-verifier:1", "verifier"], check=True)
@@ -60,9 +62,15 @@ def main():
                 time.sleep(0.5)
 
         os.environ["OPENMIND_TEST_DATABASE_URL"] = url
+        if args.suite == "golden":
+            subprocess.run(
+                [sys.executable, "-m", "pytest", "-q", "tests/test_golden.py"], check=True
+            )
+            return
         if args.suite != "web":
             subprocess.run([sys.executable, "-m", "pytest", "-q"], check=True)
         if args.suite != "backend":
+            os.environ["OPENMIND_FAKE_LLM"] = "fail_once"
             with socket.socket() as api, socket.socket() as web:
                 api.bind(("127.0.0.1", 0))
                 web.bind(("127.0.0.1", 0))

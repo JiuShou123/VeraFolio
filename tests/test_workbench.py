@@ -1,29 +1,13 @@
 import asyncio
 import json
-from contextlib import asynccontextmanager
 
 import pytest
+from conftest import workbench_client
 from httpx import ASGITransport, AsyncClient
 
 from openmind.curated import QUESTIONS, VARIANTS
 from openmind.main import create_app
 from openmind.sandbox import LocalDeterministicSandboxAdapter
-
-
-@pytest.fixture
-async def client(database_url):
-    async with workbench_client(database_url, sandbox=LocalDeterministicSandboxAdapter()) as http:
-        yield http
-
-
-@asynccontextmanager
-async def workbench_client(database_url, **options):
-    app = create_app(database_url, **options)
-    async with (
-        app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http,
-    ):
-        yield http
 
 
 async def test_first_visit_opens_the_curated_stack_and_queue_space(client):
