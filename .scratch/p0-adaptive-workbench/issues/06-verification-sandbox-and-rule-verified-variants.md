@@ -4,8 +4,8 @@
 
 **Blocked by:** 03: Offline Remediation Loop, TwoStepHint & Time-Boxed SprintOverlay
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `VerificationSandbox` satisfies a clean two-adapter port (`DockerSandboxAdapter` enforcing `--network=none`, read-only root filesystem, CPU/memory limits, and execution timeout; plus a deterministic local adapter for fast unit tests) (`ADR-0003`, Seam 3).
-- [ ] A candidate **VariantQuestion** whose verification script deterministically reproduces its declared answer key promotes to `rule_verified` **VerificationStatus**, displays its provenance clearly (never impersonating past real-exam questions), and can yield **MasteryEvidence** (`5.3`).
-- [ ] A candidate **VariantQuestion** whose script fails, mismatches the key, times out, attempts forbidden I/O/network access, or is absent remains `unverified`: students may view it for practice reference, and submitting it never modifies **MasteryState** or **IndependentRetestPassRate** (`4.1`, `5.3`, `R06`), verified through Seam 3 and Seam 4.
+- [x] `VerificationSandbox` satisfies a clean two-adapter port (`DockerSandboxAdapter` enforcing `--network=none`, read-only root filesystem, CPU/memory limits, and execution timeout; plus a deterministic local adapter for fast unit tests) (`ADR-0003`, Seam 3).
+- [x] A candidate **VariantQuestion** whose verification script deterministically reproduces its declared answer key promotes to `rule_verified` **VerificationStatus**, displays its provenance clearly (never impersonating past real-exam questions), and can yield **MasteryEvidence** (`5.3`).
+- [x] A candidate **VariantQuestion** whose script fails, mismatches the key, times out, attempts forbidden I/O/network access, or is absent remains `unverified`: students may view it for practice reference, and submitting it never modifies **MasteryState** or **IndependentRetestPassRate** (`4.1`, `5.3`, `R06`), verified through Seam 3 and Seam 4.
