@@ -43,9 +43,17 @@ OpenMind is a subject-agnostic adaptive learning workbench for Web, Windows, and
    - **Tab 2 (`掌握账本`)**: Replay-derived **MasteryState** table, **IndependentRetestPassRate** summary, **ConventionConflict** suspension alerts, and direct jump into **RemediationQueue**.
    - **Tab 3 (`模型与隐私`)**: Per-space **OutboundConsent** status, transmission snippet preview, and backend connection status.
 
-### Mobile Single-Column Layout (`360px` viewport)
+### Mobile Single-Column Layout (`360px` viewport & Android App)
 - Directly beneath the compact header, render an **in-flow 3-segment switcher** (`资料与目录` | `学习主区` | `证据与账本`) so users switch panes without scrolling across stacked panels and without floating bars covering content.
 - Minimum interactive target height: `44px`.
+- Reserve mobile safe areas (`env(safe-area-inset-top)` and `env(safe-area-inset-bottom)`) so header controls and bottom footer buttons never collide with Android status bars or system gesture navigation.
+- When the Android soft keyboard opens on the **BatchAnswerSheet** input or AI follow-up input, keep the parsed preview and submit action reachable in document flow without fixed overlays covering the active field.
+
+### Three-Platform Shell Surfaces (Web, Windows App, Android App)
+One shared React + Vite codebase serves all three targets (`ADR-0001`), with explicit visual affordances per target:
+- **Web (`1440 × 900` & responsive)**: Runs cleanly inside a browser tab with default same-origin or local API connection and clean URL routing.
+- **Windows Desktop App (`Tauri v2`)**: Compact desktop workbench chrome (`48px–52px` top bar, crisp hairline panes, keyboard-first shortcuts for pane collapse and quiz submission, and a visible backend status indicator for localhost vs. remote server).
+- **Android App (`Tauri v2`)**: First-class **Server Connection & Sync** panel inside the `模型与隐私` tab (or quick-access gear in the header) for configuring the self-hosted `Server URL`, optional `ACCESS_TOKEN`, one-tap connectivity check, and explicit local IndexedDB sync states (`已同步` / `离线暂存` / `尚未保存，点此重试`).
 
 ## 3. Non-Negotiable Engineering & Accessibility Contracts
 
