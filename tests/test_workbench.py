@@ -2,7 +2,7 @@ import asyncio
 import json
 
 import pytest
-from conftest import workbench_client
+from conftest import events, workbench_client
 from httpx import ASGITransport, AsyncClient
 
 from openmind.curated import QUESTIONS, VARIANTS
@@ -116,6 +116,7 @@ async def test_learn_then_test_waits_for_explicit_confirmation_on_the_final_card
     for position in [1, 2, 3]:
         reading = await client.patch(url, json={"position": position})
         assert reading.json()["questions"] == []
+    assert "保留当前 rear 所指的空位" in events(await client.get(url + "/steps/3"))[0][1]
     assert (await client.patch(url, json={"confirm_walkthrough": 1})).status_code == 422
     quiz = (await client.patch(url, json=confirmation)).json()
     assert quiz["study_mode"] == "learn_then_test"
@@ -137,7 +138,7 @@ async def test_step_explanation_streams_only_the_current_step_and_does_not_move_
     assert step.headers["content-type"].startswith("text/event-stream")
     assert "event: step" in step.text
     assert "(7 + 1) mod 8 = 0" in step.text
-    assert "出栈顺序" not in step.text
+    assert all("出栈顺序" not in text for _, text in events(step))
     assert (await client.get(url)).json() == reading
     assert (await client.get(f"{url}/steps/0")).status_code == 404
     await client.patch(url, json={"study_mode": "direct_test"})
