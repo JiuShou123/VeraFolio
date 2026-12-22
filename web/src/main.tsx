@@ -22,6 +22,7 @@ import { Connection } from './Connection'
 import { Conventions } from './Conventions'
 import {
   localDraft,
+  localReview,
   practiceSelection,
   removeDrafts,
   server,
@@ -1172,7 +1173,10 @@ function Chapter({
               type="学习记录"
               name={space.subject + ' · ' + space.chapter}
               path={'/' + space.id + '/history'}
-              onRemoved={() => client.invalidateQueries({ queryKey: ['space', space.id] })}
+              onRemoved={async () => {
+                await localReview(space.id, null).catch(() => {})
+                await client.invalidateQueries({ queryKey: ['space', space.id] })
+              }}
             />
             <Remove
               type="空间"
@@ -1236,20 +1240,25 @@ function Workspace() {
     },
   })
   const selected = route.useSearch().space
+  const fallbackId = selected ?? '00000000-0000-4000-8000-000000000408'
   const id = selected ? catalog.data?.find((item) => item.id === selected)?.id : catalog.data?.[0]?.id
   const study = useQuery({
-    queryKey: ['space', id],
+    queryKey: ['space', id ?? fallbackId],
     queryFn: () => request<Workbench>('/' + id),
     enabled: !!id,
     gcTime: 0,
   })
   const error = catalog.error ?? study.error
+  useEffect(() => {
+    if (!study.data || study.error) return
+    if (!catalog.data) void catalog.refetch()
+    void localReview(study.data.id, study.data).catch(() => {})
+  }, [study.data, study.error, catalog.data, catalog.refetch])
   const offline = useQuery({
     queryKey: ['offline', selected],
     gcTime: 0,
     enabled: !!error && !(error instanceof AccessDenied) && !study.data,
-    queryFn: async () =>
-      (await localDraft(selected ?? '00000000-0000-4000-8000-000000000408'))?.space ?? null,
+    queryFn: async () => (await localReview(fallbackId)) ?? (await localDraft(fallbackId))?.space ?? null,
   })
   if (offline.isLoading)
     return (
@@ -1257,7 +1266,7 @@ function Workspace() {
         正在恢复本机草稿…
       </p>
     )
-  const space = study.data ?? (error && offline.data)
+  const space = error instanceof AccessDenied ? undefined : study.data ?? (error && offline.data)
   if (!error && !selected && catalog.data?.length === 0)
     return (
       <main className="om-standalone">

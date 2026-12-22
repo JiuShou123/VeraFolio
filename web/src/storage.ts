@@ -84,6 +84,13 @@ export async function localDraft(id: string, value?: LocalDraft | null) {
   return result
 }
 
+export function localReview(id: string, value?: Workbench | null) {
+  const key = [server, id, tokenForServer() ? 'private-review' : 'review']
+  if (value === undefined) return draft<Workbench>(key)
+  // Leave unrelated reading pages on the server.
+  return draft(key, value && (value.result || value.practice) ? { ...value, cards: [] } : null)
+}
+
 export async function practiceSelection(id: string, batch: string, value?: string | null) {
   const key = memoryKey(id, batch)
   const local = unsaved.get(key)
