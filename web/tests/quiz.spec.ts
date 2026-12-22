@@ -1,4 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test'
+import { openPane, openRightTab } from './nav'
 
 test('a server storage failure keeps the exact local sheet through refresh for one-click retry', async ({
   page,
@@ -32,6 +33,7 @@ test('a server storage failure keeps the exact local sheet through refresh for o
     await other.close()
   }
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
@@ -85,6 +87,7 @@ test('a late save reply from a previous visit cannot replace newer unsynced answ
     await page.getByRole('button', { name: '重试保存' }).click()
     await expect(page.getByRole('status')).toContainText('已保存')
     await page.getByRole('button', { name: '回到讲解' }).click()
+    await openPane(page, '资料与目录')
     await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
   } finally {
     release()
@@ -114,6 +117,7 @@ for (const explicit of [true, false]) {
     await page.unroute('**/api/**')
     await page.reload()
     await page.getByRole('button', { name: '回到讲解' }).click()
+    await openPane(page, '资料与目录')
     await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
   })
 }
@@ -161,6 +165,7 @@ test('switching spaces restores the last saved selections including revisions fr
     await page.unroute('**/api/**')
     await page.reload()
     await page.getByRole('button', { name: '回到讲解' }).click()
+    await openPane(page, '资料与目录')
     await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
   } finally {
     await request.delete('/api/spaces/' + other)
@@ -196,6 +201,7 @@ test('an older offline draft cannot overwrite another device without an explicit
     await other.close()
   }
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
@@ -229,6 +235,7 @@ test('denied storage explains the failure, preserves edits and allows an explici
   await page.getByRole('button', { name: '重试保存' }).click()
   await expect(page.getByRole('status')).toContainText('已保存')
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
@@ -237,6 +244,7 @@ test('a deleted quiz cannot reappear from a local draft on an offline refresh', 
   await page.getByRole('button', { name: '直接测' }).click()
   await page.getByRole('textbox', { name: '批量作答' }).fill('C,跳,A')
   await expect(page.getByRole('status')).toContainText('已保存')
+  await openPane(page, '资料与目录')
   await page.getByRole('button', { name: '删除空间', exact: true }).click()
   await page.route('**/api/**', async (route) => {
     if (route.request().method() === 'DELETE') return route.fulfill({ status: 204 })
@@ -248,6 +256,7 @@ test('a deleted quiz cannot reappear from a local draft on an offline refresh', 
   await page.unroute('**/api/**')
   await page.reload()
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
@@ -268,6 +277,7 @@ test('assessment bundle withholds the worked queue example on direct reload', as
     payload.match(/下一格是 rear，在这里停止|占用的位置是 6、7、0|有效下标依次是 6、7、0/)?.[0],
   ).toBeUndefined()
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
@@ -301,6 +311,7 @@ test('50 local selections give visible feedback and an in-flow route back to the
   await back.press('Enter')
   await expect(preview).toBeInViewport()
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
@@ -321,7 +332,7 @@ test('compact sheet previews positional blanks and blocks malformed or excess en
   await input.fill('A,B?,?,跳,D,')
   const error = preview.getByRole('alert')
   await expect(error).toContainText('第 6 项超出题数')
-  await expect(error).toHaveCSS('color', 'rgb(166, 48, 36)')
+  await expect(error).toHaveCSS('color', 'rgb(185, 28, 28)')
   await expect(submit).toBeDisabled()
   await input.fill('A,√,?,跳,D')
   await expect(error).toContainText('第 2 项无法识别')
@@ -332,6 +343,7 @@ test('compact sheet previews positional blanks and blocks malformed or excess en
   await expect(submit).toBeEnabled()
   await expect(page.getByText(/标准答案|解析|提示|6、7、0/)).toHaveCount(0)
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
@@ -355,6 +367,7 @@ test('button picks keep blank positions and support uncertainty, editing and und
   await page.getByRole('button', { name: '撤销' }).click()
   await expect(sheet).toHaveValue(',跳')
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
@@ -381,6 +394,7 @@ test('saved draft restores the identical prompts, options and partial picks in a
     await other.close()
   }
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
@@ -401,6 +415,7 @@ test('unsynced edits survive reload locally, stay ungraded and can be retried', 
   await page.getByRole('button', { name: '重试保存' }).click()
   await expect(page.getByRole('status')).toContainText('已保存')
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
@@ -424,6 +439,7 @@ test('unreachable backend keeps the last local quiz usable across refresh', asyn
   await page.getByRole('button', { name: '重试保存' }).click()
   await expect(page.getByRole('status')).toContainText('已保存')
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
@@ -465,6 +481,7 @@ test('lost confirmation receipt can be retried without duplicating the five grad
     /第 5 题.*循环队列长度.*待补/,
     /第 2 题.*循环队列判空.*待独立验证/,
   ])
+  await openPane(page, '学习主区')
   const review = page.getByRole('article')
   await expect(review).toContainText(/栈的先进后出.*独立正确 1 次/)
   await expect(review).toContainText('答对但不确定')
@@ -473,6 +490,7 @@ test('lost confirmation receipt can be retried without duplicating the five grad
   await expect(review).toContainText('(1 − 6 + 8) mod 8 = 3')
   await page.screenshot({ path: info.outputPath('summary.png') })
   await page.reload()
+  await openRightTab(page, '掌握账本')
   await expect(summary).toContainText('独立通过 0/3')
   await expect(input).toHaveCount(0)
   await page.getByRole('button', { name: '重新作答' }).click()
@@ -485,6 +503,7 @@ test('lost confirmation receipt can be retried without duplicating the five grad
   await page.getByRole('button', { name: '重新作答' }).click()
   await expect(input).toHaveValue('')
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
@@ -499,6 +518,7 @@ test('confirmed blanks have no retest denominator and can inspect the source and
   const summary = page.getByRole('region', { name: '交卷摘要' })
   await expect(summary).toContainText('未答 3')
   await expect(summary).toContainText('不适用')
+  await openPane(page, '学习主区')
   const last = page.getByRole('button', { name: '回到原文' }).last()
   await expect(last).toBeVisible()
   await last.press('Enter')
@@ -507,9 +527,11 @@ test('confirmed blanks have no retest denominator and can inspect the source and
   await expect(last).toBeFocused()
   await page.getByText('看下标回绕图').click()
   await expect(page.getByRole('figure')).toContainText('6 → 7 → 0')
+  await openRightTab(page, '掌握账本')
   await page.getByRole('button', { name: '重新作答' }).click()
   await expect(page.getByRole('textbox', { name: '批量作答' })).toHaveValue('')
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
@@ -540,6 +562,8 @@ test('T02 · a question stays with its item until the chapter review without rev
   await expect(page.getByRole('button', { name: '这一步怎么来的？' })).toHaveCount(0)
   await page.getByRole('button', { name: '继续本章测验' }).click()
   await page.getByRole('button', { name: '确认交卷' }).press('Enter')
+  await expect(page.getByRole('region', { name: '交卷摘要' })).toBeVisible()
+  await openPane(page, '学习主区')
   const review = page.locator('#queue-length')
   await expect(review).toContainText('交卷前的疑问')
   await expect(review).toContainText(doubt)
@@ -554,11 +578,13 @@ test('T02 · a question stays with its item until the chapter review without rev
   await expect(preview).not.toContainText('跳,跳,跳,跳,?')
   await preview.getByRole('button', { name: '取消外发' }).press('Enter')
   await expect(ask).toBeFocused()
+  await openRightTab(page, '掌握账本')
   await expect(page.getByRole('region', { name: '交卷摘要' })).toContainText('共 5 题')
   await page.getByRole('button', { name: '重新作答' }).click()
   await expect(input).toHaveValue('')
   await expect(item).not.toContainText(doubt)
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
@@ -596,12 +622,16 @@ test('T02 · only the confirmed item uses aided practice and the rest of the she
   expect(await page.getByRole('main').evaluate((main) => main.scrollWidth <= main.clientWidth)).toBe(true)
   await page.screenshot({ path: info.outputPath('aided-item.png') })
   await page.getByRole('button', { name: '确认交卷' }).press('Enter')
+  await expect(page.getByRole('region', { name: '交卷摘要' })).toBeVisible()
+  await openPane(page, '学习主区')
   await expect(page.locator('#queue-empty')).toContainText('已看解析')
   await expect(page.locator('#queue-empty')).toContainText('待独立验证')
+  await openRightTab(page, '掌握账本')
   await page.getByRole('button', { name: '重新作答' }).click()
   await expect(sheet).toHaveValue('')
   await expect(page.getByText(/标准答案/)).toHaveCount(0)
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
@@ -653,5 +683,6 @@ test('keyboard only · choose, mark confidence, confirm blanks and submit with t
   await page.getByRole('button', { name: '重新作答' }).click()
   await expect(input).toHaveValue('')
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })

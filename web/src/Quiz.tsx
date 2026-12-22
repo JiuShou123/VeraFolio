@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient, type UseMutateFunction } from '@tanstack/react-query'
 import { List } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   request,
   type Action,
@@ -140,7 +141,18 @@ function QuizHelp({ space, pending, study, id }: QuizProps & { id: string }) {
   )
 }
 
-export function Quiz({ space, pending, study }: QuizProps) {
+export function Quiz({
+  space,
+  pending,
+  study,
+  inlineSheet = true,
+  sheetHost = null,
+  onSubmitted,
+}: QuizProps & {
+  inlineSheet?: boolean
+  sheetHost?: HTMLElement | null
+  onSubmitted?: () => void
+}) {
   const { questions } = space
   const [sheet, setSheet] = useState(space.draft?.sheet ?? '')
   const saved = useRef(space.draft!)
@@ -165,6 +177,7 @@ export function Quiz({ space, pending, study }: QuizProps) {
     onSuccess: (result) => {
       client.setQueryData(['space', space.id], { ...space, draft: null, quiz_pending: false, result })
       if (result.missing_topics.length) void client.invalidateQueries({ queryKey: ['space', space.id] })
+      onSubmitted?.()
     },
   })
   useEffect(() => {
@@ -246,72 +259,80 @@ export function Quiz({ space, pending, study }: QuizProps) {
   // Keep unsaved edits in this component even when storage is disabled.
   if (space.sprint) return null
   if (status === '正在恢复…') return <p role="status">{status}</p>
+  const sheetNav = (
+    <nav className="om-quiz-sheet" aria-label="测验题号">
+      <div className="flex justify-between items-center">
+        <h2>
+          <List aria-hidden />
+          答题卡
+        </h2>
+        <button disabled={submit.isPending || previous === undefined} onClick={() => edit(previous!, true)}>
+          撤销
+        </button>
+      </div>
+      <label htmlFor="sheet">批量作答</label>
+      <textarea
+        id="sheet"
+        disabled={submit.isPending || conflict}
+        value={sheet}
+        maxLength={2048}
+        rows={2}
+        onChange={(e) => edit(e.target.value)}
+      />
+      <p role="status" className={status.startsWith('尚未保存') ? 'unsaved' : ''}>
+        {status}
+      </p>
+      {conflict ? (
+        <>
+          <p role="alert" className="whitespace-pre-wrap wrap-anywhere">
+            另一设备已更新，已同步答案为 {saved.current.sheet || '全空'}。请核对后选择。
+          </p>
+          <button onClick={() => edit(saved.current.sheet)}>采用已同步答案</button>
+          <button onClick={() => edit(sheet)}>保留本机答案并同步</button>
+        </>
+      ) : (
+        status.startsWith('尚未保存') && <button onClick={() => edit(sheet)}>重试保存</button>
+      )}
+      <p>用逗号或换行分隔。选项后加 ? 表示不确定，单写 ? 表示不会，跳表示跳过。</p>
+      <h3>作答预览 · 点击题号定位</h3>
+      {questions.map(({ id }, i) => (
+        <a
+          key={id}
+          aria-label={`第 ${i + 1} 题`}
+          aria-describedby={'answer-' + id}
+          href={'#' + id}
+          className={['未答', '无效'].includes(answers[i].label) ? 'blank' : ''}
+        >
+          <span>{i + 1}</span>
+          <strong id={'answer-' + id}>{answers[i].label}</strong>
+        </a>
+      ))}
+      {error && <p role="alert">{error}</p>}
+      {blanks && (
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+          确认留空
+        </label>
+      )}
+      {submit.error && <p role="alert">未收到交卷结果，答案已保留。请再次确认交卷。</p>}
+      <button
+        className="primary"
+        onClick={() => submit.mutate()}
+        disabled={pending || submit.isPending || conflict || !!error || (blanks && !confirmed)}
+      >
+        {submit.isPending ? '正在交卷…' : '确认交卷'}
+      </button>
+    </nav>
+  )
   return (
     <>
-      <nav className="panel question-index" aria-label="测验题号">
-        <div className="flex justify-between items-center">
-          <h2>
-            <List aria-hidden />
-            答题卡
-          </h2>
-          <button disabled={submit.isPending || previous === undefined} onClick={() => edit(previous!, true)}>
-            撤销
-          </button>
-        </div>
-        <label htmlFor="sheet">批量作答</label>
-        <textarea
-          id="sheet"
-          disabled={submit.isPending || conflict}
-          value={sheet}
-          maxLength={2048}
-          rows={2}
-          onChange={(e) => edit(e.target.value)}
-        />
-        <p role="status" className={status.startsWith('尚未保存') ? 'unsaved' : ''}>{status}</p>
-        {conflict ? (
-          <>
-            <p role="alert" className="whitespace-pre-wrap wrap-anywhere">
-              另一设备已更新，已同步答案为 {saved.current.sheet || '全空'}。请核对后选择。
-            </p>
-            <button onClick={() => edit(saved.current.sheet)}>采用已同步答案</button>
-            <button onClick={() => edit(sheet)}>保留本机答案并同步</button>
-          </>
-        ) : (
-          status.startsWith('尚未保存') && <button onClick={() => edit(sheet)}>重试保存</button>
-        )}
-        <p>用逗号或换行分隔。选项后加 ? 表示不确定，单写 ? 表示不会，跳表示跳过。</p>
-        <h3>作答预览 · 点击题号定位</h3>
-        {questions.map(({ id }, i) => (
-          <a
-            key={id}
-            aria-label={`第 ${i + 1} 题`}
-            aria-describedby={'answer-' + id}
-            href={'#' + id}
-            className={['未答', '无效'].includes(answers[i].label) ? 'blank' : ''}
-          >
-            <span>{i + 1}</span>
-            <strong id={'answer-' + id}>{answers[i].label}</strong>
-          </a>
-        ))}
-        {error && <p role="alert">{error}</p>}
-        {blanks && (
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-            确认留空
-          </label>
-        )}
-        {submit.error && <p role="alert">未收到交卷结果，答案已保留。请再次确认交卷。</p>}
-        <button
-          className="primary"
-          onClick={() => submit.mutate()}
-          disabled={pending || submit.isPending || conflict || !!error || (blanks && !confirmed)}
-        >
-          {submit.isPending ? '正在交卷…' : '确认交卷'}
-        </button>
-      </nav>
-      <article className="panel" aria-label="学习区">
-        <div className="flex items-center justify-between gap-2">
-          <div className="eyebrow">自编样题 · {questions.length} 题</div>
+      {inlineSheet ? sheetNav : sheetHost ? createPortal(sheetNav, sheetHost) : null}
+      <article className="om-card" aria-label="学习区">
+        <div className="om-card-header">
+          <div>
+            <div className="eyebrow">自编样题 · {questions.length} 题</div>
+            <h1>章节测验</h1>
+          </div>
           <button
             onClick={() => study({ study_mode: 'learn_then_test' })}
             disabled={pending || submit.isPending}
@@ -319,7 +340,6 @@ export function Quiz({ space, pending, study }: QuizProps) {
             回到讲解
           </button>
         </div>
-        <h1>章节测验</h1>
         {questions.map((question, index) => (
           <fieldset
             className="question"
@@ -347,7 +367,8 @@ export function Quiz({ space, pending, study }: QuizProps) {
               )
             })}
             <span className="eyebrow" aria-live="polite">
-              {answers[index].choice ? '已选 ' : '本题 · '}{answers[index].label}
+              {answers[index].choice ? '已选 ' : '本题 · '}
+              {answers[index].label}
             </span>
             <div className="answer-flags">
               <button
@@ -370,9 +391,11 @@ export function Quiz({ space, pending, study }: QuizProps) {
             <QuizHelp space={space} pending={pending} study={study} id={question.id} />
           </fieldset>
         ))}
-        <a href="#sheet" className="inline-block py-3 mt-4 underline">
-          回到答题卡
-        </a>
+        <div className="om-card-footer">
+          <a href="#sheet" className="inline-flex items-center py-2 text-sm font-medium text-[var(--accent)] underline">
+            回到答题卡
+          </a>
+        </div>
       </article>
     </>
   )

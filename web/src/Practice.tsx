@@ -66,7 +66,7 @@ export function Practice({ card, space, study, pending }: PracticeProps & { card
   const skipped = attempt?.confidence === 'self_skipped'
   const uncertain = sheet.length === 2 && sheet.endsWith('?')
   return (
-    <section className="panel practice" aria-label="变式练习" ref={article} tabIndex={-1}>
+    <section className="om-card practice" aria-label="变式练习" ref={article} tabIndex={-1}>
       <div className="eyebrow">{variantLabel(card, card.verification_status)}</div>
       <h1>{topic}</h1>
       {attempt && feedback ? (
@@ -181,7 +181,7 @@ export function Practice({ card, space, study, pending }: PracticeProps & { card
               看答案
             </button>
           </div>
-          <p className="text-sm text-[var(--muted)]">
+          <p className="text-sm text-[var(--ink-muted)]">
             {reference
               ? '本题不计分，不影响掌握状态。看答案会结束这题。'
               : '看答案会结束这题。看提示或不确定时答对，需要换新题独立验证。'}

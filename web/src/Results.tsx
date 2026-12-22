@@ -17,7 +17,132 @@ const states: Record<string, string> = {
   conflict_suspended: '暂停计分',
 }
 
-export function Results({
+function stateBadgeClass(state: string) {
+  if (state === 'provisionally_mastered') return 'om-badge om-badge-ok'
+  if (state === 'needs_remediation' || state === 'conflict_suspended') return 'om-badge om-badge-err'
+  if (state === 'needs_verification') return 'om-badge om-badge-warn'
+  if (state === 'verified_once') return 'om-badge om-badge-accent'
+  return 'om-badge'
+}
+
+export function ResultsLedger({
+  space,
+  result,
+  pending,
+  study,
+  onJumpToCenter,
+}: {
+  space: Workbench
+  result: BatchResult
+  pending: boolean
+  study: (action: Action) => void
+  onJumpToCenter?: () => void
+}) {
+  const { attempts, summary, feedback } = result
+  const card = space.practice
+  const summaryRef = useRef<HTMLElement>(null)
+  const { counts, queue, mastery, retest } = summary
+  const { right = 0, wrong = 0, unknown = 0, self_skipped = 0, unanswered = 0 } = counts
+  const suspended = feedback.filter((item) => !item).length
+  const paused = result.conflict?.active ? '原题选项与当前约定不匹配' : '待确认教材约定'
+  const disputed = feedback.filter((item) => item?.disputed).length
+  useEffect(() => {
+    void localDraft(space.id, null).catch(() => {})
+    if (!card) summaryRef.current?.focus()
+  }, [space.id, attempts[0]?.batch_token])
+
+  return (
+    <section
+      className="om-panel-card om-ledger-summary"
+      aria-label="交卷摘要"
+      tabIndex={-1}
+      ref={summaryRef}
+    >
+      <h2>交卷摘要</h2>
+      <div className="om-stat-pair">
+        <div className="om-stat-box">
+          <div className="om-stat-num">
+            {retest.total ? `${retest.passed}/${retest.total}` : '—'}
+          </div>
+          <div className="om-stat-cap">新题独立通过率</div>
+        </div>
+        <div className="om-stat-box">
+          <div className="om-stat-num">
+            {right + wrong}/{attempts.length}
+          </div>
+          <div className="om-stat-cap">有效选项</div>
+        </div>
+      </div>
+      <strong>
+        共 {attempts.length} 题，有效选项 {right + wrong} 题
+      </strong>
+      <p aria-live="polite" className="om-muted-note">
+        答对 {right} · 答错 {wrong} · 不会 {unknown} · 跳过 {self_skipped} · 未答 {unanswered}
+      </p>
+      {suspended > 0 && (
+        <p className="om-badge om-badge-err self-start">
+          {paused} · 暂停计分 {suspended} 题
+        </p>
+      )}
+      {disputed > 0 && <p className="om-badge om-badge-warn self-start">异议待处理 {disputed} 题</p>}
+      <h3>补弱队列</h3>
+      {!queue.length && <p className="om-muted-note">本轮暂无待补项</p>}
+      {queue.map((topic) => {
+        const index = attempts.findIndex((a) => a.topic === topic)
+        if (card)
+          return (
+            <button
+              key={topic}
+              disabled={pending || result.missing_topics.includes(topic)}
+              onClick={() => {
+                study({ practice: topic, round_token: card.round_token })
+                onJumpToCenter?.()
+              }}
+            >
+              {topic} · {result.missing_topics.includes(topic) ? '待补题' : states[mastery[topic]]}
+            </button>
+          )
+        return (
+          <a key={topic} href={'#' + attempts[index].question_id} onClick={() => onJumpToCenter?.()}>
+            <span>
+              第 {index + 1} 题 · {topic}
+            </span>
+            <strong className={stateBadgeClass(mastery[topic])}>{states[mastery[topic]]}</strong>
+          </a>
+        )
+      })}
+      <h3>新题独立通过率</h3>
+      {retest.total ? (
+        <>
+          <strong>
+            独立通过 {retest.passed}/{retest.total}
+          </strong>
+          <p className="om-muted-note">
+            首道新题 · 复测题供给 {retest.total - retest.missing}/{retest.total}
+          </p>
+          <p className="om-muted-note">
+            未开始 {retest.not_started} · 辅助完成 {retest.assisted} · 缺题 {retest.missing} · 放弃{' '}
+            {retest.abandoned} · 未通过 {retest.failed}
+          </p>
+        </>
+      ) : (
+        <p className="om-muted-note">不适用</p>
+      )}
+      <button
+        disabled={pending}
+        onClick={() => {
+          study({ restart_batch: attempts[0].batch_token })
+          onJumpToCenter?.()
+        }}
+      >
+        重新作答
+      </button>
+      <p className="om-muted-note">重做原题不会增加独立正确记录。</p>
+    </section>
+  )
+}
+
+export function ResultsReview({
   space,
   result,
   pending,
@@ -32,248 +157,192 @@ export function Results({
   const round = attempts[0].batch_token
   const prior = result.retests.filter(({ attempt }) => attempt.round_token !== round)
   const card = space.practice
-  const summaryRef = useRef<HTMLElement>(null)
-  const { counts, queue, mastery, retest } = summary
-  const { right = 0, wrong = 0, unknown = 0, self_skipped = 0, unanswered = 0 } = counts
-  const suspended = feedback.filter((item) => !item).length
+  const { queue, mastery } = summary
   const paused = result.conflict?.active ? '原题选项与当前约定不匹配' : '待确认教材约定'
-  const disputed = feedback.filter((item) => item?.disputed).length
   useEffect(() => {
     void localDraft(space.id, null).catch(() => {})
-    if (!card) summaryRef.current?.focus()
   }, [space.id])
+
+  if (card) {
+    return <Practice key={card.batch_token} card={card} space={space} study={study} pending={pending} />
+  }
+
   return (
-    <>
-      <section className="panel question-index summary" aria-label="交卷摘要" tabIndex={-1} ref={summaryRef}>
-        <h2>交卷摘要</h2>
-        <strong>
-          共 {attempts.length} 题，有效选项 {right + wrong} 题
-        </strong>
-        <p aria-live="polite">
-          答对 {right} · 答错 {wrong} · 不会 {unknown} · 跳过 {self_skipped} · 未答 {unanswered}
-        </p>
-        {suspended > 0 && (
-          <p className="badge">
-            {paused} · 暂停计分 {suspended} 题
-          </p>
-        )}
-        {disputed > 0 && <p className="badge">异议待处理 {disputed} 题</p>}
-        <h3>补弱队列</h3>
-        {!queue.length && <p>本轮暂无待补项</p>}
-        {queue.map((topic) => {
-          const index = attempts.findIndex((a) => a.topic === topic)
-          if (card)
-            return (
-              <button
-                key={topic}
-                disabled={pending || result.missing_topics.includes(topic)}
-                onClick={() => study({ practice: topic, round_token: card.round_token })}
-              >
-                {topic} · {result.missing_topics.includes(topic) ? '待补题' : states[mastery[topic]]}
-              </button>
-            )
-          return (
-            <a key={topic} href={'#' + attempts[index].question_id}>
-              <span>
-                第 {index + 1} 题 · {topic}
-              </span>
-              <strong>{states[mastery[topic]]}</strong>
-            </a>
-          )
-        })}
-        <h3>新题独立通过率</h3>
-        {retest.total ? (
-          <>
-            <strong>
-              独立通过 {retest.passed}/{retest.total}
-            </strong>
-            <p>
-              首道新题 · 复测题供给 {retest.total - retest.missing}/{retest.total}
-            </p>
-            <p>
-              未开始 {retest.not_started} · 辅助完成 {retest.assisted} · 缺题 {retest.missing} · 放弃{' '}
-              {retest.abandoned} · 未通过 {retest.failed}
-            </p>
-          </>
-        ) : (
-          <p>不适用</p>
-        )}
-        <button disabled={pending} onClick={() => study({ restart_batch: attempts[0].batch_token })}>
-          重新作答
-        </button>
-        <p>重做原题不会增加独立正确记录。</p>
-      </section>
-      {card ? (
-        <Practice key={card.batch_token} card={card} space={space} study={study} pending={pending} />
-      ) : (
-        <article className="panel" aria-label="学习区">
-          <div className="flex items-center justify-between gap-2">
-            <div className="eyebrow">自编样题 · 已交卷</div>
-            <button onClick={() => study({ study_mode: 'learn_then_test' })} disabled={pending}>
-              回到讲解
-            </button>
-          </div>
+    <article className="om-card" aria-label="学习区">
+      <div className="om-card-header">
+        <div>
+          <div className="eyebrow">自编样题 · 已交卷</div>
           <h1>逐题回顾</h1>
-          {result.deleted_source_topics.map((topic) => (
-            <p className="badge" key={topic}>{topic} · 题源已删除</p>
+        </div>
+        <button onClick={() => study({ study_mode: 'learn_then_test' })} disabled={pending}>
+          回到讲解
+        </button>
+      </div>
+      {result.deleted_source_topics.map((topic) => (
+        <p className="om-badge om-badge-warn self-start" key={topic}>
+          {topic} · 题源已删除
+        </p>
+      ))}
+      {result.conflict && <Conventions conflict={result.conflict} pending={pending} study={study} />}
+      {prior.length > 0 && (
+        <details>
+          <summary>查看往期变式（{prior.length} 次）</summary>
+          {prior.map(({ attempt, prompt, options, feedback, ...origin }) => (
+            <section key={attempt.batch_token} role="group" aria-label="往期变式" className="review">
+              <h2>{attempt.topic}</h2>
+              <p className="eyebrow">{variantLabel(origin, attempt.verification_status)}</p>
+              <p>{prompt}</p>
+              <p>提示 {attempt.hints_used} 次</p>
+              <AttemptGrade
+                attempt={attempt}
+                grade={feedback}
+                options={options}
+                paused={paused}
+                pending={pending}
+                study={study}
+              />
+              {feedback && !feedback.disputed && <p>{feedback.explanation}</p>}
+              {feedback && <Reading citation={feedback.citation} />}
+            </section>
           ))}
-          {result.conflict && <Conventions conflict={result.conflict} pending={pending} study={study} />}
-          {prior.length > 0 && (
-            <details>
-              <summary>查看往期变式（{prior.length} 次）</summary>
-              {prior.map(({ attempt, prompt, options, feedback, ...origin }) => (
-                <section key={attempt.batch_token} role="group" aria-label="往期变式" className="review">
-                  <h2>{attempt.topic}</h2>
-                  <p className="eyebrow">{variantLabel(origin, attempt.verification_status)}</p>
-                  <p>{prompt}</p>
-                  <p>提示 {attempt.hints_used} 次</p>
-                  <AttemptGrade
-                    attempt={attempt}
-                    grade={feedback}
-                    options={options}
-                    paused={paused}
-                    pending={pending}
-                    study={study}
-                  />
-                  {feedback && !feedback.disputed && <p>{feedback.explanation}</p>}
-                  {feedback && <Reading citation={feedback.citation} />}
-                </section>
-              ))}
-            </details>
-          )}
-          {attempts.map((attempt, i) => {
-            const question = space.questions[i]
-            const grade = feedback[i]
-            const { topic } = attempt
-            const records = result.retests.filter(
-              (r) => r.attempt.topic === topic && r.attempt.round_token === round,
-            )
-            const evidence = summary.evidence[topic] ?? []
-            const mastered = mastery[topic] === 'provisionally_mastered'
-            const resume = space.pending_retests.includes(topic) && !queue.includes(topic)
-            const needsRetest = queue.includes(topic) || (
-              records.length > 0 && mastery[topic] === 'verified_once' && !summary.skipped.includes(topic)
-            )
-            const previous = result.previous.filter(
-              (p) => p.attempt.question_id === attempt.question_id && p.attempt.topic === attempt.topic,
-            )
-            return (
-              <section className="review" key={attempt.question_id} id={attempt.question_id}>
-                <h2>
-                  第 {i + 1} 题 · {attempt.topic}
-                  <span className="badge">{states[mastery[attempt.topic]]}</span>
-                </h2>
-                <p>{question.prompt}</p>
-                {result.doubts?.[question.id]?.map((note) => (
-                  <div key={note}>
-                    <p className="whitespace-pre-wrap">
-                      <strong>交卷前的疑问</strong> · {note}
-                    </p>
-                    {space.tutor_available && <Tutor space={space} doubt={note} />}
-                  </div>
+        </details>
+      )}
+      {attempts.map((attempt, i) => {
+        const question = space.questions[i]
+        const grade = feedback[i]
+        const { topic } = attempt
+        const records = result.retests.filter(
+          (r) => r.attempt.topic === topic && r.attempt.round_token === round,
+        )
+        const evidence = summary.evidence[topic] ?? []
+        const mastered = mastery[topic] === 'provisionally_mastered'
+        const resume = space.pending_retests.includes(topic) && !queue.includes(topic)
+        const needsRetest =
+          queue.includes(topic) ||
+          (records.length > 0 && mastery[topic] === 'verified_once' && !summary.skipped.includes(topic))
+        const previous = result.previous.filter(
+          (p) => p.attempt.question_id === attempt.question_id && p.attempt.topic === attempt.topic,
+        )
+        return (
+          <section className="review" key={attempt.question_id} id={attempt.question_id}>
+            <h2>
+              第 {i + 1} 题 · {attempt.topic}
+              <span className={stateBadgeClass(mastery[attempt.topic])}>{states[mastery[attempt.topic]]}</span>
+            </h2>
+            <p>{question.prompt}</p>
+            {result.doubts?.[question.id]?.map((note) => (
+              <div key={note} className="grid gap-2">
+                <p className="whitespace-pre-wrap">
+                  <strong>交卷前的疑问</strong> · {note}
+                </p>
+                {space.tutor_available && <Tutor space={space} doubt={note} />}
+              </div>
+            ))}
+            <AttemptGrade
+              attempt={attempt}
+              grade={grade}
+              options={question.options}
+              paused={paused}
+              pending={pending}
+              study={study}
+            />
+            {grade && <p>{grade.explanation}</p>}
+            {grade?.diagram_type === 'reserved_slot' && (
+              <ReservedSlot tail={result.conflict?.active === 'tail'} />
+            )}
+            {grade?.diagram_type === 'circular_queue' && result.diagram && (
+              <>
+                <details>
+                  <summary>看下标回绕图</summary>
+                  <Queue key={result.conflict?.active} {...result.diagram} />
+                </details>
+                <details>
+                  <summary>为什么要加 N</summary>
+                  <p>
+                    跨过下标 0 后，rear 比 front 小。加上一整圈 N，把负差转回非负的步数。未跨界时，多加的一圈会被取模消去。
+                  </p>
+                </details>
+              </>
+            )}
+            {grade && <Reading citation={grade.citation} />}
+            {previous.length > 0 && (
+              <details>
+                <summary>查看往期作答（{previous.length} 次）</summary>
+                {previous.map((p, index) => (
+                  <section
+                    className="mt-3"
+                    role="group"
+                    aria-label="往期作答"
+                    key={p.attempt.batch_token}
+                  >
+                    <h3>第 {index + 1} 次作答</h3>
+                    <p>{p.prompt}</p>
+                    <AttemptGrade
+                      attempt={p.attempt}
+                      grade={p.feedback}
+                      options={p.options}
+                      paused={paused}
+                      pending={pending}
+                      study={study}
+                    />
+                  </section>
                 ))}
-                <AttemptGrade
-                  attempt={attempt}
-                  grade={grade}
-                  options={question.options}
-                  paused={paused}
-                  pending={pending}
-                  study={study}
-                />
-                {grade && <p>{grade.explanation}</p>}
-                {grade?.diagram_type === 'reserved_slot' && (
-                  <ReservedSlot tail={result.conflict?.active === 'tail'} />
-                )}
-                {grade?.diagram_type === 'circular_queue' && result.diagram && (
-                  <>
-                    <details>
-                      <summary>看下标回绕图</summary>
-                      <Queue key={result.conflict?.active} {...result.diagram} />
-                    </details>
-                    <details>
-                      <summary>为什么要加 N</summary>
-                      <p>
-                        跨过下标 0 后，rear 比 front 小。加上一整圈
-                        N，把负差转回非负的步数。未跨界时，多加的一圈会被取模消去。
-                      </p>
-                    </details>
-                  </>
-                )}
-                {grade && <Reading citation={grade.citation} />}
-                {previous.length > 0 && (
-                  <details>
-                    <summary>查看往期作答（{previous.length} 次）</summary>
-                    {previous.map((p, index) => (
-                      <section
-                        className="mt-3"
-                        role="group"
-                        aria-label="往期作答"
-                        key={p.attempt.batch_token}
-                      >
-                        <h3>第 {index + 1} 次作答</h3>
-                        <p>{p.prompt}</p>
+              </details>
+            )}
+            {records.length > 0 && (
+              <details>
+                <summary>{mastered ? '展开两次独立正确记录' : '查看复测记录'}</summary>
+                <section aria-label={mastered ? '掌握证据' : '复测记录'}>
+                  {records.map(({ attempt: a, prompt, options, feedback, ...origin }) => {
+                    const independent = evidence.some((e) => e.batch_token === a.batch_token)
+                    if (mastered && !independent) return null
+                    return (
+                      <div className="mt-4" key={a.batch_token}>
+                        <p className="eyebrow">{variantLabel(origin, a.verification_status)}</p>
+                        <p>{prompt}</p>
+                        {independent && <strong>首次独立答对</strong>}
+                        <p>提示 {a.hints_used} 次</p>
                         <AttemptGrade
-                          attempt={p.attempt}
-                          grade={p.feedback}
-                          options={p.options}
+                          attempt={a}
+                          grade={feedback}
+                          options={options}
                           paused={paused}
                           pending={pending}
                           study={study}
                         />
-                      </section>
-                    ))}
-                  </details>
-                )}
-                {records.length > 0 && (
-                  <details>
-                    <summary>{mastered ? '展开两次独立正确记录' : '查看复测记录'}</summary>
-                    <section aria-label={mastered ? '掌握证据' : '复测记录'}>
-                      {records.map(({ attempt: a, prompt, options, feedback, ...origin }) => {
-                        const independent = evidence.some((e) => e.batch_token === a.batch_token)
-                        if (mastered && !independent) return null
-                        return (
-                          <div className="mt-4" key={a.batch_token}>
-                            <p className="eyebrow">{variantLabel(origin, a.verification_status)}</p>
-                            <p>{prompt}</p>
-                            {independent && <strong>首次独立答对</strong>}
-                            <p>提示 {a.hints_used} 次</p>
-                            <AttemptGrade
-                              attempt={a}
-                              grade={feedback}
-                              options={options}
-                              paused={paused}
-                              pending={pending}
-                              study={study}
-                            />
-                            {feedback && !feedback.disputed && <p>{feedback.explanation}</p>}
-                            {feedback && <Reading citation={feedback.citation} />}
-                          </div>
-                        )
-                      })}
-                    </section>
-                  </details>
-                )}
-                {resume ? (
-                  <button disabled={pending} onClick={() => study({ practice: topic, round_token: round })}>
-                    继续作答 · {topic}
-                  </button>
-                ) : needsRetest &&
-                  (result.missing_topics.includes(topic) ? (
-                    <MissingVariant topic={topic} space={space} pending={pending} study={study} />
-                  ) : (
-                    <button
-                      className="primary"
-                      disabled={pending}
-                      onClick={() => study({ practice: topic, round_token: attempt.batch_token })}
-                    >
-                      补弱 · {topic}
-                    </button>
-                  ))}
-              </section>
-            )
-          })}
-        </article>
-      )}
-    </>
+                        {feedback && !feedback.disputed && <p>{feedback.explanation}</p>}
+                        {feedback && <Reading citation={feedback.citation} />}
+                      </div>
+                    )
+                  })}
+                </section>
+              </details>
+            )}
+            {resume ? (
+              <button
+                className="self-start"
+                disabled={pending}
+                onClick={() => study({ practice: topic, round_token: round })}
+              >
+                继续作答 · {topic}
+              </button>
+            ) : (
+              needsRetest &&
+              (result.missing_topics.includes(topic) ? (
+                <MissingVariant topic={topic} space={space} pending={pending} study={study} />
+              ) : (
+                <button
+                  className="primary self-start"
+                  disabled={pending}
+                  onClick={() => study({ practice: topic, round_token: attempt.batch_token })}
+                >
+                  补弱 · {topic}
+                </button>
+              ))
+            )}
+          </section>
+        )
+      })}
+    </article>
   )
 }

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { openPane } from './nav'
 
 test('direct test starts immediately and keeps the same reading spot on return', async ({ page }) => {
   await page.goto('/')
@@ -47,11 +48,13 @@ test('each space keeps its scope, reading card and mode after switching or reloa
 
 test('chapter outline jumps to a named explanation and tracks the saved position', async ({ page }) => {
   await page.goto('/')
+  await openPane(page, '资料与目录')
   const outline = page.getByRole('navigation', { name: '本章目录' })
   await expect(outline).toBeVisible()
   await outline.getByRole('button', { name: /队列长度/ }).click()
   await expect(page.getByRole('heading', { level: 1 })).toContainText('队长怎么算')
   await page.reload()
+  await openPane(page, '资料与目录')
   await expect(outline.getByRole('button', { name: /队列长度/ })).toHaveAttribute('aria-current', 'step')
   await expect(page.getByRole('heading', { name: '章节测验' })).toHaveCount(0)
   await outline.getByRole('button', { name: /进出顺序/ }).press('Enter')
@@ -81,5 +84,6 @@ test('assessment keeps an in-flow question index and withholds study aids', asyn
   await index.getByRole('link', { name: '第 5 题' }).press('Enter')
   await expect(page.getByRole('group', { name: /^5\./ })).toBeInViewport()
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })

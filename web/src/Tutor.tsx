@@ -11,10 +11,23 @@ export function Consent({ space }: { space: Workbench }) {
     onSuccess: () => client.invalidateQueries({ queryKey: ['space', space.id] }),
   })
   return (
-    <div className="mt-4 grid gap-2 text-sm text-[var(--muted)]">
-      <span aria-live="polite">{space.outbound_consent ? '本空间已授权外发' : '本空间尚未授权外发'}</span>
+    <div className="om-panel-card">
+      <div className="om-section-header">
+        <span className="om-section-title">空间级外发授权</span>
+        <span
+          aria-live="polite"
+          className={space.outbound_consent ? 'om-badge om-badge-ok' : 'om-badge om-badge-warn'}
+        >
+          {space.outbound_consent ? '本空间已授权外发' : '本空间尚未授权外发'}
+        </span>
+      </div>
+      <p className="om-muted-note">
+        外发授权仅对当前空间生效。未授权时，本地检索与已核验练习仍可离线使用。
+      </p>
       {space.outbound_consent && (
-        <button disabled={revoke.isPending} onClick={() => revoke.mutate()}>撤销外发授权</button>
+        <button className="self-start" disabled={revoke.isPending} onClick={() => revoke.mutate()}>
+          撤销外发授权
+        </button>
       )}
       {revoke.error && <span role="alert">未能撤销授权，请检查连接后重试。</span>}
     </div>

@@ -18,16 +18,20 @@ export function Reading({ url, citation }: { url?: string; citation: Citation })
   const [open, setOpen] = useState<'step' | 'citation' | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const scrollTop = useRef(0)
+  function scroller(button: HTMLButtonElement) {
+    const pane = button.closest<HTMLElement>('.om-scroll-pane')
+    return pane && getComputedStyle(pane).overflowY === 'auto' ? pane : button.closest('main')!
+  }
   function close() {
     const button = trigger.current!
     button.focus({ preventScroll: true })
-    button.closest('main')!.scrollTop = scrollTop.current
+    scroller(button).scrollTop = scrollTop.current
     setOpen(null)
   }
   function toggle(button: HTMLButtonElement, kind: 'step' | 'citation') {
     if (open === kind) return close()
     trigger.current = button
-    scrollTop.current = button.closest('main')!.scrollTop
+    scrollTop.current = scroller(button).scrollTop
     setOpen(kind)
   }
   const [before, after] = citation.page_text.split(citation.passage)
