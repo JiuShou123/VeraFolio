@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider, useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider, useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
 import { createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import {
   ArrowLeft,
@@ -35,7 +35,8 @@ import { masteryBadgeClass, masteryLabels, ResultsLedger, ResultsReview } from '
 import { Practice } from './Practice'
 import { Sprint, SprintClock } from './Sprint'
 import { Queue } from './Queue'
-import { Consent, PreviewHost, Tutor } from './Tutor'
+import { Consent, Tutor } from './Tutor'
+import { Privacy } from './Privacy'
 import './styles.css'
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, networkMode: 'always' } } })
@@ -275,6 +276,9 @@ function Chapter({
   const [mobilePane, setMobilePane] = useState<MobilePane>('center')
   const [sheetHost, setSheetHost] = useState<HTMLDivElement | null>(null)
   const [previewHost, setPreviewHost] = useState<HTMLDivElement | null>(null)
+  const [syncHost, setSyncHost] = useState<HTMLDivElement | null>(null)
+  const [online, setOnline] = useState(onlineManager.isOnline())
+  useEffect(() => onlineManager.subscribe(setOnline), [])
   const [focusSummary, setFocusSummary] = useState(false)
   const [scrollTarget, setScrollTarget] = useState<string | null>(null)
   const rightTabRefs = useRef<(HTMLButtonElement | null)[]>([])
@@ -304,7 +308,7 @@ function Chapter({
 
   function jumpToCenter(targetId?: string, event?: React.MouseEvent) {
     setMobilePane('center')
-    if (targetId && !isDesktop) {
+    if (targetId && (!event || !isDesktop)) {
       event?.preventDefault()
       setScrollTarget(targetId)
     }
@@ -385,7 +389,8 @@ function Chapter({
 
   const citationParts = card?.citation ? card.citation.page_text.split(card.citation.passage) : null
   const quizDock = isDesktop && stageKey === 'draft'
-  const backendBadge = offlineError
+  const offline = !!offlineError || !online
+  const backendBadge = offline
     ? { label: '连接异常', tone: 'om-badge om-badge-err' }
     : storageUnavailable
       ? { label: '临时连接', tone: 'om-badge om-badge-warn' }
@@ -635,12 +640,13 @@ function Chapter({
         className="om-right-body"
       >
         <Consent space={space} />
-        <div ref={setPreviewHost} className="contents" />
+        {rightTab === 'privacy' && <div ref={setPreviewHost} className="contents" />}
         <section className="om-panel-card" aria-label="后端连接与同步">
           <div className="om-section-header">
             <span className="om-section-title">后端连接与同步</span>
             <span className={backendBadge.tone}>{backendBadge.label}</span>
           </div>
+          {rightTab === 'privacy' && <div ref={setSyncHost} className="contents" />}
           <Connection open />
         </section>
       </div>
@@ -823,7 +829,7 @@ function Chapter({
   )
 
   return (
-    <PreviewHost value={rightTab === 'privacy' ? previewHost : null}>
+    <Privacy value={{ preview: previewHost, sync: syncHost, offline, jumpToCenter }}>
       <div className="om-topbar-wrap">
         <div className="om-topbar">
           <div className="om-topbar-left">
@@ -1213,7 +1219,7 @@ function Chapter({
           </>
         )}
       </main>
-    </PreviewHost>
+    </Privacy>
   )
 }
 

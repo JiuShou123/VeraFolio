@@ -11,6 +11,7 @@ import {
   type Workbench,
 } from './api'
 import { localDraft } from './storage'
+import { SyncStatus } from './Privacy'
 
 const pendingSync = '尚未保存到服务器，本机已保留草稿。'
 const storageError = '尚未保存，本机存储不可用。请保留页面并重试。'
@@ -293,11 +294,11 @@ export function Quiz({
           <p role="alert" className="whitespace-pre-wrap wrap-anywhere">
             另一设备已更新，已同步答案为 {saved.current.sheet || '全空'}。请核对后选择。
           </p>
-          <button onClick={() => edit(saved.current.sheet)}>采用已同步答案</button>
+          <button id="sync-action" onClick={() => edit(saved.current.sheet)}>采用已同步答案</button>
           <button onClick={() => edit(sheet)}>保留本机答案并同步</button>
         </>
       ) : (
-        status.startsWith('尚未保存') && <button onClick={() => edit(sheet)}>重试保存</button>
+        status.startsWith('尚未保存') && <button id="sync-action" onClick={() => edit(sheet)}>重试保存</button>
       )}
       <p>用逗号或换行分隔。选项后加 ? 表示不确定，单写 ? 表示不会，跳表示跳过。</p>
       <h3>作答预览 · 点击题号定位</h3>
@@ -335,6 +336,7 @@ export function Quiz({
   )
   return (
     <>
+      <SyncStatus label="答题卡" status={status} conflict={conflict} local={status.startsWith(pendingSync)} />
       {sheetHost ? createPortal(sheetNav, sheetHost) : sheetNav}
       <article className="om-card" aria-label="学习区">
         <div className="om-card-header">

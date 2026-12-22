@@ -1,11 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { request, tutorStream, type TutorPreview, type Workbench } from './api'
 import { Reading } from './Reading'
 import { useDocuments } from './Materials'
-
-export const PreviewHost = createContext<HTMLElement | null>(null)
+import { Privacy } from './Privacy'
 
 export function Consent({ space }: { space: Workbench }) {
   const client = useQueryClient()
@@ -49,7 +48,7 @@ export function Tutor(props: TutorProps) {
 }
 
 function TutorSession({ space, doubt, topic }: TutorProps) {
-  const previewHost = useContext(PreviewHost)
+  const previewHost = useContext(Privacy)?.preview
   const input = useRef<HTMLInputElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const refocus = () => (input.current ?? trigger.current)?.focus()

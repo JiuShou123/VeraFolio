@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AttemptGrade } from './AttemptGrade'
 import type { Action, Attempt, Workbench, PracticeCard, VariantOrigin } from './api'
 import { Reading } from './Reading'
+import { SyncStatus } from './Privacy'
 import { practiceSelection } from './storage'
 import { Tutor } from './Tutor'
 
@@ -41,6 +42,7 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
   const pending = updating || saving > 0
   const sheet = selection ?? card.sheet
   const unsaved = !pending && sheet !== card.sheet
+  const status = pending ? '正在保存…' : unsaved ? '尚未保存' : sheet ? '已保存' : '请选择一个选项'
   useEffect(() => {
     if (attempt) return
     practiceSelection(space.id, practice_token)
@@ -168,9 +170,10 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
           </fieldset>
           <p role="status" className={unsaved ? 'unsaved' : ''}>
             {sheet && (sheet === '?' ? '不会' : sheet === '跳' ? '跳过' : '已选 ' + sheet) + ' · '}
-            {pending ? '正在保存…' : sheet !== card.sheet ? '尚未保存' : sheet ? '已保存' : '请选择一个选项'}
+            {status}
           </p>
-          {unsaved && <button onClick={() => pick(sheet)}>重试保存</button>}
+          {sheet && <SyncStatus label="练习" status={status} />}
+          {unsaved && <button id="sync-action" onClick={() => pick(sheet)}>重试保存</button>}
           <div className="flex flex-wrap gap-2">
             {[1, 2].map((step) => (
               <button
