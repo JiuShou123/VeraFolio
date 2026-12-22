@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 
 export async function openPane(page: Page, pane: '资料与目录' | '学习主区' | '证据与账本') {
   if (page.viewportSize()!.width < 1100) {
@@ -16,6 +16,23 @@ export async function openRightTab(page: Page, tab: '证据与图示' | '掌握�
 export async function openScope(page: Page) {
   const trigger = page.getByRole('button', { name: /当前范围/ })
   if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click()
+}
+
+export async function expectSampleScope(page: Page) {
+  await openScope(page)
+  const units = page.getByRole('list', { name: '学科覆盖范围' })
+  await expect(units.getByRole('listitem')).toHaveText([
+    /已覆盖\s*数据结构 · 栈与队列/,
+    /未覆盖\s*计算机组成原理/,
+    /未覆盖\s*操作系统/,
+    /未覆盖\s*计算机网络/,
+  ])
+  const labels = units.getByText(/^(已覆盖|未覆盖)$/)
+  await expect(labels).toHaveCount(4)
+  for (const label of await labels.all()) {
+    await expect(label).toBeVisible()
+    expect((await label.boundingBox())!.width).toBeGreaterThan(20)
+  }
 }
 
 export async function openSprint(page: Page) {

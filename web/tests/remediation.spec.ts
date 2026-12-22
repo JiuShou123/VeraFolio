@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { openPane, openRightTab, openScope, openSprint } from './nav'
+import { expectSampleScope, openPane, openRightTab, openScope, openSprint } from './nav'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
@@ -256,6 +256,8 @@ test('T06 · preview, start, refresh and exit a ten-minute sprint with three pic
   await page.reload()
   await expect(input).toHaveValue('A，B?，C')
   const options = await page.locator('fieldset label').allTextContents()
+  await expectSampleScope(page)
+  await expect(button(page, '直接测')).toHaveAttribute('aria-pressed', 'true')
   const scope = await page.getByRole('banner').innerText()
   await openSprint(page)
   await expect(button(page, '还剩 10 分钟')).toBeVisible()
@@ -276,6 +278,9 @@ test('T06 · preview, start, refresh and exit a ten-minute sprint with three pic
   await expect(input).toHaveCount(0)
   await expect(page.getByRole('banner')).toContainText('10 分钟')
   await expect(page.getByRole('banner')).toContainText('栈与队列')
+  await expectSampleScope(page)
+  await expect(button(page, '直接测')).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: /当前范围/ }).click()
   await button(page, '提示 1').press('Enter')
   await expect(practice).toContainText('第 1 步')
   const prompt = await practice.getByRole('group').innerText()
@@ -293,6 +298,8 @@ test('T06 · preview, start, refresh and exit a ten-minute sprint with three pic
   await expect(input).toHaveValue('A，B?，C')
   await expect(page.getByRole('radio', { checked: true })).toHaveCount(3)
   await expect(page.locator('fieldset label')).toHaveText(options)
+  await expectSampleScope(page)
+  await expect(button(page, '直接测')).toHaveAttribute('aria-pressed', 'true')
   expect(await page.getByRole('banner').innerText()).toBe(scope)
   await expect(page.getByRole('region', { name: '交卷摘要' })).toHaveCount(0)
   await button(page, '回到讲解').click()

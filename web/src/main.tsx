@@ -987,7 +987,7 @@ function Chapter({
                     return (
                       <li key={name} className={complete ? 'included' : ''}>
                         {complete ? <CircleCheck aria-hidden /> : <CircleDashed aria-hidden />}
-                        <span className={complete || !chapters.length ? 'sr-only' : ''}>
+                        <span className="shrink-0">
                           {complete ? '已覆盖' : count ? '部分覆盖' : '未覆盖'}
                         </span>
                         <span>

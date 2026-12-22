@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { openPane } from './nav'
+import { expectSampleScope, openPane, openScope } from './nav'
 
 test('direct test starts immediately and keeps the same reading spot on return', async ({ page }) => {
   await page.goto('/')
@@ -55,6 +55,9 @@ test('each space keeps its scope, reading card and mode after switching or reloa
   await expect(scope).toContainText('数学一')
   await expect(switcher).toBeEnabled()
   await expect(switcher.locator('option').filter({ hasText: '数学一 · 极限' })).toHaveCount(1)
+  await openScope(page)
+  const units = scope.getByRole('list', { name: '学科覆盖范围' }).getByRole('listitem')
+  await expect(units).toHaveText([/未覆盖\s*数学一 · 极限/])
   await expect(scope).not.toContainText('数据结构')
   await expect(title).toHaveText('极限')
   await expect(page.getByText('队尾走到尽头', { exact: false })).toHaveCount(0)
@@ -62,9 +65,13 @@ test('each space keeps its scope, reading card and mode after switching or reloa
   await expect(page.getByText('本章暂无题目')).toBeVisible()
   await page.reload()
   await expect(scope).toContainText('数学一')
+  await openScope(page)
+  await expect(units).toHaveText([/未覆盖\s*数学一 · 极限/])
+  await expect(scope).not.toContainText('数据结构')
   await expect(scope.getByRole('button', { name: '直接测', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('combobox', { name: '切换学习空间' }).selectOption({ label: '408 · 栈与队列' })
   await expect(scope.getByRole('button', { name: '先学后测', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expectSampleScope(page)
   await expect(title).toContainText('队尾走到尽头')
   await page.getByRole('button', { name: '上一张' }).click()
   await expect(title).toContainText('栈和队列')
