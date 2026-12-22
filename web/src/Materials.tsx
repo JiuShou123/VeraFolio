@@ -40,11 +40,11 @@ export function Remove({
     <div className="remove">
       {confirming ? (
         <>
-          <p>
-            {history
-              ? `仅删除「${name}」的已交卷记录、已完成练习及相关异议，保留资料和未交卷草稿。删除后无法撤销。`
-              : `将永久删除「${name}」及${type === '空间' ? '全部资料和学习记录' : '正文和索引'}，无法撤销。`}
-          </p>
+          {history ? (
+            <p>仅删除「{name}」的已交卷记录、已完成练习及相关异议，保留资料和未交卷草稿。删除后无法撤销。</p>
+          ) : (
+            <p>将永久删除「{name}」及{type === '空间' ? '全部资料和学习记录' : '正文和索引'}，无法撤销。</p>
+          )}
           <div className="flex gap-2 flex-wrap">
             <button disabled={remove.isPending} onClick={() => setConfirming(false)}>
               取消删除
@@ -53,14 +53,21 @@ export function Remove({
               永久删除{type}
             </button>
           </div>
-          {remove.error && <p role="alert">删除失败，请检查连接后重试。</p>}
+          {remove.error && (
+            <p role="alert">
+              {remove.error instanceof TypeError ? '删除失败，请检查连接后重试。' : remove.error.message}
+            </p>
+          )}
         </>
       ) : (
         <>
-          <button className="danger" onClick={() => {
-            remove.reset()
-            setConfirming(true)
-          }}>
+          <button
+            className="danger"
+            onClick={() => {
+              remove.reset()
+              setConfirming(true)
+            }}
+          >
             删除{type}
           </button>
           {history && remove.isSuccess && <p aria-live="polite">已删除本空间的学习记录。</p>}
