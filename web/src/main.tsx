@@ -395,7 +395,7 @@ function Chapter({
           ? { label: '本地服务', tone: 'om-badge om-badge-ok' }
           : { label: '远端服务', tone: 'om-badge om-badge-ok' }
 
-  const hasEvidenceCitation = !!(card?.citation && !space.result && !space.practice && !space.sprint)
+  const hasEvidenceCitation = card?.citation && !space.practice && !result && (!space.sprint || space.reading_only)
   const hasEvidenceDiagram = !!(
     card?.diagram_type === 'circular_queue' &&
     space.diagram &&
@@ -482,7 +482,7 @@ function Chapter({
                 <p className="om-muted-note">
                   {result
                     ? '可在逐题回顾中点击「回到原文」查看各题出处。'
-                    : space.practice || space.sprint
+                    : space.practice
                       ? '提交本题后可在练习卡内查看原文证据。'
                       : '当前章节暂无可展示的原文证据，可在左侧导入学习资料。'}
                 </p>
