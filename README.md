@@ -1,9 +1,12 @@
 <div align="center">
 
+<img src="web/src-tauri/icons/128x128@2x.png" width="76" height="76" alt="OpenMind Icon" />
+
 # OpenMind
 
 **学科无关的自适应学习工作台 · Web / Windows / Android 三端同源**
 
+[![Release v0.1.0](https://img.shields.io/github/v/release/Koala-No/openmind?style=flat-square&color=18181B&label=Release)](https://github.com/Koala-No/openmind/releases/latest)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
 [![FastAPI](https://img.shields.io/badge/FastAPI-SSE-009688?style=flat-square&logo=fastapi&logoColor=white)](openmind/main.py)
 [![LangGraph](https://img.shields.io/badge/LangGraph-Checkpointer-18181B?style=flat-square)](openmind/workflow.py)
@@ -14,6 +17,7 @@
 
 <p>
   <a href="#界面预览">界面预览</a> ·
+  <a href="#下载客户端">下载客户端</a> ·
   <a href="#系统架构">系统架构</a> ·
   <a href="#核心能力">核心能力</a> ·
   <a href="#快速开始">快速开始</a> ·
@@ -45,6 +49,16 @@ OpenMind 面向个人讲义、教材、论文与技术文档，将**确定性学
     </td>
   </tr>
 </table>
+
+## 下载客户端
+
+前往 [GitHub Releases (`v0.1.0`)](https://github.com/Koala-No/openmind/releases/latest) 直接下载预构建客户端（均已内置方案 A 三栏工作台与规范化学术文案；客户端需连接自托管或本机运行的 FastAPI 后端）：
+
+| 平台 | 文件 | 说明 | 下载 |
+|---|---|---|---|
+| **Windows x64（安装版）** | `OpenMind_0.1.0_x64-setup.exe` | NSIS 安装包（约 `1.9 MiB`，未签名） | [下载安装包](https://github.com/Koala-No/openmind/releases/download/v0.1.0/OpenMind_0.1.0_x64-setup.exe) |
+| **Windows x64（便携版）** | `openmind.exe` | 免安装单文件可执行程序（约 `8.0 MiB`） | [下载便携版](https://github.com/Koala-No/openmind/releases/download/v0.1.0/openmind.exe) |
+| **Android（调试版）** | `app-universal-debug.apk` | 四架构通用 Debug APK（未签名，供本机/局域网验证） | [下载 APK](https://github.com/Koala-No/openmind/releases/download/v0.1.0/app-universal-debug.apk) |
 
 ## 系统架构
 
