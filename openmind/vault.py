@@ -156,6 +156,7 @@ _SEARCH = text("""
         FROM source_chunks c JOIN source_documents d
             ON d.space_id = c.space_id AND d.id = c.document_id
         WHERE c.space_id = :space AND NOT (c.page_no = ANY(d.excluded_pages))
+            AND (CAST(:chapters AS text[]) IS NULL OR d.chapter = ANY(:chapters))
     ), lexical AS (
         SELECT document_id, page_no, start_pos, end_pos,
             dense_rank() OVER (ORDER BY ts_rank(words, to_tsquery('simple', :terms)) DESC) AS rank
@@ -386,11 +387,13 @@ class KnowledgeVault:
         query: str,
         *,
         consent: OutboundConsent | None = None,
+        chapters: list[str] | None = None,
+        connection: AsyncConnection | None = None,
     ) -> list[Citation]:
         terms = _terms(query)
         if not terms:
             return []
-        async with self.engine.connect() as db:
+        async with self.engine.connect() if connection is None else nullcontext(connection) as db:
             if isinstance(self.embedder, OpenAICompatibleEmbedder):
                 live = await db.scalar(
                     text("""
@@ -407,6 +410,7 @@ class KnowledgeVault:
                     "space": space_id,
                     "terms": " | ".join(terms),
                     "vector": str(vector),
+                    "chapters": chapters,
                 },
             )
             return [Citation(**row) for row in rows.mappings()]
