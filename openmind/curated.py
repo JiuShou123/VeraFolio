@@ -178,6 +178,18 @@ ESTIMATES = {
     "共享栈": 3,
 }
 
+SAMPLE_CANDIDATES = [
+    {
+        "topic": "共享栈",
+        "parent_id": "shared-stack",
+        "prompt": "共享栈两栈顶在下标 3 和 10。若右栈还需压入 2 项，左栈现在最多能压入几项？",
+        "options": ["2", "3", "4", "5"],
+        "answer": "C",
+        "hints": ["只数两个栈顶之间的空格。", "下标 4 到 9 都可用，先给右栈留下两格。"],
+        "explanation": "共有 10 − 3 − 1 = 6 个空格。预留 2 格后，左栈还能压入 4 项。",
+    },
+]
+
 VARIANTS = [
     {
         "id": "queue-length-rear",

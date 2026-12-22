@@ -12,11 +12,14 @@ from .curated import ESTIMATES, QUESTIONS, VARIANTS
 from .learning_ledger import Attempt, SprintOverlay, plan_sprint, replay, submit
 from .quiz import (
     Feedback,
+    VariantOrigin,
     available_variants,
+    candidate_variants,
     read_history,
     read_session,
     record_submission,
     sessions,
+    unseen_variants,
 )
 
 Minutes = Annotated[int, Field(strict=True, ge=1, le=1440)]
@@ -162,7 +165,7 @@ def original_question(saved, topic):
     )
 
 
-class PracticeCard(BaseModel):
+class PracticeCard(VariantOrigin):
     round_token: UUID
     id: str
     topic: str
@@ -197,7 +200,7 @@ def practice_summary(history, token, review):
     return summary
 
 
-async def current_practice(db, space_id, result, single, review):
+async def current_practice(db, space_id, result, single, review, candidates):
     token = review.current_round or space_id
     session = await read_session(db, space_id, token)
     if single or result or session.get("sprint"):
@@ -206,8 +209,14 @@ async def current_practice(db, space_id, result, single, review):
         sprint = bool(session.get("sprint"))
         pool = available_variants(history, session, sprint=sprint)
         plan = plan_sprint(ESTIMATES, summary, minutes=None, missing=ESTIMATES.keys() - pool.keys())
+        if not sprint and candidates:
+            proposals = candidate_variants(candidates, space_id, review)
+            for q in unseen_variants(proposals, history, session):
+                if q["topic"] not in pool and q["topic"] not in review.suspended | summary.skipped:
+                    review.candidates.setdefault(q["topic"], q)
         saved = session["sprint_cards" if sprint else "cards"].get(session["topic"])
         return {
+            "candidate_topics": list(review.candidates),
             "practice": PracticeCard.restore(saved, review, session["topic"])
             if saved and session["topic"] not in review.suspended
             else None,
@@ -308,9 +317,12 @@ async def practice(db, state, action):
             await save_session(db, state.id, data)
             return
         else:
-            raw = available_variants(
-                await read_history(db, state.id), data, sprint=bool(data.get("sprint"))
-            ).get(action.practice)
+            history = await read_history(db, state.id)
+            raw = available_variants(history, data, sprint=bool(data.get("sprint"))).get(
+                action.practice
+            )
+            if raw is None:
+                raw = state.review.candidates.get(action.practice)
             if raw is None:
                 raise HTTPException(409, "待补题")
             card = PracticeCard(**{**raw, "hints": []}, batch_token=uuid4(), round_token=token)
