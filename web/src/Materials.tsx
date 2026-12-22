@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Files, Search, Text, Upload } from 'lucide-react'
 import { useState } from 'react'
-import { request, type Citation, type Workbench } from './api'
+import { EmbeddingApproval, request, type Citation, type Workbench } from './api'
 import { localReview } from './storage'
 
 type SourceDocument = {
@@ -100,21 +100,28 @@ export function Materials({ workbench }: { workbench: Workbench }) {
   const [message, setMessage] = useState('')
   const [failure, setFailure] = useState('')
   const [searching, setSearching] = useState(false)
+  const [approval, setApproval] = useState<{
+    preview: EmbeddingApproval['preview']
+    confirm: () => void
+  }>()
   const [result, setResult] = useState<{
     sources: SourceDocument[] | undefined
     hits: (Citation & { document_id: string })[]
   }>()
 
-  async function search(query: string) {
+  async function search(query: string, embedding_consent?: EmbeddingApproval['preview']) {
     setSearching(true)
     setFailure('')
     setResult(undefined)
     try {
       const hits = await request<(Citation & { document_id: string })[]>('/' + space + '/search', 'POST', {
         query,
+        embedding_consent,
       })
       setResult({ sources: documents.data, hits })
-    } catch {
+    } catch (error) {
+      if (error instanceof EmbeddingApproval)
+        return setApproval({ preview: error.preview, confirm: () => search(query, error.preview) })
       setFailure('无法检索资料，请检查连接后重试。')
     } finally {
       setSearching(false)
@@ -135,6 +142,17 @@ export function Materials({ workbench }: { workbench: Workbench }) {
       await refresh()
       setMessage(added ? '已导入，请核对学习范围。' : '已保存。')
     } catch (error) {
+      if (error instanceof EmbeddingApproval) {
+        const { preview } = error
+        return setApproval({
+          preview,
+          confirm: () => {
+            if (body instanceof FormData) body.set('embedding_consent', JSON.stringify(preview))
+            else body = { ...body, embedding_consent: preview }
+            void save(suffix, method, body)
+          },
+        })
+      }
       setFailure(
         '尚未保存。' +
           (error instanceof Error && !(error instanceof TypeError) ? error.message : '请检查连接后重试。'),
@@ -155,9 +173,9 @@ export function Materials({ workbench }: { workbench: Workbench }) {
           <span className="om-badge">{documents.data.length} 份</span>
         )}
       </div>
-      <p>“查原文”仅在本地检索，不会把资料发送给外部模型。</p>
+      <p>默认仅在本地检索。使用外部向量服务前，请逐次确认待发送的内容。</p>
       {documents.error && <p role="alert">无法读取资料，请刷新重试。</p>}
-      <fieldset disabled={saving || searching}>
+      <fieldset disabled={saving || searching || !!approval}>
         <div className="grid grid-cols-2 gap-1.5">
           <button
             aria-expanded={importing === 'pdf'}
@@ -325,6 +343,21 @@ export function Materials({ workbench }: { workbench: Workbench }) {
           </form>
         )}
       </fieldset>
+      {approval && (
+        <section className="detail wrap-anywhere" aria-label="向量服务外发预览">
+          <h3>向量服务外发预览</h3>
+          <p>{approval.preview.provider} · {approval.preview.model}</p>
+          {approval.preview.passages.map((line, i) => (
+            <blockquote key={i} className="whitespace-pre-wrap">{line}</blockquote>
+          ))}
+          <p>本次授权仅用于计算向量，不包含向对话模型发送资料的权限。</p>
+          <button onClick={() => setApproval(undefined)}>取消外发</button>
+          <button className="primary" onClick={() => {
+            setApproval(undefined)
+            approval.confirm()
+          }}>仅授权本次请求</button>
+        </section>
+      )}
       {failure && <p role="alert">{failure}</p>}
       <p role="status">{saving ? '正在保存…' : searching ? '正在检索…' : message}</p>
       {!quizPending && !documents.error &&

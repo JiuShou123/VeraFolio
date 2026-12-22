@@ -35,6 +35,50 @@ test('a repeated citation retains the full page in the article and evidence pane
   await expect(page.getByRole('tabpanel').locator('blockquote')).toHaveText(text)
 })
 
+test('each external embedding request requires its own scoped preview and confirmation', async ({
+  page, space,
+}) => {
+  const destination = { space_id: space, provider: 'https://embeddings.test/v1/', model: 'test-1024' }
+  const sent: unknown[] = []
+  for (const path of ['documents', 'search']) {
+    await page.route('**/api/spaces/' + space + '/' + path, async route => {
+      if (route.request().method() !== 'POST') return route.continue()
+      const { embedding_consent, text, query } = route.request().postDataJSON()
+      const preview = { ...destination, passages: query ? [query] : text.split('\n\n') }
+      if (!embedding_consent) return route.fulfill({ status: 403, json: { preview } })
+      sent.push(embedding_consent)
+      await route.continue()
+    })
+  }
+  await page.goto('/?space=' + space)
+  await openPane(page, '资料与目录')
+  const materials = page.getByRole('region', { name: '学习资料' })
+  await materials.getByRole('button', { name: '粘贴文字' }).click()
+  await materials.getByLabel('资料名称').fill('本地笔记')
+  await materials.getByLabel('资料正文').fill('循环队列\n\n判满依据')
+  const save = materials.getByRole('button', { name: '导入文字' })
+  const preview = materials.getByRole('region', { name: '向量服务外发预览' })
+  await save.click()
+  await expect(preview).toContainText(destination.provider)
+  await expect(preview).toContainText(destination.model)
+  await expect(preview.locator('blockquote')).toHaveText(['循环队列', '判满依据'])
+  await preview.getByRole('button', { name: '取消外发' }).click()
+  await expect(preview).toHaveCount(0)
+  expect(sent).toEqual([])
+  await save.click()
+  const confirm = preview.getByRole('button', { name: '仅授权本次请求' })
+  await confirm.press('Enter')
+  await expect(materials).toContainText('已导入')
+  expect(sent).toEqual([{ ...destination, passages: ['循环队列', '判满依据'] }])
+  await materials.getByLabel('追问资料').fill('判满')
+  await materials.getByRole('button', { name: '查原文' }).click()
+  await expect(preview.locator('blockquote')).toHaveText(['判满'])
+  expect(sent).toHaveLength(1)
+  await confirm.click()
+  await expect(materials.getByRole('region', { name: '资料原文证据' }).first()).toBeVisible()
+  expect(sent[1]).toEqual({ ...destination, passages: ['判满'] })
+})
+
 test('paste a personal chapter, edit its topics and save exclusions in this space', async ({
   page,
   space,
@@ -90,7 +134,13 @@ with pymupdf.open() as pdf:
   await materials.getByRole('button', { name: '上传 PDF' }).click({ timeout: 3000 })
   const upload = materials.getByLabel('选择 PDF 文件')
   await upload.setInputFiles({ name: '讲义.pdf', mimeType: 'application/pdf', buffer })
+  const preview = { space_id: space, provider: 'https://embeddings.test/', model: 'test', passages: ['Queues'] }
+  await page.route('**/documents/pdf', route => route.fulfill({ status: 403, json: { preview } }), { times: 1 })
   await materials.getByRole('button', { name: '导入 PDF' }).click()
+  await expect(materials.getByRole('blockquote')).toHaveText('Queues')
+  const accepted = page.waitForResponse('**/documents/pdf')
+  await materials.getByRole('button', { name: '仅授权本次请求' }).click()
+  expect((await accepted).status()).toBe(201)
   await expect(materials).toContainText('讲义.pdf')
   await expect(materials).toContainText('共 2 页')
   await expect(materials).toContainText('第 2 页未解析')

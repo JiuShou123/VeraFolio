@@ -153,6 +153,13 @@ export type Workbench = Space & {
 }
 
 export class AccessDenied extends Error {}
+export class EmbeddingApproval extends Error {
+  readonly preview: { space_id: string; provider: string; model: string; passages: string[] }
+  constructor(preview: EmbeddingApproval['preview']) {
+    super('请核对向量服务和待发送的内容。')
+    this.preview = preview
+  }
+}
 
 async function send(path: string, init: RequestInit, address = server, token = tokenForServer()) {
   const headers = new Headers(init.headers)
@@ -166,7 +173,11 @@ async function send(path: string, init: RequestInit, address = server, token = t
   if (response.status === 401) throw new AccessDenied('访问令牌无效，请检查 ACCESS_TOKEN。')
   if (!response.ok) {
     if (response.status >= 500 && path.endsWith('/draft')) throw new Error('服务暂时不可用，请稍后重试。')
-    const detail = (await response.json().catch(() => null))?.detail
+    const { detail, preview } = (await response.json().catch(() => null)) ?? {}
+    if (response.status === 403 && preview && path.startsWith('/spaces/' + preview.space_id + '/') &&
+      typeof preview.provider === 'string' && typeof preview.model === 'string' &&
+      Array.isArray(preview.passages) && preview.passages.every((line: unknown) => typeof line === 'string'))
+      throw new EmbeddingApproval(preview)
     if (typeof detail === 'string') throw new Error(detail)
     throw new Error(response.status === 422 ? '请检查填写内容。' : '无法打开学习空间，请检查连接后重试。')
   }
