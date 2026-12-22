@@ -77,6 +77,10 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     await scopeTrigger.click()
     await expect(page.getByRole('list', { name: '学科覆盖范围' })).toHaveCount(0)
 
+    await openPane(page, '资料与目录')
+    const outline = page.getByRole('navigation', { name: '本章目录' })
+    await expect(outline.getByRole('button', { name: /进出顺序/ })).toContainText('阅读中')
+
     if (page.viewportSize()!.width === 1440) {
       const topbar = page.locator('.om-topbar')
       const box = (await topbar.boundingBox())!
@@ -204,6 +208,12 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     await page.keyboard.press('Control+Shift+J')
     await expect(rightToggle).toHaveAttribute('aria-expanded', 'true')
     await expect(page.getByRole('complementary', { name: '证据与账本' })).toBeVisible()
+    await page.keyboard.press('Control+Alt+b')
+    await expect(leftToggle).toHaveAttribute('aria-expanded', 'true')
+    await page.keyboard.press('Control+b')
+    await expect(leftToggle).toHaveAttribute('aria-expanded', 'false')
+    await page.keyboard.press('Control+b')
+    await expect(leftToggle).toHaveAttribute('aria-expanded', 'true')
 
     // Enter quiz and create an unsaved draft state
     await page.getByRole('button', { name: '直接测', exact: true }).click()
@@ -254,6 +264,28 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     await expect(sheetNav.getByRole('status')).toHaveText('已保存')
     await submit.click()
     await expect(page.getByRole('region', { name: '交卷摘要' })).toBeFocused()
+    await restoreWalkthrough(page)
+  })
+
+  test('Ctrl+Enter in the desktop answer sheet respects validation and explicit blank confirmation', async ({ page }) => {
+    test.skip(page.viewportSize()!.width < 1100, 'Desktop keyboard shortcut')
+    await page.goto('/')
+    await page.getByRole('button', { name: '直接测', exact: true }).click()
+    const sheet = page.getByLabel('批量作答')
+    const submit = page.getByRole('button', { name: '确认交卷' })
+    for (const draft of ['A,E,?,跳,D', 'A,,?,跳,D']) {
+      await sheet.fill(draft)
+      await expect(submit).toBeDisabled()
+      await sheet.press('Control+Enter')
+      await expect(sheet).toHaveValue(draft)
+      await expect(page.getByRole('region', { name: '交卷摘要' })).toHaveCount(0)
+    }
+    await page.getByLabel('确认留空').check()
+    await expect(submit).toBeEnabled()
+    await sheet.press('Control+Enter')
+    const summary = page.getByRole('region', { name: '交卷摘要' })
+    await expect(summary).toBeFocused()
+    await expect(summary).toContainText('未答 1')
     await restoreWalkthrough(page)
   })
 
@@ -450,6 +482,8 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     await expect(page.getByRole('heading', { name: '章节测验' })).toBeVisible()
 
     // Quiz links (回到答题卡) and checkbox label (确认留空) meet >= 44px at 360x800
+    await expect(page.getByRole('link', { name: '回到答题卡' })).toBeVisible()
+    await expect(page.getByRole('checkbox', { name: '确认留空' })).toBeVisible()
     const quizTargets = await page
       .locator('a:visible, label:has(input[type="checkbox"]):visible')
       .evaluateAll((els) =>
@@ -474,6 +508,7 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     await page.getByRole('button', { name: '10 分钟冲刺', exact: true }).click()
     await page.getByRole('button', { name: '还剩 10 分钟' }).click()
     await page.getByText('调整顺序和用时').click()
+    await expect(page.getByRole('region', { name: '冲刺预览' }).getByRole('checkbox').first()).toBeVisible()
     const sprintCheckboxes = await page
       .locator('.sprint label:has(input[type="checkbox"]):visible')
       .evaluateAll((els) =>

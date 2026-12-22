@@ -160,6 +160,7 @@ export function Quiz({
   const [previous, setPrevious] = useState<string>()
   const [conflict, setConflict] = useState(false)
   const [confirmed, setConfirmed] = useState(false)
+  const submitButton = useRef<HTMLButtonElement>(null)
   const client = useQueryClient()
   const submit = useMutation({
     networkMode: 'always',
@@ -257,6 +258,7 @@ export function Quiz({
   // Keep unsaved edits in this component even when storage is disabled.
   if (space.sprint) return null
   if (status === '正在恢复…') return <p role="status">{status}</p>
+  const desktop = window.matchMedia('(min-width: 1100px)').matches
   const sheetNav = (
     <nav className="om-quiz-sheet" aria-label="测验题号">
       <div className="flex justify-between items-center">
@@ -276,6 +278,12 @@ export function Quiz({
         maxLength={2048}
         rows={2}
         onChange={(e) => edit(e.target.value)}
+        onKeyDown={(event) => {
+          if (!desktop || event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return
+          if (event.shiftKey || event.altKey || event.nativeEvent.isComposing) return
+          event.preventDefault()
+          if (!event.repeat) submitButton.current?.click()
+        }}
       />
       <p role="status" className={status.startsWith('尚未保存') ? 'unsaved' : ''}>
         {status}
@@ -314,7 +322,10 @@ export function Quiz({
       )}
       {submit.error && <p role="alert">未收到交卷结果，答案已保留。请再次确认交卷。</p>}
       <button
+        ref={submitButton}
         className="primary"
+        aria-keyshortcuts={desktop ? 'Control+Enter Meta+Enter' : undefined}
+        title={desktop ? 'Ctrl+Enter' : undefined}
         onClick={() => submit.mutate()}
         disabled={pending || submit.isPending || conflict || !!error || (blanks && !confirmed)}
       >

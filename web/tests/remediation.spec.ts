@@ -583,8 +583,16 @@ test('a configured unit without readable sources remains uncovered in scope and 
     await openSprint(page)
     await button(page, '还剩 10 分钟').click()
     await expect(page.getByRole('region', { name: '冲刺预览' })).toContainText('词汇 · 短语待补资料')
+    let release!: () => void
+    const opened = new Promise<void>((resolve) => { release = resolve })
+    await page.route('**/api/spaces/' + id, async (route) => {
+      await opened
+      await route.continue()
+    }, { times: 1 })
     await button(page, '开始冲刺').click()
     await openScope(page)
+    release()
+    await expect(page.getByRole('region', { name: '冲刺状态' })).toBeVisible()
     await expect(units.filter({ hasText: '词汇' })).toContainText('未覆盖')
   } finally {
     await request.delete('/api/spaces/' + id)

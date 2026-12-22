@@ -122,13 +122,20 @@ test('responsive panes and inline controls never obscure the chapter or scope', 
     const switcherBox = (await switcher.boundingBox())!
     const centerBox = (await article.boundingBox())!
     expect(switcherBox.y + switcherBox.height).toBeLessThanOrEqual(centerBox.y + 1)
+    await expect(leftPane).toBeHidden()
+    await expect(rightPane).toBeHidden()
     await openPane(page, '资料与目录')
     const leftBox = (await leftPane.boundingBox())!
     expect(switcherBox.y + switcherBox.height).toBeLessThanOrEqual(leftBox.y + 1)
+    await expect(article).toBeHidden()
+    await expect(rightPane).toBeHidden()
     await openRightTab(page, '证据与图示')
     await expect(diagram).toBeVisible()
     const rightBox = (await rightPane.boundingBox())!
     expect(switcherBox.y + switcherBox.height).toBeLessThanOrEqual(rightBox.y + 1)
+    expect(leftBox.x).toEqual(rightBox.x)
+    await expect(leftPane).toBeHidden()
+    await expect(article).toBeHidden()
     await openPane(page, '学习主区')
   }
   await page.getByRole('button', { name: '回到原文' }).click()

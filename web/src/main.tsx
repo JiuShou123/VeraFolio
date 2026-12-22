@@ -343,7 +343,8 @@ function Chapter({
     },
     onSuccess: (updated, action) => {
       client.setQueryData(['space', updated.id], updated)
-      if ('start_sprint' in action || 'end_sprint' in action) setActiveTopPanel(null)
+      if ('start_sprint' in action)
+        setActiveTopPanel((panel) => (panel === 'sprint' ? null : panel))
     },
     onError: (_, action) => {
       if ('start_sprint' in action) void client.invalidateQueries({ queryKey: ['space', space.id] })
@@ -1127,7 +1128,9 @@ function Chapter({
                     ? { label: masteryLabels[masteryState] ?? masteryState, tone: masteryBadgeClass(masteryState) }
                     : space.reading_only && space.candidate_topics.includes(topic)
                       ? { label: '待练习', tone: 'om-badge om-badge-accent' }
-                      : null
+                      : index === position && !space.practice && !space.quiz_pending
+                        ? { label: '阅读中', tone: 'om-badge om-badge-accent' }
+                        : null
                   return (
                     <button
                       key={topic}
