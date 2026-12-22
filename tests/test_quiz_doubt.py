@@ -54,7 +54,7 @@ async def test_only_the_explicitly_converted_question_loses_independence_even_af
     assert aided["assistance"] == {
         "queue-empty": {
             "answer": "B",
-            "explanation": "队头与下一写入位重合时，没有等待出队的元素，所以 front = rear。",
+            "explanation": "保留一个空位时，队头与下一写入位重合表示队空，即 front = rear。",
         }
     }
     assert aided == {**quiz, "assistance": aided["assistance"]}

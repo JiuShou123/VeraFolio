@@ -325,7 +325,7 @@ test('assessment bundle withholds the worked queue example on direct reload', as
     await Promise.all(scripts.map(async (src) => (await page.request.get(src)).text()))
   ).join('')
   expect(
-    payload.match(/下一格是 rear，在这里停止|占用的位置是 6、7、0|有效下标依次是 6、7、0/)?.[0],
+    payload.match(/计数在其前一位停止|有效下标为 6、7、0|数组末段（下标 6、7）/)?.[0],
   ).toBeUndefined()
   await page.getByRole('button', { name: '回到讲解' }).click()
   await openPane(page, '资料与目录')
@@ -624,7 +624,7 @@ test('T02 · a question stays with its item until the chapter review without rev
   await expect(page.getByRole('article')).toContainText('统测尚未交卷')
   await expect(page.getByRole('figure')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '回到原文' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '这一步怎么来的？' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '查看推导' })).toHaveCount(0)
   await page.getByRole('button', { name: '继续本章测验' }).click()
   await page.getByRole('button', { name: '确认交卷' }).press('Enter')
   await expect(page.getByRole('region', { name: '交卷摘要' })).toBeVisible()
@@ -712,7 +712,7 @@ test('T02 · only the confirmed item uses aided practice and the rest of the she
   await page.keyboard.press('Tab')
   await expect(page.getByRole('group', { name: /^3\./ }).getByRole('radio').first()).toBeFocused()
   await page.reload()
-  await expect(item).toContainText('没有等待出队的元素')
+  await expect(item).toContainText('队头与下一写入位重合表示队空')
   await expect(aid).not.toBeFocused()
   await expect(page.getByText(/标准答案/)).toHaveCount(1)
   await expect(sheet).toHaveValue('跳,B,跳,跳,跳')

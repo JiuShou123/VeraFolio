@@ -25,7 +25,8 @@ async def test_first_visit_opens_the_curated_stack_and_queue_space(client):
     }
     assert space["study_mode"] == "learn_then_test"
     assert space["position"] == 0
-    assert space["cards"][0]["title"] == "栈和队列，谁先离开？"
+    assert space["cards"][0]["title"] == "栈与队列的输出顺序"
+    assert "栈顶插入和删除" in space["cards"][0]["body"]
     assert space["questions"] == []
 
 
@@ -63,7 +64,7 @@ async def test_reading_position_follows_a_space_across_switches_and_restarts(cli
     url = f"/api/spaces/{sample}"
     moved = await client.patch(url, json={"position": 1})
     assert moved.status_code == 200
-    assert moved.json()["cards"][1]["title"] == "队尾走到尽头，下一格在哪？"
+    assert moved.json()["cards"][1]["title"] == "循环队列的入队与指针回绕"
     assert moved.json()["questions"] == []
     other = (await client.post("/api/spaces", json={"subject": "数学一", "chapter": "极限"})).json()
     assert (await client.get(f"/api/spaces/{other['id']}")).json()["position"] == 0
@@ -148,6 +149,11 @@ async def test_walkthrough_cards_cite_specific_passages_in_the_curated_reader(cl
     reading = (await client.get(f"/api/spaces/{sample}")).json()
     cards = reading["cards"]
     assert [card["citation"]["page"] for card in cards] == [1, 2, 2, 3]
+    assert "rear 指向下一写入位" in cards[1]["body"]
+    assert "不计入队长" in cards[2]["body"]
+    assert "数组末段（下标 6、7）" in cards[2]["body"]
+    assert "有效容量为 7" in cards[3]["body"]
+    assert reading["diagram"]["captions"][1] == "写入位"
     assert cards[2]["formula"] == "(rear − front + N) mod N"
     assert "下一个写入位置" in cards[1]["citation"]["passage"]
     for card in cards:
@@ -508,10 +514,14 @@ async def test_active_convention_updates_lessons_steps_and_grades_until_a_source
     await client.patch(url, json={"study_mode": "learn_then_test"})
     await client.patch(url, json={"position": 2})
     lesson = (await client.patch(url, json={"active_convention": "tail"})).json()
+    assert "先更新 rear" in lesson["cards"][1]["body"]
+    assert "队头与队尾均计入队长" in lesson["cards"][2]["body"]
+    assert "下一写入位的后继" in lesson["cards"][3]["body"]
     assert lesson["cards"][2]["formula"] == "(rear − front + 1 + N) mod N"
     assert lesson["cards"][3]["formula"] == "(rear + 2) mod N = front"
     assert all(card["citation"]["document"] == "教材" for card in lesson["cards"][1:])
     assert lesson["diagram"]["path"] == [6, 7, 0, 1]
+    assert "计入队尾元素" in lesson["diagram"]["notes"][-1]
     step = await client.get(url + "/steps/2")
     assert "6、7、0、1" in json.loads(step.text.split("data: ", 1)[1])
     tail = (await client.patch(url, json={"study_mode": "direct_test"})).json()["result"]
@@ -670,7 +680,8 @@ async def test_answer_key_and_wrap_explanation_arrive_only_after_confirmation(cl
     result = await client.post(url + "/submissions", json={**saved, "confirm_submission": True})
     feedback = result.json()["feedback"]
     assert [item["answer"] for item in feedback] == ["A", "B", "D", "C", "B"]
-    assert "6、7、0" in feedback[4]["explanation"]
+    assert "有效下标为 6、7、0" in feedback[4]["explanation"]
+    assert "队列长度为" in feedback[4]["explanation"]
     assert "(1 − 6 + 8) mod 8 = 3" in feedback[4]["explanation"]
     assert feedback[4]["citation"]["page"] == 2
     for item in feedback:

@@ -18,7 +18,7 @@ const HANDOFF_VIEWPORTS = [
 // Restarting opens another draft and hides chapter explanations in the shared 408 fixture.
 async function restoreWalkthrough(page: Page) {
   await page.getByRole('button', { name: '先学后测', exact: true }).click()
-  await expect(page.getByRole('button', { name: '这一步怎么来的？' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '查看推导' })).toBeVisible()
   await openPane(page, '资料与目录')
   await page.getByRole('button', { name: '删除学习记录', exact: true }).click()
   await page.getByRole('button', { name: '永久删除学习记录' }).click()
@@ -548,7 +548,7 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
       test.skip(testInfo.project.name !== 'desktop', 'Run the 9-viewport matrix once per suite pass')
       await page.setViewportSize({ width: vp.width, height: vp.height })
       await page.goto('/')
-      await expect(page.getByRole('heading', { name: '栈和队列，谁先离开？' })).toBeVisible()
+      await expect(page.getByRole('heading', { name: '栈与队列的输出顺序' })).toBeVisible()
 
       const overflow = await page.evaluate(() => {
         const docOverflow = document.documentElement.scrollWidth - document.documentElement.clientWidth

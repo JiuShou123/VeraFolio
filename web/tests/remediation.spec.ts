@@ -336,7 +336,7 @@ test('low-burden view takes one chosen topic and returns to the same reading ste
   await page.goto('/')
   await openPane(page, '资料与目录')
   await page.getByRole('button', { name: /队列长度/ }).click()
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('队长怎么算')
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('跨越下标 0 时的队列长度')
   await openSprint(page)
   await expect(button(page, '只看关键步骤')).toBeVisible()
   await button(page, '只看关键步骤').click()
@@ -356,10 +356,10 @@ test('low-burden view takes one chosen topic and returns to the same reading ste
   await expect(practice.getByRole('group')).toHaveCount(1)
   await expect(button(page, '换一个')).toHaveCount(0)
   await button(page, '退出冲刺').click()
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('队长怎么算')
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('跨越下标 0 时的队列长度')
   await openPane(page, '资料与目录')
   await page.getByRole('button', { name: /进出顺序/ }).click()
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('栈和队列')
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('栈与队列的输出顺序')
 })
 
 test('time too short offers a recap and a days-only budget does not invent daily hours', async ({ page }) => {
