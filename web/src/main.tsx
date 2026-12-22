@@ -361,13 +361,17 @@ function Chapter({
       }
     },
     mutationFn: async (action: Action) => {
+      const queryKey = ['space', space.id]
+      const snapshot = client.getQueryState(queryKey)
       const updated = await request<Workbench>('/' + space.id, 'PATCH', action)
       if ('practice_token' in action && !('hint' in action))
         await practiceSelection(space.id, action.practice_token, null).catch(() => {})
+      // A concurrent refresh may have withdrawn passages still present in this reply.
+      if (client.getQueryState(queryKey) === snapshot) client.setQueryData(queryKey, updated)
+      else await client.invalidateQueries({ queryKey }, { cancelRefetch: false })
       return updated
     },
-    onSuccess: (updated, action) => {
-      client.setQueryData(['space', updated.id], updated)
+    onSuccess: (_, action) => {
       if ('start_sprint' in action)
         setActiveTopPanel((panel) => (panel === 'sprint' ? null : panel))
     },

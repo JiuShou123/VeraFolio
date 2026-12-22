@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { expect, test as base } from '@playwright/test'
+import { expect, test as base, type Route } from '@playwright/test'
 import { openPane, openRightTab } from './nav'
 
 const test = base.extend<{ space: string }>({
@@ -195,6 +195,40 @@ for (const action of ['delete', 'exclude']) {
     await expect(page.getByText(passage, { exact: false })).toHaveCount(0)
   })
 }
+
+test('a late page turn cannot restore an excluded passage or its citation', async ({ page, request, space }) => {
+  const url = '/api/spaces/' + space
+  const first = '队列先进先出。'
+  const excluded = '取模运算保证下标不越界。'
+  await request.post(url + '/documents', {
+    data: { name: '个人笔记', text: '循环队列\n' + first + '\n\n下标\n' + excluded },
+  })
+  await page.goto('/?space=' + space)
+  const card = page.getByRole('article', { name: '学习区' })
+  await expect(card).toContainText(first)
+  let capture!: (route: Route) => void
+  const turn = new Promise<Route>((resolve) => { capture = resolve })
+  await page.route(url, capture, { times: 1 })
+  await page.getByRole('button', { name: '下一张' }).click()
+  const route = await turn
+  const response = await route.fetch()
+  expect(response.ok()).toBe(true)
+
+  await openPane(page, '资料与目录')
+  await page.getByRole('button', { name: '个人笔记 共 2 页' }).click()
+  await page.getByLabel('排除第 2 页').check()
+  await page.getByRole('button', { name: '保存范围' }).click()
+  await expect(page.getByText('已保存。', { exact: true })).toBeVisible()
+  const mode = page.getByRole('button', { name: '先学后测' })
+  await expect(mode).toBeDisabled()
+  await route.fulfill({ response })
+  await expect(mode).toBeEnabled()
+  await expect(page.getByText(excluded, { exact: false })).toHaveCount(0)
+  await openPane(page, '学习主区')
+  await expect(card).toContainText(first)
+  await openRightTab(page, '证据与图示')
+  await expect(page.getByRole('tabpanel', { name: '证据与图示' })).toContainText(first)
+})
 
 test('cancel or confirm permanent removal of the selected document and space', async ({
   page,
