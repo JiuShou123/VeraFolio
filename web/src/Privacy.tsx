@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom'
 
 export const Privacy = createContext<{
   preview: HTMLElement | null
+  previewToken?: string
+  setPreviewToken: (token?: string) => void
   sync: HTMLElement | null
   offline: boolean
   staleSources: boolean

@@ -49,7 +49,8 @@ export function Tutor(props: TutorProps) {
 }
 
 function TutorSession({ space, doubt, topic, draft }: TutorProps & { draft: React.RefObject<string> }) {
-  const previewHost = useContext(Privacy)?.preview
+  const privacy = useContext(Privacy)
+  const previewHost = privacy?.preview
   const input = useRef<HTMLInputElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const refocus = () => (input.current ?? trigger.current)?.focus()
@@ -79,11 +80,18 @@ function TutorSession({ space, doubt, topic, draft }: TutorProps & { draft: Reac
   const preview = useMutation({
     networkMode: 'always',
     gcTime: 0,
+    // The server replaces the one token shared by all tutors in a space.
+    scope: { id: 'preview/' + space.id },
     onMutate: () => generate.reset(),
-    mutationFn: (subject: string) =>
-      request<TutorPreview>('/' + space.id + '/tutor/preview', 'POST', topic ? { topic } : { query: subject }),
+    mutationFn: (subject: string) => {
+      privacy?.setPreviewToken()
+      return request<TutorPreview>('/' + space.id + '/tutor/preview', 'POST', topic ? { topic } : { query: subject })
+    },
+    onSuccess: ({ token }) => privacy?.setPreviewToken(token),
   })
-  const data = preview.data
+  const data = preview.data?.token === privacy?.previewToken || generate.isSuccess || generate.isPending
+    ? preview.data
+    : undefined
   const pending = preview.isPending || generate.isPending
   useEffect(() => {
     if (!space.outbound_consent) {
@@ -159,6 +167,7 @@ function TutorSession({ space, doubt, topic, draft }: TutorProps & { draft: Reac
           <div className="flex flex-wrap gap-x-2">
             <button
               onClick={() => {
+                privacy?.setPreviewToken()
                 preview.reset()
                 refocus()
               }}

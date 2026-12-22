@@ -292,6 +292,7 @@ function Chapter({
   const [mobilePane, setMobilePane] = useState<MobilePane>('center')
   const [sheetHost, setSheetHost] = useState<HTMLDivElement | null>(null)
   const [previewHost, setPreviewHost] = useState<HTMLDivElement | null>(null)
+  const [previewToken, setPreviewToken] = useState<string>()
   const [syncHost, setSyncHost] = useState<HTMLDivElement | null>(null)
   const [online, setOnline] = useState(onlineManager.isOnline())
   useEffect(() => onlineManager.subscribe(setOnline), [])
@@ -828,7 +829,10 @@ function Chapter({
   )
 
   return (
-    <Privacy value={{ preview: previewHost, sync: syncHost, offline, staleSources: !!sourceRefresh, jumpToCenter }}>
+    <Privacy value={{
+      preview: previewHost, previewToken, setPreviewToken,
+      sync: syncHost, offline, staleSources: !!sourceRefresh, jumpToCenter,
+    }}>
       <div className="om-topbar-wrap">
         <div className="om-topbar">
           <div className="om-topbar-left">

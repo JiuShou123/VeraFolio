@@ -357,6 +357,39 @@ test('T01 · review the exact in-scope passages, then decline without granting a
   }
 })
 
+test('only the latest preview can be sent, and cancelling never revives its predecessor', async ({
+  page, request, space,
+}) => {
+  await request.post('/api/spaces/' + space + '/documents', {
+    data: { name: '笔记', text: '循环队列\n队列长度可用下标差表示。' },
+  })
+  await page.goto('/?space=' + space)
+  await page.getByRole('button', { name: '生成本页变式' }).click()
+  const review = page.getByRole('region', { name: '外发预览' })
+  const pending = page.getByRole('region', { name: '待外发片段' })
+  await expect(review).toContainText('生成变式')
+  await openRightTab(page, '模型与隐私')
+  await expect(pending).toContainText('生成变式')
+  await openPane(page, '学习主区')
+  const question = page.getByLabel('向 AI 追问')
+  await question.fill('队列长度')
+  await question.press('Enter')
+  await expect(page.getByRole('region', { name: 'AI 辅导' })).toContainText('问题 · 队列长度')
+  await expect(review).toHaveCount(1)
+  await expect(page.getByRole('button', { name: '授权并发送' })).toHaveCount(1)
+  await openRightTab(page, '模型与隐私')
+  await expect(pending).toHaveCount(1)
+  await expect(pending).toContainText('问题 · 队列长度')
+  await expect(pending).not.toContainText('生成变式')
+  await openPane(page, '学习主区')
+  await review.getByRole('button', { name: '取消外发' }).click()
+  await expect(question).toBeFocused()
+  await expect(review).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '授权并发送' })).toHaveCount(0)
+  await openRightTab(page, '模型与隐私')
+  await expect(pending).toHaveCount(0)
+})
+
 test('cancel a slow answer from the keyboard and revoke consent without losing local search', async ({
   page,
   request,
