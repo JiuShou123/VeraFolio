@@ -1,3 +1,5 @@
+import { server, tokenForServer } from './storage'
+
 export type Space = { id: string; subject: string; chapter: string }
 export type Citation = {
   document_id?: string
@@ -147,13 +149,18 @@ export type Workbench = Space & {
   sprint_done: string[]
 }
 
-async function send(path: string, method: string, body?: object, signal?: AbortSignal) {
-  const response = await fetch('/api/spaces' + path, {
-    method,
-    signal,
-    headers: body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined,
-    body: body instanceof FormData ? body : JSON.stringify(body),
+export class AccessDenied extends Error {}
+
+async function send(path: string, init: RequestInit, address = server, token = tokenForServer()) {
+  const headers = new Headers(init.headers)
+  if (token) headers.set('Authorization', 'Bearer ' + token)
+  const response = await fetch(address + '/api' + path, {
+    ...init,
+    headers,
+    redirect: 'error',
+    cache: 'no-store',
   })
+  if (response.status === 401) throw new AccessDenied('访问令牌无效，请检查 ACCESS_TOKEN。')
   if (!response.ok) {
     if (response.status >= 500 && path.endsWith('/draft')) throw new Error('服务暂时不可用，请稍后重试。')
     const detail = (await response.json().catch(() => null))?.detail
@@ -163,8 +170,22 @@ async function send(path: string, method: string, body?: object, signal?: AbortS
   return response
 }
 
+export async function checkServer(address: string, token: string) {
+  const response = await send('/health', { signal: AbortSignal.timeout(8000) }, address, token)
+  if ((await response.json())?.status !== 'ok') throw new Error()
+}
+
+function spaces(path: string, method: string, body?: object, signal?: AbortSignal) {
+  return send('/spaces' + path, {
+    method,
+    signal,
+    headers: body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined,
+    body: body instanceof FormData ? body : JSON.stringify(body),
+  })
+}
+
 export async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
-  const response = await send(path, method, body)
+  const response = await spaces(path, method, body)
   if (response.status === 204) return undefined as T
   return response.json()
 }
@@ -176,7 +197,7 @@ export async function tutorStream(
   progress: (text: string) => void,
   answer: (text: string) => void,
 ): Promise<{ kind: 'answer' | 'variant'; citations: Citation[] }> {
-  const response = await send('/' + space + '/tutor/stream', 'POST', { token, confirm: true }, signal)
+  const response = await spaces('/' + space + '/tutor/stream', 'POST', { token, confirm: true }, signal)
   const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader()
   const interrupted = new Error('模型服务中断，请重试。')
   if (!reader || !response.headers.get('Content-Type')?.startsWith('text/event-stream')) throw interrupted

@@ -14,9 +14,10 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { request, type Action, type Space, type Workbench } from './api'
+import { AccessDenied, request, type Action, type Space, type Workbench } from './api'
+import { Connection } from './Connection'
 import { Conventions } from './Conventions'
-import { localDraft, removeMissingDrafts } from './drafts'
+import { localDraft, removeMissingDrafts, server } from './storage'
 import { Materials, Remove } from './Materials'
 import { Reading } from './Reading'
 import { Quiz } from './Quiz'
@@ -249,6 +250,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
     <>
       <aside className="panel settings" aria-label="学习设置">
         <SpacePicker id={space.id} catalog={catalog} />
+        <Connection />
         {!space.sprint && (
           <ScopeEditor
             key={JSON.stringify(space.coverage)}
@@ -543,6 +545,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
 
 function App() {
   const catalog = useQuery({
+    enabled: !!server,
     queryKey: ['spaces'],
     queryFn: async () => {
       const spaces = await request<Space[]>('')
@@ -562,10 +565,11 @@ function App() {
   const offline = useQuery({
     queryKey: ['offline', selected],
     gcTime: 0,
-    enabled: !!error && !study.data,
+    enabled: !!error && !(error instanceof AccessDenied) && !study.data,
     queryFn: async () =>
       (await localDraft(selected ?? '00000000-0000-4000-8000-000000000408'))?.space ?? null,
   })
+  if (!server) return <main className="panel m-auto w-full max-w-lg"><h1>连接 OpenMind</h1><Connection open /></main>
   if (offline.isLoading) return <p role="status">正在恢复本机草稿…</p>
   const space = study.data ?? (error && offline.data)
   if (!error && !selected && catalog.data?.length === 0)
@@ -573,12 +577,14 @@ function App() {
       <main className="panel m-auto w-full max-w-lg">
         <h1>新建学习空间</h1>
         <SpacePicker id="" catalog={[]} />
+        <Connection />
       </main>
     )
   if ((error && !space) || (catalog.data && !id))
     return (
-      <main className="panel m-auto">
-        <p role="alert">{error ? '无法打开学习空间，请检查连接后重试。' : '学习空间不存在'}</p>
+      <main className="panel m-auto w-full max-w-lg">
+        <p role="alert">{error instanceof AccessDenied ? error.message : error ? '无法打开学习空间，请检查连接后重试。' : '学习空间不存在'}</p>
+        <Connection open={!!error} />
         <a className="inline-block mt-4 underline" href="/">
           返回学习空间
         </a>
