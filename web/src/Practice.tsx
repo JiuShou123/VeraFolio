@@ -1,3 +1,4 @@
+import { useIsMutating } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { AttemptGrade } from './AttemptGrade'
 import type { Action, Attempt, Workbench, PracticeCard, VariantOrigin } from './api'
@@ -32,9 +33,12 @@ export function MissingVariant({ topic, space, pending, study }: PracticeProps &
   )
 }
 
-export function Practice({ card, space, study, pending }: PracticeProps & { card: PracticeCard }) {
+export function Practice({ card, space, study, pending: updating }: PracticeProps & { card: PracticeCard }) {
   const { batch_token: practice_token, topic, hints, attempt, feedback } = card
   const [selection, setSheet] = useState<string>()
+  // A local pick renders before the parent receives the mutation notification.
+  const saving = useIsMutating({ mutationKey: ['study', space.id] })
+  const pending = updating || saving > 0
   const sheet = selection ?? card.sheet
   const unsaved = !pending && sheet !== card.sheet
   useEffect(() => {

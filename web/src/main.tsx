@@ -328,6 +328,7 @@ function Chapter({
   }, [isDesktop])
 
   const { mutate, isPending, error } = useMutation({
+    mutationKey: ['study', space.id],
     networkMode: 'always',
     mutationFn: async (action: Action) => {
       if ('selection' in action) {
