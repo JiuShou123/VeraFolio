@@ -5,6 +5,7 @@ import socket
 import subprocess
 import sys
 from contextlib import asynccontextmanager
+from secrets import token_urlsafe
 
 import pytest
 import uvicorn
@@ -18,8 +19,15 @@ from openmind.sandbox import LocalDeterministicSandboxAdapter
 from openmind.tutor import DeterministicFakeLLM, OpenAICompatibleLLM
 
 
+async def test_health_checks_the_connection_without_returning_personal_data(client):
+    response = await client.get("/api/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+    assert response.headers["cache-control"] == "no-store"
+
+
 @asynccontextmanager
-async def restarted_server(database_url):
+async def restarted_server(database_url, **settings):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -28,6 +36,8 @@ async def restarted_server(database_url):
         "OPENMIND_DATABASE_URL": database_url,
         "OPENMIND_API_PORT": str(port),
         "OPENMIND_FAKE_LLM": "1",
+        "ACCESS_TOKEN": "",
+        **settings,
     }
     with await asyncio.to_thread(
         subprocess.Popen, [sys.executable, "-m", "openmind"], env=env, stdout=subprocess.DEVNULL
@@ -37,7 +47,7 @@ async def restarted_server(database_url):
                 async with asyncio.timeout(20):
                     while server.poll() is None:
                         try:
-                            (await client.get("/api/spaces")).raise_for_status()
+                            (await client.get("/openapi.json")).raise_for_status()
                             break
                         except ConnectError:
                             await asyncio.sleep(0.1)
@@ -46,6 +56,63 @@ async def restarted_server(database_url):
         finally:
             server.terminate()
             await asyncio.to_thread(server.wait, timeout=10)
+
+
+async def test_private_workbench_requires_the_access_token_for_health_http_and_sse(database_url):
+    key = token_urlsafe()
+    async with restarted_server(database_url, ACCESS_TOKEN=key) as client:
+        denied = await client.get("/api/health")
+        assert denied.status_code == 401
+        assert denied.headers["www-authenticate"] == "Bearer"
+        client.headers["Authorization"] = "Bearer " + key
+        assert (await client.get("/api/health")).json() == {"status": "ok"}
+        url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        assert events(await client.get(url + "/steps/0"))[0][0] == "step"
+
+        client.headers["Authorization"] = "Bearer " + token_urlsafe()
+        assert (await client.get("/api/health")).status_code == 401
+        assert (await client.get("/api/spaces")).status_code == 401
+        assert (await client.get(url + "/steps/0")).status_code == 401
+        assert (await client.post(url + "/tutor/stream", json={})).status_code == 401
+        assert (await client.delete(url)).status_code == 401
+
+
+async def test_only_trusted_web_and_tauri_origins_can_read_private_responses(database_url):
+    origin = "https://study.example"
+    key = token_urlsafe()
+    async with restarted_server(
+        database_url, ACCESS_TOKEN=key, OPENMIND_WEB_ORIGIN=origin
+    ) as client:
+        preflight = {
+            "Access-Control-Request-Method": "PUT",
+            "Access-Control-Request-Headers": "authorization, content-type",
+        }
+        for source in (
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+            "tauri://localhost",
+            "http://127.0.0.1:5173",
+            "http://localhost:5173",
+            origin,
+        ):
+            client.headers["Origin"] = source
+            ready = await client.options("/api/spaces", headers=preflight)
+            assert ready.status_code == 200
+            assert ready.headers["access-control-allow-origin"] == source
+            denied = await client.get("/api/health")
+            assert denied.status_code == 401
+            assert denied.headers["access-control-allow-origin"] == source
+
+        client.headers["Authorization"] = "Bearer " + key
+        url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        preview = await client.post(url + "/tutor/preview", json={"query": "为什么 rear 会回绕？"})
+        body = {"token": preview.json()["token"], "confirm": True}
+        stream = await client.post(url + "/tutor/stream", json=body)
+        assert stream.headers["access-control-allow-origin"] == origin
+        assert events(stream)[-1][0] == "done"
+
+        client.headers["Origin"] = origin + ".invalid"
+        assert "access-control-allow-origin" not in (await client.get("/api/spaces")).headers
 
 
 async def test_interrupted_quiz_resumes_its_own_batch_once_after_restart(database_url):

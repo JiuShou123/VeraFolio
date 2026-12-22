@@ -2,10 +2,13 @@ from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import datetime
 from functools import partial
+from secrets import compare_digest
 from typing import Literal, NotRequired, TypedDict
 from uuid import UUID, uuid4
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import (
@@ -279,6 +282,8 @@ def create_app(
     sandbox: VerificationSandbox | None = None,
     verification_timeout_ms: int = 5000,
     llm=None,
+    access_token: str = "",
+    web_origin: str = "",
 ) -> FastAPI:
     engine = create_async_engine(
         make_url(database_url).set(drivername="postgresql+psycopg"), hide_parameters=True
@@ -328,8 +333,38 @@ def create_app(
         finally:
             await engine.dispose()
 
-    app = FastAPI(title="OpenMind", lifespan=lifespan)
+    async def require_access(auth: HTTPAuthorizationCredentials = Depends(HTTPBearer())):
+        if not compare_digest(auth.credentials.encode(), access_token.encode()):
+            raise HTTPException(401, "访问令牌无效", headers={"WWW-Authenticate": "Bearer"})
+
+    app = FastAPI(
+        title="OpenMind",
+        lifespan=lifespan,
+        dependencies=[Depends(require_access)] if access_token else [],
+    )
+    origins = [
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        "tauri://localhost",
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+    ]
+    if web_origin.startswith(("https://", "http://")):
+        origins.append(web_origin.rstrip("/"))
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
     app.state.vault = vault
+
+    @app.get("/api/health")
+    async def health(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        async with engine.connect() as db:
+            await db.execute(select(1))
+        return {"status": "ok"}
 
     @app.get("/api/spaces")
     async def list_spaces() -> list[SpaceSummary]:
