@@ -196,6 +196,20 @@ def test_first_unseen_verified_variant_counts_once_even_if_later_retests_improve
     )
 
 
+def test_first_displayed_variant_defines_the_metric_even_if_a_sprint_is_submitted_first():
+    token, first = uuid4(), uuid4()
+    history = ledger.submit(QUESTIONS[-1:], "D", token)
+    variant = dict(QUESTIONS[-1], variant=True)
+    history += ledger.submit([dict(variant, id="sprint")], "B", uuid4(), round_token=token)
+    displayed = {"循环队列长度": first}
+    rate = ledger.replay(history, token, first_retests=displayed).retest
+    assert rate.passed == 0 and rate.not_started == 1
+    history += ledger.submit([dict(variant, id="first")], "B", first, hints_used=1, round_token=token)
+    summary = ledger.replay(history, token, first_retests=displayed)
+    assert summary.retest.passed == 0 and summary.retest.assisted == 1
+    assert summary.mastery["循环队列长度"] == "needs_verification"
+
+
 def test_ineligible_retests_do_not_displace_wrong_or_abandoned_first_variants():
     token = uuid4()
     history = ledger.submit(QUESTIONS, "A,B?,?,跳,D", token)

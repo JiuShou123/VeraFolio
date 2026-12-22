@@ -122,6 +122,7 @@ def replay(
     batch_token: UUID,
     *,
     missing: AbstractSet[str] = frozenset(),
+    first_retests: Mapping[str, UUID] | None = None,
     suspended: AbstractSet[str] = frozenset(),
     answer_keys: Mapping[tuple[UUID, str], str | None] | None = None,
     disputed: AbstractSet[tuple[UUID, str]] = frozenset(),
@@ -172,6 +173,7 @@ def replay(
             a.variant
             and unseen
             and a.round_token in (None, batch_token)
+            and (not first_retests or first_retests.get(a.topic, a.batch_token) == a.batch_token)
             and weak.get(a.topic) in ("missing", "not_started")
         ):
             if deferred:

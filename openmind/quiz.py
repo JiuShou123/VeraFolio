@@ -448,6 +448,7 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
                 history,
                 row.batch_token,
                 suspended=suspended,
+                first_retests={k: UUID(v) for k, v in session.get("first_retests", {}).items()},
                 missing=set(missing),
                 answer_keys=keys,
                 disputed=review.disputed,

@@ -1704,6 +1704,24 @@ async def test_variant_keeps_its_original_options_for_pending_and_regraded_attem
     assert changed["practice"]["feedback"] == retest["feedback"]
 
 
+async def test_sprint_does_not_replace_the_first_displayed_retest_after_a_hint(client):
+    url, token, _ = await graded_quiz(client, "A,B,D,C,D")
+    first = await start_practice(client, url, token)
+    action = {"practice_token": first["batch_token"]}
+    await client.patch(url, json={**action, "hint": 1})
+    start = {"start_sprint": {"brief": True, "focus": first["topic"]}}
+    sprint = (await client.patch(url, json=start)).json()["practice"]
+    assert sprint["id"] == "queue-length-front"
+    answer = {"practice_token": sprint["batch_token"], "response": "A"}
+    solved = (await client.patch(url, json=answer)).json()
+    assert solved["practice"]["attempt"]["correct"]
+    assert solved["result"]["summary"]["retest"]["passed"] == 0
+    await client.patch(url, json={"end_sprint": True})
+    done = (await client.patch(url, json={**action, "response": "C"})).json()
+    rate = done["result"]["summary"]["retest"]
+    assert (rate["total"], rate["assisted"], rate["passed"]) == (1, 1, 0)
+
+
 async def test_sprint_on_same_topic_cannot_edit_a_pending_card_or_remove_its_hint(client):
     sample = (await client.get("/api/spaces")).json()[0]
     url = "/api/spaces/" + sample["id"]
