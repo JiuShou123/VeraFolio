@@ -234,15 +234,6 @@ function isLocalServer(address: string) {
   }
 }
 
-function defaultRightTab(space: Workbench): RightTab {
-  if (space.sprint) return 'ledger'
-  if (space.draft) return 'evidence'
-  if (space.result) return 'ledger'
-  if (space.practice || (!space.reading_only && space.candidate_topics?.length)) return 'ledger'
-  if (space.reading_only && space.cards[space.position]) return 'ledger'
-  return 'evidence'
-}
-
 function Chapter({
   space,
   catalog,
@@ -267,11 +258,14 @@ function Chapter({
           : space.reading_only && card
             ? 'reading'
             : 'walkthrough'
+  const defaultTab = stageKey === 'draft' || stageKey === 'walkthrough' ? 'evidence' : 'ledger'
+  const showPracticeQueue = !space.reading_only && (stageKey === 'practice' || stageKey === 'sprint')
+  const result = stageKey === 'result' ? space.result : null
 
   const [leftCollapsed, setLeftCollapsed] = useState(false)
   const [rightCollapsed, setRightCollapsed] = useState(false)
   const [activeTopPanel, setActiveTopPanel] = useState<'scope' | 'create' | 'sprint' | null>(null)
-  const [rightTab, setRightTab] = useState<RightTab>(() => defaultRightTab(space))
+  const [rightTab, setRightTab] = useState<RightTab>(defaultTab)
   const [mobilePane, setMobilePane] = useState<MobilePane>('center')
   const [sheetHost, setSheetHost] = useState<HTMLDivElement | null>(null)
   const [focusSummary, setFocusSummary] = useState(false)
@@ -289,8 +283,8 @@ function Chapter({
   useEffect(() => {
     if (prevStage.current === stageKey) return
     prevStage.current = stageKey
-    setRightTab(defaultRightTab(space))
-  }, [stageKey])
+    setRightTab(defaultTab)
+  }, [stageKey, defaultTab])
 
   useEffect(() => {
     if (!scrollTarget || (!isDesktop && mobilePane !== 'center')) return
@@ -382,13 +376,8 @@ function Chapter({
     refs.current[next]?.focus()
   }
 
-  const showPracticeQueue =
-    !space.reading_only &&
-    !space.result &&
-    (!!space.practice || !!space.candidate_topics?.length)
-
   const citationParts = card?.citation ? card.citation.page_text.split(card.citation.passage) : null
-  const quizDock = isDesktop && !!space.draft && !space.sprint
+  const quizDock = isDesktop && stageKey === 'draft'
   const backendBadge = offlineError
     ? { label: '连接异常', tone: 'om-badge om-badge-err' }
     : storageUnavailable
@@ -441,7 +430,7 @@ function Chapter({
         tabIndex={0}
         className="om-right-body"
       >
-        {space.draft && !space.sprint ? (
+        {stageKey === 'draft' ? (
           <div className="om-panel-card">
             <span className="om-section-title">测验作答中</span>
             <p className="om-muted-note">
@@ -484,7 +473,7 @@ function Chapter({
               <div className="om-panel-card">
                 <span className="om-section-title">原文证据</span>
                 <p className="om-muted-note">
-                  {space.result
+                  {result
                     ? '可在逐题回顾中点击「回到原文」查看各题出处。'
                     : space.practice || space.sprint
                       ? '提交本题后可在练习卡内查看原文证据。'
@@ -519,17 +508,17 @@ function Chapter({
             </p>
           </div>
         )}
-        {space.draft && !space.sprint ? (
+        {stageKey === 'draft' ? (
           <div className="om-panel-card">
             <span className="om-section-title">掌握账本</span>
             <p className="om-muted-note">
               当前测验尚未交卷，确认交卷后将通过事件重放更新考点掌握状态与补弱队列。
             </p>
           </div>
-        ) : space.result && !space.sprint ? (
+        ) : result ? (
           <ResultsLedger
             space={space}
-            result={space.result}
+            result={result}
             pending={isPending}
             study={mutate}
             autoFocusSummary={focusSummary}
@@ -668,9 +657,9 @@ function Chapter({
             }}
           />
         )}
-        {space.result && !space.sprint ? (
-          <ResultsReview space={space} result={space.result} pending={isPending} study={mutate} />
-        ) : space.practice || (!space.reading_only && space.candidate_topics?.length) ? (
+        {result ? (
+          <ResultsReview space={space} result={result} pending={isPending} study={mutate} />
+        ) : space.practice || showPracticeQueue ? (
           space.practice ? (
             <Practice
               key={space.practice.batch_token}
