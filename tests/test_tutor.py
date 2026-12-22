@@ -408,3 +408,17 @@ async def test_deleted_page_history_does_not_reject_a_new_source_with_the_same_n
         assert (await generate(client, url, topic))[-1][0] == "done"
         state = (await client.get(url)).json()
         assert "等比数列" in str(state["practice"]) and "等差数列" not in str(state)
+
+
+async def test_pause_after_an_exclusion_targets_the_visible_fallback_page(database_url):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
+        url, doc = await notes(client, "第一段\n\n第二段")
+        topic = (await client.get(url)).json()["cards"][0]["topic"]
+        await generate(client, url, topic)
+        await client.patch(url, json={"position": 1})
+        await client.patch(doc, json={"chapter": "数列", "topics": [], "excluded_pages": [2]})
+        state = (await client.get(url)).json()
+        assert state["position"] == 0
+        paused = await client.patch(url, json={"pause_practice": state["practice"]["batch_token"]})
+        assert paused.status_code == 200
+        assert not paused.json()["practice"] and paused.json()["candidate_topics"] == [topic]
