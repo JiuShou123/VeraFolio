@@ -35,7 +35,7 @@ import { masteryBadgeClass, masteryLabels, ResultsLedger, ResultsReview } from '
 import { Practice } from './Practice'
 import { Sprint, SprintClock } from './Sprint'
 import { Queue } from './Queue'
-import { Consent, Tutor } from './Tutor'
+import { Consent, PreviewHost, Tutor } from './Tutor'
 import './styles.css'
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, networkMode: 'always' } } })
@@ -274,6 +274,7 @@ function Chapter({
   const [rightTab, setRightTab] = useState<RightTab>(defaultTab)
   const [mobilePane, setMobilePane] = useState<MobilePane>('center')
   const [sheetHost, setSheetHost] = useState<HTMLDivElement | null>(null)
+  const [previewHost, setPreviewHost] = useState<HTMLDivElement | null>(null)
   const [focusSummary, setFocusSummary] = useState(false)
   const [scrollTarget, setScrollTarget] = useState<string | null>(null)
   const rightTabRefs = useRef<(HTMLButtonElement | null)[]>([])
@@ -634,6 +635,7 @@ function Chapter({
         className="om-right-body"
       >
         <Consent space={space} />
+        <div ref={setPreviewHost} className="contents" />
         <section className="om-panel-card" aria-label="后端连接与同步">
           <div className="om-section-header">
             <span className="om-section-title">后端连接与同步</span>
@@ -821,7 +823,7 @@ function Chapter({
   )
 
   return (
-    <>
+    <PreviewHost value={rightTab === 'privacy' ? previewHost : null}>
       <div className="om-topbar-wrap">
         <div className="om-topbar">
           <div className="om-topbar-left">
@@ -1211,7 +1213,7 @@ function Chapter({
           </>
         )}
       </main>
-    </>
+    </PreviewHost>
   )
 }
 

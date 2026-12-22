@@ -1,8 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { request, tutorStream, type TutorPreview, type Workbench } from './api'
 import { Reading } from './Reading'
 import { useDocuments } from './Materials'
+
+export const PreviewHost = createContext<HTMLElement | null>(null)
 
 export function Consent({ space }: { space: Workbench }) {
   const client = useQueryClient()
@@ -46,6 +49,7 @@ export function Tutor(props: TutorProps) {
 }
 
 function TutorSession({ space, doubt, topic }: TutorProps) {
+  const previewHost = useContext(PreviewHost)
   const input = useRef<HTMLInputElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const refocus = () => (input.current ?? trigger.current)?.focus()
@@ -90,6 +94,19 @@ function TutorSession({ space, doubt, topic }: TutorProps) {
   useEffect(() => {
     if (data) review.current?.focus()
   }, [data])
+  const passages = data && generate.isIdle && (
+    <>
+      <p>服务提供方 · {data.provider}</p>
+      <p>模型 · {data.model}</p>
+      <p className="whitespace-pre-wrap">{topic ? '生成变式' : '问题'} · {preview.variables}</p>
+      {data.passages.map((source, index) => (
+        <div key={index}>
+          <h3>{source.document} · 第 {source.page} 页</h3>
+          <blockquote className="whitespace-pre-wrap">{source.passage}</blockquote>
+        </div>
+      ))}
+    </>
+  )
   return (
     <section className="tutor" aria-label={topic ? 'AI 出题' : 'AI 辅导'}>
       <form
@@ -122,18 +139,18 @@ function TutorSession({ space, doubt, topic }: TutorProps) {
       {preview.error && (
         <p role="alert">{preview.error instanceof TypeError ? '连接失败，请重新预览。' : preview.error.message}</p>
       )}
-      {data && generate.isIdle && (
+      {passages && previewHost && createPortal(
+        <section className="om-panel-card" aria-label="待外发片段">
+          <h2>待外发片段</h2>
+          {passages}
+          <p className="om-muted-note">请回到学习主区确认或取消外发。</p>
+        </section>,
+        previewHost,
+      )}
+      {data && passages && (
         <section className="detail" aria-label="外发预览" ref={review} tabIndex={-1}>
           <h2>外发预览</h2>
-          <p>服务提供方 · {data.provider}</p>
-          <p>模型 · {data.model}</p>
-          <p className="whitespace-pre-wrap">{topic ? '生成变式' : '问题'} · {preview.variables}</p>
-          {data.passages.map((source, index) => (
-            <div key={index}>
-              <h3>{source.document} · 第 {source.page} 页</h3>
-              <blockquote className="whitespace-pre-wrap">{source.passage}</blockquote>
-            </div>
-          ))}
+          {passages}
           <p>确认后将发送以上{topic ? '出题要求' : '问题'}和原文片段。撤销授权可阻止后续外发，已发送的内容无法收回。</p>
           <div className="flex flex-wrap gap-x-2">
             <button

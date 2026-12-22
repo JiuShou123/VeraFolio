@@ -590,6 +590,9 @@ test('T02 · a question stays with its item until the chapter review without rev
     await ask.click()
     await expect(preview).toContainText(passage)
     await expect(preview.getByRole('button', { name: '授权并发送' })).toBeVisible()
+    await openRightTab(page, '模型与隐私')
+    const pending = page.getByRole('region', { name: '待外发片段' })
+    await expect(pending).toContainText(passage)
     await openPane(page, '资料与目录')
     if (passage === '第一条笔记') {
       await materials.getByLabel('排除第 1 页').check()
@@ -600,6 +603,8 @@ test('T02 · a question stays with its item until the chapter review without rev
       await materials.getByRole('button', { name: '永久删除资料' }).click()
       await expect(materials).toContainText('已删除资料')
     }
+    await openRightTab(page, '模型与隐私')
+    await expect(pending).toHaveCount(0)
     await openPane(page, '学习主区')
     await expect(ask).toBeVisible()
     await expect(preview).toHaveCount(0)
