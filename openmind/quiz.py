@@ -142,7 +142,7 @@ class Grade(BaseModel):
 class Feedback(Grade):
     diagram_type: Literal["circular_queue", "reserved_slot"] | None = None
     explanation: str
-    citation: Citation
+    citation: Citation | None
 
 
 class VariantOrigin(BaseModel):

@@ -243,7 +243,7 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
     diagram = None
     if cards and cards[space["position"]].get("diagram_type") == "circular_queue":
         diagram = TAIL_DIAGRAM if conflict and conflict.active == "tail" else DIAGRAM
-    return Workbench(
+    state = Workbench(
         **space,
         tutor_available=llm is not None,
         outbound_consent=await consent_active(db, space["id"]),
@@ -263,6 +263,10 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
         ),
         **assessment,
     )
+    if pending and state.practice and state.practice.feedback:
+        state.practice.feedback.citation = None
+        state.practice.feedback.explanation = "本章统测尚未交卷，交卷后再看这道变式的解析。"
+    return state
 
 
 def create_app(
