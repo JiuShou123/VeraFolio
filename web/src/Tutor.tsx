@@ -1,7 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { request, tutorStream, type TutorPreview, type Workbench } from './api'
 import { Reading } from './Reading'
+import { useDocuments } from './Materials'
+import { Privacy } from './Privacy'
 
 export function Consent({ space }: { space: Workbench }) {
   const client = useQueryClient()
@@ -11,17 +14,43 @@ export function Consent({ space }: { space: Workbench }) {
     onSuccess: () => client.invalidateQueries({ queryKey: ['space', space.id] }),
   })
   return (
-    <div className="mt-4 grid gap-2 text-sm text-[var(--muted)]">
-      <span aria-live="polite">{space.outbound_consent ? '本空间已授权外发' : '本空间尚未授权外发'}</span>
+    <div className="om-panel-card">
+      <div className="om-section-header">
+        <span className="om-section-title">空间级外发授权</span>
+        <span
+          aria-live="polite"
+          className={space.outbound_consent ? 'om-badge om-badge-ok' : 'om-badge om-badge-warn'}
+        >
+          {space.outbound_consent ? '本空间已授权外发' : '本空间尚未授权外发'}
+        </span>
+      </div>
+      <p className="om-muted-note">
+        外发授权仅对当前空间生效。未授权时，本地检索与已核验练习仍可离线使用。
+      </p>
       {space.outbound_consent && (
-        <button disabled={revoke.isPending} onClick={() => revoke.mutate()}>撤销外发授权</button>
+        <button className="self-start" disabled={revoke.isPending} onClick={() => revoke.mutate()}>
+          撤销外发授权
+        </button>
       )}
       {revoke.error && <span role="alert">未能撤销授权，请检查连接后重试。</span>}
     </div>
   )
 }
 
-export function Tutor({ space, doubt, topic }: { space: Workbench; doubt?: string; topic?: string }) {
+type TutorProps = { space: Workbench; doubt?: string; topic?: string }
+
+export function Tutor(props: TutorProps) {
+  const { space } = props
+  const draft = useRef('')
+  const documents = useDocuments(space.id, false)
+  if (useContext(Privacy)?.staleSources || !documents.isSuccess) return null
+  const version = JSON.stringify([space.coverage, space.position, space.conflict?.active, documents.data])
+  return <TutorSession key={version} {...props} draft={draft} />
+}
+
+function TutorSession({ space, doubt, topic, draft }: TutorProps & { draft: React.RefObject<string> }) {
+  const privacy = useContext(Privacy)
+  const previewHost = privacy?.preview
   const input = useRef<HTMLInputElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const refocus = () => (input.current ?? trigger.current)?.focus()
@@ -51,11 +80,18 @@ export function Tutor({ space, doubt, topic }: { space: Workbench; doubt?: strin
   const preview = useMutation({
     networkMode: 'always',
     gcTime: 0,
+    // The server replaces the one token shared by all tutors in a space.
+    scope: { id: 'preview/' + space.id },
     onMutate: () => generate.reset(),
-    mutationFn: (subject: string) =>
-      request<TutorPreview>('/' + space.id + '/tutor/preview', 'POST', topic ? { topic } : { query: subject }),
+    mutationFn: (subject: string) => {
+      privacy?.setPreviewToken()
+      return request<TutorPreview>('/' + space.id + '/tutor/preview', 'POST', topic ? { topic } : { query: subject })
+    },
+    onSuccess: ({ token }) => privacy?.setPreviewToken(token),
   })
-  const data = preview.data
+  const data = preview.data?.token === privacy?.previewToken || generate.isSuccess || generate.isPending
+    ? preview.data
+    : undefined
   const pending = preview.isPending || generate.isPending
   useEffect(() => {
     if (!space.outbound_consent) {
@@ -66,10 +102,23 @@ export function Tutor({ space, doubt, topic }: { space: Workbench; doubt?: strin
   useEffect(() => {
     if (data) review.current?.focus()
   }, [data])
+  const passages = data && generate.isIdle && (
+    <>
+      <p>服务提供方 · {data.provider}</p>
+      <p>模型 · {data.model}</p>
+      <p className="whitespace-pre-wrap">{topic ? '生成变式' : '问题'} · {preview.variables}</p>
+      {data.passages.map((source, index) => (
+        <div key={index}>
+          <h3>{source.document} · 第 {source.page} 页</h3>
+          <blockquote className="whitespace-pre-wrap">{source.passage}</blockquote>
+        </div>
+      ))}
+    </>
+  )
   return (
     <section className="tutor" aria-label={topic ? 'AI 出题' : 'AI 辅导'}>
       <form
-        className="follow-up"
+        className={!doubt && !topic ? 'follow-up' : undefined}
         onSubmit={(event) => {
           event.preventDefault()
           preview.mutate(topic ?? doubt ?? input.current!.value.trim())
@@ -85,7 +134,11 @@ export function Tutor({ space, doubt, topic }: { space: Workbench; doubt?: strin
               pattern=".*\S.*"
               placeholder="输入问题"
               readOnly={pending}
-              onChange={() => preview.reset()}
+              defaultValue={draft.current}
+              onChange={(event) => {
+                draft.current = event.target.value
+                preview.reset()
+              }}
             />
           </label>
         )}
@@ -98,22 +151,23 @@ export function Tutor({ space, doubt, topic }: { space: Workbench; doubt?: strin
       {preview.error && (
         <p role="alert">{preview.error instanceof TypeError ? '连接失败，请重新预览。' : preview.error.message}</p>
       )}
-      {data && generate.isIdle && (
+      {passages && previewHost && createPortal(
+        <section className="om-panel-card" aria-label="待外发片段">
+          <h2>待外发片段</h2>
+          {passages}
+          <p className="om-muted-note">请回到学习主区确认或取消外发。</p>
+        </section>,
+        previewHost,
+      )}
+      {data && passages && (
         <section className="detail" aria-label="外发预览" ref={review} tabIndex={-1}>
           <h2>外发预览</h2>
-          <p>服务提供方 · {data.provider}</p>
-          <p>模型 · {data.model}</p>
-          <p className="whitespace-pre-wrap">{topic ? '生成变式' : '问题'} · {preview.variables}</p>
-          {data.passages.map((source, index) => (
-            <div key={index}>
-              <h3>{source.document} · 第 {source.page} 页</h3>
-              <blockquote className="whitespace-pre-wrap">{source.passage}</blockquote>
-            </div>
-          ))}
+          {passages}
           <p>确认后将发送以上{topic ? '出题要求' : '问题'}和原文片段。撤销授权可阻止后续外发，已发送的内容无法收回。</p>
           <div className="flex flex-wrap gap-x-2">
             <button
               onClick={() => {
+                privacy?.setPreviewToken()
                 preview.reset()
                 refocus()
               }}

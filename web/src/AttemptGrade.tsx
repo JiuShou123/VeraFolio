@@ -64,7 +64,7 @@ export function AttemptGrade({
               <label>
                 更正答案
                 <select
-                  className="mt-2 block min-h-11 w-full rounded-lg border bg-white px-2"
+                  className="mt-2 block min-h-[44px] w-full rounded-lg border bg-white px-2"
                   name="answer"
                   defaultValue=""
                   disabled={pending}

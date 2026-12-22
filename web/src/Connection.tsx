@@ -50,7 +50,7 @@ export function Connection({ open = false, onReady }: { open?: boolean; onReady?
   }
 
   return (
-    <details className="scope-editor connection" open={open}>
+    <details className="om-connection" open={open}>
       <summary>连接设置</summary>
       <form
         autoComplete="off"
@@ -83,7 +83,7 @@ export function Connection({ open = false, onReady }: { open?: boolean; onReady?
               : '仅连接可信服务器。地址保存在本机，令牌仅在本次会话使用。'}
           </p>
           {plaintext && (
-            <label className="flex items-start gap-2 rounded-lg bg-orange-50 p-2 text-amber-950">
+            <label className="om-connection-trust">
               <input type="checkbox" checked={trusted} onChange={(e) => setTrusted(e.target.checked)} />
               我信任 {url.host}，同意用 HTTP 明文发送令牌和资料。建议改用 HTTPS。
             </label>

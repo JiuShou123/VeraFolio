@@ -1,11 +1,13 @@
 import { expect, test, type Page } from '@playwright/test'
+import { openPane, openRightTab, openScope } from './nav'
 
 test('first visit opens the 408 walkthrough with its full scope visible', async ({ page }) => {
   await page.goto('/')
   const scope = page.getByRole('banner')
   await expect(scope).toContainText('408')
   await expect(scope).toContainText('栈与队列')
-  await expect(scope).toContainText('先学后测')
+  await expect(scope.getByRole('button', { name: '先学后测', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await openScope(page)
   for (const course of ['数据结构', '计算机组成原理', '操作系统', '计算机网络']) {
     await expect(scope).toContainText(course)
   }
@@ -53,6 +55,7 @@ test('circular queue walks 6 to 7 to 0, stops before rear, and changes no study 
   page,
 }) => {
   await page.goto('/')
+  await openRightTab(page, '证据与图示')
   const diagram = page.getByRole('figure', { name: '循环队列图解' })
   await expect(diagram).toBeVisible()
   await expect(diagram).toContainText('front = 6')
@@ -81,6 +84,7 @@ test('circular queue walks 6 to 7 to 0, stops before rear, and changes no study 
   await next.click()
   await page.reload()
   await expect(page.getByRole('heading', { level: 1 })).toContainText('栈和队列')
+  await openRightTab(page, '证据与图示')
   await expect(status).toContainText('当前下标 6 · 已计数 1 / 3')
 })
 
@@ -99,25 +103,49 @@ test('responsive panes and inline controls never obscure the chapter or scope', 
   page,
 }, testInfo) => {
   await page.goto('/')
-  const settings = page.getByRole('complementary', { name: '学习设置' })
+  const leftPane = page.getByRole('complementary', { name: '资料与目录' })
   const article = page.getByRole('article')
+  const rightPane = page.getByRole('complementary', { name: '证据与账本' })
   const diagram = page.getByRole('figure')
-  await expect(diagram).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('workbench.png') })
-  const [left, center, right] = await Promise.all(
-    [settings, article, diagram].map(async (pane) => (await pane.boundingBox())!),
-  )
+  await expect(article.getByRole('heading', { level: 1 })).toBeVisible()
+  await expect(page.getByRole('banner')).toBeVisible()
   if (page.viewportSize()!.width === 1440) {
+    await expect(leftPane).toBeVisible()
+    await expect(rightPane).toBeVisible()
+    await expect(diagram).toBeVisible()
+    const [left, center, right] = await Promise.all(
+      [leftPane, article, rightPane].map(async (pane) => (await pane.boundingBox())!),
+    )
     expect(left.x + left.width).toBeLessThan(center.x)
     expect(center.x + center.width).toBeLessThan(right.x)
     expect(left.y).toEqual(right.y)
   } else {
-    expect(left.y + left.height).toBeLessThan(center.y)
-    expect(center.y + center.height).toBeLessThan(right.y)
-    expect(left.x).toEqual(right.x)
+    const switcher = page.getByRole('group', { name: '工作区切换' })
+    await expect(switcher).toBeVisible()
+    const switcherBox = (await switcher.boundingBox())!
+    const centerBox = (await article.boundingBox())!
+    expect(switcherBox.y + switcherBox.height).toBeLessThanOrEqual(centerBox.y + 1)
+    await expect(leftPane).toBeHidden()
+    await expect(rightPane).toBeHidden()
+    await openPane(page, '资料与目录')
+    const leftBox = (await leftPane.boundingBox())!
+    expect(switcherBox.y + switcherBox.height).toBeLessThanOrEqual(leftBox.y + 1)
+    await expect(article).toBeHidden()
+    await expect(rightPane).toBeHidden()
+    await openRightTab(page, '证据与图示')
+    await expect(diagram).toBeVisible()
+    const rightBox = (await rightPane.boundingBox())!
+    expect(switcherBox.y + switcherBox.height).toBeLessThanOrEqual(rightBox.y + 1)
+    expect(leftBox.x).toEqual(rightBox.x)
+    await expect(leftPane).toBeHidden()
+    await expect(article).toBeHidden()
+    await openPane(page, '学习主区')
   }
+  await expect(article).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('workbench.png') })
   await page.getByRole('button', { name: '回到原文' }).click()
   await checkFlow(page)
+  await openRightTab(page, '证据与图示')
   await diagram.scrollIntoViewIfNeeded()
   await expect(page.getByRole('banner')).toBeInViewport({ ratio: 1 })
 })
@@ -204,5 +232,6 @@ test('wide math scrolls in place and long definitions wrap above quiz controls',
   expect(bounds.y + bounds.height).toBeLessThan((await group.getByRole('button').first().boundingBox())!.y)
   await page.screenshot({ path: info.outputPath('long-option.png') })
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })

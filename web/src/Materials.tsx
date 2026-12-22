@@ -1,9 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { ChevronDown, Files, Search, Text, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { request, type Citation, type Workbench } from './api'
-import { Tutor } from './Tutor'
-import './materials.css'
 
 type SourceDocument = {
   id: string
@@ -77,17 +75,19 @@ export function Remove({
   )
 }
 
-export function Materials({ workbench }: { workbench: Workbench }) {
-  const { id: space, quiz_pending: quizPending } = workbench
-  const client = useQueryClient()
-  const path = '/' + space + '/documents'
-  const documents = useQuery({
+export function useDocuments(space: string, enabled = true) {
+  return useQuery({
     queryKey: ['documents', space],
-    queryFn: () => request<SourceDocument[]>(path),
+    queryFn: () => request<SourceDocument[]>('/' + space + '/documents'),
+    enabled,
     gcTime: 0,
   })
-  const refresh = () =>
-    Promise.all([documents.refetch(), client.invalidateQueries({ queryKey: ['space', space] })])
+}
+
+export function Materials({ workbench, refresh }: { workbench: Workbench; refresh: () => Promise<void> }) {
+  const { id: space, quiz_pending: quizPending } = workbench
+  const path = '/' + space + '/documents'
+  const documents = useDocuments(space)
   const [importing, setImporting] = useState<'pdf' | 'text' | null>(null)
   const [editing, setEditing] = useState('')
   const [saving, setSaving] = useState(false)
@@ -140,20 +140,19 @@ export function Materials({ workbench }: { workbench: Workbench }) {
 
   return (
     <section className="materials" aria-label="学习资料">
-      {!quizPending && workbench.tutor_available && documents.data && (
-        <Tutor
-          key={JSON.stringify([workbench.coverage, workbench.position, workbench.conflict?.active, documents.data])}
-          space={workbench}
-        />
-      )}
-      <h2>
-        <Files aria-hidden />
-        学习资料
-      </h2>
+      <div className="om-section-header">
+        <h2 className="om-section-title">
+          <Files aria-hidden />
+          学习资料
+        </h2>
+        {!!documents.data?.length && (
+          <span className="om-badge">{documents.data.length} 份</span>
+        )}
+      </div>
       <p>“查原文”仅在本地检索，不会把资料发送给外部模型。</p>
       {documents.error && <p role="alert">无法读取资料，请刷新重试。</p>}
       <fieldset disabled={saving || searching}>
-        <div className="flex gap-2 flex-wrap">
+        <div className="grid grid-cols-2 gap-1.5">
           <button
             aria-expanded={importing === 'pdf'}
             onClick={() => setImporting(importing === 'pdf' ? null : 'pdf')}
@@ -216,7 +215,7 @@ export function Materials({ workbench }: { workbench: Workbench }) {
               {doc.scan_pages.length ? (
                 <p className="scan">第 {doc.scan_pages.join('、')} 页未解析，请展开资料补录扫描页文字。</p>
               ) : (
-                <span className="badge">全部已解析</span>
+                <span className="om-badge om-badge-ok self-start">全部已解析</span>
               )}
               {doc.excluded_pages.length > 0 && <p>已排除第 {doc.excluded_pages.join('、')} 页</p>}
               {editing === doc.id &&

@@ -1,8 +1,9 @@
-import { useIsMutating } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useIsMutating, type UseMutateFunction } from '@tanstack/react-query'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { AttemptGrade } from './AttemptGrade'
 import type { Action, Attempt, Workbench, PracticeCard, VariantOrigin } from './api'
 import { Reading } from './Reading'
+import { pendingSync, Privacy, storageError, SyncStatus } from './Privacy'
 import { practiceSelection } from './storage'
 import { Tutor } from './Tutor'
 
@@ -14,7 +15,7 @@ export function variantLabel(origin: VariantOrigin, status: Attempt['verificatio
 
 type PracticeProps = {
   space: Workbench
-  study: (action: Action) => void
+  study: UseMutateFunction<Workbench, Error, Action, boolean | undefined>
   pending: boolean
 }
 
@@ -35,16 +36,21 @@ export function MissingVariant({ topic, space, pending, study }: PracticeProps &
 
 export function Practice({ card, space, study, pending: updating }: PracticeProps & { card: PracticeCard }) {
   const { batch_token: practice_token, topic, hints, attempt, feedback } = card
-  const [selection, setSheet] = useState<string>()
+  const [selection, setSelection] = useState<{ sheet: string; local?: boolean }>()
   // A local pick renders before the parent receives the mutation notification.
   const saving = useIsMutating({ mutationKey: ['study', space.id] })
   const pending = updating || saving > 0
-  const sheet = selection ?? card.sheet
-  const unsaved = !pending && sheet !== card.sheet
+  const sheet = selection?.sheet ?? card.sheet
+  const unsaved = !pending && (sheet !== card.sheet || selection?.local === false)
+  const status = pending ? '正在保存…' : unsaved
+    ? selection?.local ? pendingSync : storageError
+    : sheet ? '已保存' : '请选择一个选项'
   useEffect(() => {
     if (attempt) return
     practiceSelection(space.id, practice_token)
-      .then((local) => setSheet((current) => current ?? local))
+      .then((local) => {
+        if (local) setSelection((current) => current ?? { sheet: local, local: true })
+      })
       .catch(() => {})
   }, [space.id, practice_token, attempt])
   const article = useRef<HTMLElement>(null)
@@ -52,9 +58,12 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
     article.current?.focus({ preventScroll: true })
     article.current?.scrollIntoView({ block: 'start' })
   }, [attempt?.batch_token])
+  if (useContext(Privacy)?.staleSources) return null
   function pick(selection: string) {
-    setSheet(selection)
-    study({ practice_token, selection })
+    setSelection({ sheet: selection })
+    study({ practice_token, selection }, {
+      onError: (_, __, stored) => setSelection({ sheet: selection, local: !!stored }),
+    })
   }
   const { result } = space
   const state = result?.summary.mastery[topic]
@@ -70,7 +79,7 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
   const skipped = attempt?.confidence === 'self_skipped'
   const uncertain = sheet.length === 2 && sheet.endsWith('?')
   return (
-    <section className="panel practice" aria-label="变式练习" ref={article} tabIndex={-1}>
+    <section className="om-card practice" aria-label="变式练习" ref={article} tabIndex={-1}>
       <div className="eyebrow">{variantLabel(card, card.verification_status)}</div>
       <h1>{topic}</h1>
       {attempt && feedback ? (
@@ -168,9 +177,10 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
           </fieldset>
           <p role="status" className={unsaved ? 'unsaved' : ''}>
             {sheet && (sheet === '?' ? '不会' : sheet === '跳' ? '跳过' : '已选 ' + sheet) + ' · '}
-            {pending ? '正在保存…' : sheet !== card.sheet ? '尚未保存' : sheet ? '已保存' : '请选择一个选项'}
+            {status}
           </p>
-          {unsaved && <button onClick={() => pick(sheet)}>重试保存</button>}
+          {sheet && <SyncStatus label="练习" status={status} local={selection?.local} />}
+          {unsaved && <button id="sync-action" onClick={() => pick(sheet)}>重试保存</button>}
           <div className="flex flex-wrap gap-2">
             {[1, 2].map((step) => (
               <button
@@ -185,7 +195,7 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
               看答案
             </button>
           </div>
-          <p className="text-sm text-[var(--muted)]">
+          <p className="text-sm text-[var(--ink-muted)]">
             {reference
               ? '本题不计分，不影响掌握状态。看答案会结束这题。'
               : '看答案会结束这题。看提示或不确定时答对，需要换新题独立验证。'}
