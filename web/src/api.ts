@@ -23,6 +23,7 @@ export type ConventionConflict = {
 export type Card = {
   diagram_type?: 'circular_queue'
   topic: string
+  topics?: string[]
   title: string
   body: string
   formula: string
@@ -30,6 +31,9 @@ export type Card = {
   citation?: Citation
 }
 export type Question = { id: string; prompt: string; options: string[] }
+export function choiceKeys(options: string[]) {
+  return options.length === 2 ? '√×' : 'ABCD'
+}
 export type DraftSubmission = { batch_token: string; sheet: string; revision: number }
 export type QueueDiagram = { path: number[]; rear: number; captions: string[]; notes: string[] }
 export type Attempt = {
@@ -49,7 +53,7 @@ type Feedback = Grade & {
   citation: Citation
   diagram_type: 'circular_queue' | 'reserved_slot' | null
 }
-export type VariantOrigin = { provenance: 'curated' | 'ai_generated'; sample: boolean }
+export type VariantOrigin = { provenance: 'curated' | 'ai_generated' | 'imported'; sample: boolean }
 export type PracticeCard = Question & VariantOrigin & {
   verification_status: Attempt['verification_status']
   topic: string
@@ -127,6 +131,7 @@ export type SprintOverlay = {
   review_minutes: number
 }
 export type Workbench = Space & {
+  material_space: boolean
   reading_only: boolean
   outbound_consent: boolean
   tutor_available: boolean

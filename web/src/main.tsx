@@ -29,7 +29,7 @@ import {
   storageUnavailable,
   webOrigin,
 } from './storage'
-import { Materials, Remove } from './Materials'
+import { Materials, QuestionEntry, Remove } from './Materials'
 import { CitedPage, Reading } from './Reading'
 import { Quiz } from './Quiz'
 import { masteryBadgeClass, masteryLabels, ResultsLedger, ResultsReview } from './Results'
@@ -255,19 +255,20 @@ function Chapter({
   const isDesktop = useIsDesktop()
   const { position, cards, questions } = space
   const card = cards[position]
+  const readingMaterials = space.material_space && (space.reading_only || cards.length > 0)
   const stageKey = space.sprint
     ? 'sprint'
     : space.draft
       ? 'draft'
       : space.result
         ? 'result'
-        : space.practice || (!space.reading_only && space.candidate_topics?.length)
+        : space.practice || (!readingMaterials && space.candidate_topics?.length)
           ? 'practice'
-          : space.reading_only && card
+          : space.material_space && card
             ? 'reading'
             : 'walkthrough'
   const defaultTab = stageKey === 'draft' || stageKey === 'walkthrough' ? 'evidence' : 'ledger'
-  const showPracticeQueue = !space.reading_only && (stageKey === 'practice' || stageKey === 'sprint')
+  const showPracticeQueue = !readingMaterials && (stageKey === 'practice' || stageKey === 'sprint')
   const result = stageKey === 'result' ? space.result : null
   const showSources = stageKey !== 'sprint' && stageKey !== 'draft'
   const showReading = showSources && !result && !space.practice
@@ -391,7 +392,7 @@ function Chapter({
           ? { label: '本地服务', tone: 'om-badge om-badge-ok' }
           : { label: '远端服务', tone: 'om-badge om-badge-ok' }
 
-  const citation = showReading || (space.reading_only && space.sprint && !space.practice) ? card?.citation : null
+  const citation = showReading || (space.material_space && space.sprint && !space.practice) ? card?.citation : null
   const diagram = showReading && card?.diagram_type === 'circular_queue' ? space.diagram : null
 
   const rightPane = (
@@ -562,7 +563,7 @@ function Chapter({
               </>
             )}
           </nav>
-        ) : card?.citation && space.reading_only ? (
+        ) : card?.citation && readingMaterials ? (
           <section className="om-panel-card" aria-label="学习记录">
             <h2>学习记录</h2>
             <strong>
@@ -571,7 +572,8 @@ function Chapter({
             <p className="om-muted-note">
               阅读位置 · 第 {position + 1} / {cards.length} 张
             </p>
-            {!space.practice && <p className="om-muted-note">待补题 · 回看原文不计独立复测。</p>}
+            {!space.practice && space.reading_only && <p className="om-muted-note">待补题 · 回看原文不计独立复测。</p>}
+            {!space.reading_only && <p className="om-muted-note">本章已有试题，可直接测验或逐题练习。</p>}
             {space.sprint && (
               <>
                 <h3 className="text-xs font-semibold text-[var(--ink-muted)] mt-2">本轮未覆盖</h3>
@@ -696,7 +698,7 @@ function Chapter({
                 <div className="om-card-header">
                   <div>
                     <div className="eyebrow">
-                      {space.reading_only ? '资料回看' : '本章精读'} · 第 {position + 1} / {cards.length} 张
+                      {space.material_space ? '资料回看' : '本章精读'} · 第 {position + 1} / {cards.length} 张
                     </div>
                     <h1 aria-live="polite">{card.title}</h1>
                   </div>
@@ -737,7 +739,7 @@ function Chapter({
                   <Reading
                     key={card.topic + '-' + space.conflict?.active}
                     citation={card.citation}
-                    url={space.reading_only ? undefined : `/${space.id}/steps/${position}`}
+                    url={space.material_space ? undefined : `/${space.id}/steps/${position}`}
                   />
                 )}
                 {space.quiz_pending && (
@@ -749,7 +751,11 @@ function Chapter({
                     继续本章测验
                   </button>
                 )}
-                {space.reading_only && !space.practice && !space.sprint && (
+                {space.material_space && card.citation && !space.quiz_pending && !space.sprint && (
+                  <QuestionEntry key={card.citation.document_id + '-' + card.citation.page}
+                    space={space.id} citation={card.citation} topics={card.topics ?? []} />
+                )}
+                {space.material_space && !space.quiz_pending && !space.practice && !space.sprint && (
                   space.candidate_topics.includes(card.topic) ? (
                     <button
                       autoFocus
@@ -1100,7 +1106,7 @@ function Chapter({
                   const masteryState = space.result?.summary.mastery[topic]
                   const badge = masteryState
                     ? { label: masteryLabels[masteryState] ?? masteryState, tone: masteryBadgeClass(masteryState) }
-                    : space.reading_only && space.candidate_topics.includes(topic)
+                    : space.material_space && space.candidate_topics.includes(topic)
                       ? { label: '待练习', tone: 'om-badge om-badge-accent' }
                       : index === position && !space.practice && !space.quiz_pending
                         ? { label: '阅读中', tone: 'om-badge om-badge-accent' }

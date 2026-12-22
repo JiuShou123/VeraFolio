@@ -256,6 +256,7 @@
   .om-new-space-form input,
   .om-connection input:not([type="checkbox"]),
   .materials input:not([type="checkbox"]),
+  .materials select,
   .materials textarea,
   .tutor input {
     width: 100%;
@@ -1656,6 +1657,7 @@
   }
 
   .materials input:not([type="checkbox"]),
+  .materials select,
   .materials textarea {
     display: block;
     margin-top: 4px;

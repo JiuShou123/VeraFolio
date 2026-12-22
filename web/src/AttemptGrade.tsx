@@ -1,8 +1,8 @@
-import type { Action, Attempt, Grade } from './api'
+import { choiceKeys, type Action, type Attempt, type Grade } from './api'
 
 function outcome(attempt: Attempt, grade: Grade) {
   if (grade.disputed) return '异议处理中，暂不计分'
-  if (attempt.solution_viewed) return '已看解析'
+  if (attempt.solution_viewed && attempt.verification_status !== 'user_confirmed') return '已看解析'
   if (attempt.confidence === 'unknown') return '不会'
   if (attempt.confidence === 'self_skipped') return '跳过'
   if (attempt.confidence === 'unanswered') return '未答'
@@ -26,7 +26,8 @@ export function AttemptGrade({
   study: (action: Action) => void
 }) {
   const { batch_token, question_id, choice, correct } = attempt
-  const option = (key: string) => key + ' · ' + options['ABCD'.indexOf(key)]
+  const keys = choiceKeys(options)
+  const option = (key: string) => keys === '√×' ? key : key + ' · ' + options[keys.indexOf(key)]
   if (attempt.verification_status === 'unverified')
     return (
       <div className="detail wrap-anywhere">
@@ -73,7 +74,7 @@ export function AttemptGrade({
                   <option value="" disabled>
                     选择核对后的答案
                   </option>
-                  {[...'ABCD']
+                  {[...keys]
                     .filter((key) => key !== grade.answer)
                     .map((key) => (
                       <option key={key} value={key}>

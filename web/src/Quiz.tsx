@@ -3,6 +3,7 @@ import { List } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  choiceKeys,
   request,
   type Action,
   type BatchResult,
@@ -16,10 +17,6 @@ import { SyncStatus } from './Privacy'
 const pendingSync = '尚未保存到服务器，本机已保留草稿。'
 const storageError = '尚未保存，本机存储不可用。请保留页面并重试。'
 
-function choices(question: Question) {
-  return question.options.join('') === '√×' ? '√×' : 'ABCD'
-}
-
 function preview(question: Question, raw = '') {
   const value = raw
     .trim()
@@ -29,7 +26,7 @@ function preview(question: Question, raw = '') {
   if (value === '?') return { label: '不会', confidence: 'unknown' }
   if (value === '跳') return { label: '跳过', confidence: 'self_skipped' }
   const [choice, flag] = value
-  if (!choices(question).includes(choice) || (value.length > 1 && value !== choice + '?'))
+  if (!choiceKeys(question.options).includes(choice) || (value.length > 1 && value !== choice + '?'))
     return { label: '无效' }
   return { choice, uncertain: !!flag, label: flag ? choice + ' 不确定' : choice }
 }
@@ -346,7 +343,7 @@ export function Quiz({
       <article className="om-card" aria-label="学习区">
         <div className="om-card-header">
           <div>
-            <div className="eyebrow">自编样题 · {questions.length} 题</div>
+            <div className="eyebrow">{space.material_space ? '个人题库' : '自编样题'} · {questions.length} 题</div>
             <h1>章节测验</h1>
           </div>
           <button
@@ -368,7 +365,7 @@ export function Quiz({
               {index + 1}. {question.prompt}
             </legend>
             {question.options.map((option, i) => {
-              const key = choices(question)[i]
+              const key = choiceKeys(question.options)[i]
               return (
                 <label key={option}>
                   <input

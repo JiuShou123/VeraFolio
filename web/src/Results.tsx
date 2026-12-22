@@ -231,7 +231,7 @@ export function ResultsReview({
     <article className="om-card" aria-label="学习区">
       <div className="om-card-header">
         <div>
-          <div className="eyebrow">自编样题 · 已交卷</div>
+          <div className="eyebrow">{space.material_space ? '个人题库' : '自编样题'} · 已交卷</div>
           <h1>逐题回顾</h1>
         </div>
         <button onClick={() => study({ study_mode: 'learn_then_test' })} disabled={pending}>

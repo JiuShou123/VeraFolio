@@ -79,6 +79,68 @@ test('each external embedding request requires its own scoped preview and confir
   expect(sent[1]).toEqual({ ...destination, passages: ['判满'] })
 })
 
+test('confirm personal questions from the current page and grade a mixed answer sheet', async ({
+  page, request, space,
+}) => {
+  const path = '/api/spaces/' + space + '/documents'
+  const { id } = await (await request.post(path, {
+    data: { name: '课程讲义', text: '循环队列\n队尾指向下一写入位。' },
+  })).json()
+  await request.patch(path + '/' + id, {
+    data: { chapter: '循环队列', topics: ['队长', '空队列判断'], excluded_pages: [] },
+  })
+  await page.goto('/?space=' + space)
+  await page.getByText('从本页录入试题', { exact: true }).click({ timeout: 3000 })
+  const form = page.getByRole('form', { name: '录入试题' })
+  await expect(form).toContainText('课程讲义 · 第 1 页')
+  const submit = form.getByRole('button', { name: '确认录入' })
+  await form.getByLabel('所属考点').selectOption('队长')
+  await form.getByLabel('题干').fill('front 为 0、rear 为 2 时有几个元素？')
+  await form.getByLabel('四个选项').fill('1\n2\n3\n4')
+  await form.getByLabel('标准答案').selectOption('B')
+  await expect(submit).toBeDisabled()
+  await form.getByRole('checkbox').check()
+  await submit.click()
+  await expect(form).toContainText('已录入')
+  await form.getByLabel('题型').selectOption({ label: '判断题' })
+  await form.getByLabel('所属考点').selectOption('空队列判断')
+  await form.getByLabel('题干').fill('预留一格时，front 等于 rear 表示队满。')
+  await form.getByLabel('标准答案').selectOption('×')
+  await form.getByRole('checkbox').check()
+  await submit.click()
+  await expect(form.getByLabel('题干')).toHaveValue('')
+  await page.getByRole('button', { name: '直接测', exact: true }).click()
+  const article = page.getByRole('article')
+  await expect(article).toContainText('个人题库 · 2 题')
+  await expect(article).not.toContainText('空队列判断')
+  await page.getByLabel('批量作答').fill('B,√')
+  await expect(article.getByRole('radio', { name: '√' })).toBeChecked()
+  await expect(page.getByRole('status')).toContainText('已保存')
+  await page.getByRole('button', { name: '回到讲解' }).click()
+  await expect(article).toContainText('尚未交卷')
+  await expect(article).not.toContainText('从本页录入试题')
+  await openPane(page, '资料与目录')
+  await page.getByRole('button', { name: /课程讲义/ }).click()
+  await expect(page.getByLabel('考点草稿')).toHaveCount(0)
+  await openPane(page, '学习主区')
+  await page.getByRole('button', { name: '继续本章测验' }).click()
+  await expect(page.getByLabel('批量作答')).toHaveValue('B,√')
+  await page.getByRole('button', { name: '确认交卷' }).click()
+  const summary = page.getByRole('region', { name: '交卷摘要' })
+  await expect(summary).toContainText('答对 1 · 答错 1')
+  await openPane(page, '学习主区')
+  await expect(article).toContainText('标准答案 B · 2')
+  await expect(article).toContainText('你的选择 √')
+  await expect(article).toContainText('标准答案 ×')
+  await expect(article).not.toContainText('undefined')
+  await article.getByRole('button', { name: '提出异议' }).last().click()
+  await article.getByLabel('更正答案').selectOption('√')
+  await article.getByRole('button', { name: '确认更正' }).click()
+  await expect(article).toContainText('答案更正记录')
+  await openRightTab(page, '掌握账本')
+  await expect(summary).toContainText('答对 2 · 答错 0')
+})
+
 test('paste a personal chapter, edit its topics and save exclusions in this space', async ({
   page,
   space,

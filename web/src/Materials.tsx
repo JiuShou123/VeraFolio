@@ -85,6 +85,82 @@ export function useDocuments(space: string, enabled = true) {
   })
 }
 
+export function QuestionEntry({ space, citation, topics }: {
+  space: string
+  citation: Citation
+  topics: string[]
+}) {
+  const client = useQueryClient()
+  const [judgement, setJudgement] = useState(false)
+  const [confirmed, setConfirmed] = useState(false)
+  const submit = useMutation({
+    networkMode: 'always',
+    mutationFn: (form: HTMLFormElement) => {
+      const values = new FormData(form)
+      return request('/' + space + '/questions', 'POST', {
+        document_id: citation.document_id,
+        page: citation.page,
+        topic: values.get('topic'),
+        prompt: values.get('prompt'),
+        options: judgement ? ['√', '×'] : String(values.get('options')).trim().split(/\r?\n/),
+        answer: values.get('answer'),
+        confirm: confirmed,
+      })
+    },
+    onSuccess: async (_, form) => {
+      form.reset()
+      setConfirmed(false)
+      setJudgement(false)
+      await client.invalidateQueries({ queryKey: ['space', space] })
+    },
+  })
+  return (
+    <details className="materials">
+      <summary>从本页录入试题</summary>
+      {!topics.length ? <p>请在学习资料中为本页添加考点。</p> : (
+        <form aria-label="录入试题" onSubmit={event => {
+          event.preventDefault()
+          submit.mutate(event.currentTarget)
+        }}>
+          <p>{citation.document} · 第 {citation.page} 页</p>
+          <fieldset disabled={submit.isPending} onChange={() => {
+            setConfirmed(false)
+            submit.reset()
+          }}>
+            <label>所属考点
+              <select name="topic" required>{topics.map(topic => <option key={topic}>{topic}</option>)}</select>
+            </label>
+            <label>题型
+              <select value={judgement ? 'judge' : 'choice'} onChange={event => setJudgement(event.target.value === 'judge')}>
+                <option value="choice">单选题</option>
+                <option value="judge">判断题</option>
+              </select>
+            </label>
+            <label>题干<textarea name="prompt" rows={2} required maxLength={2048} /></label>
+            {!judgement && <label>四个选项（按 A 至 D 的顺序，每行一个）
+              <textarea name="options" rows={4} required />
+            </label>}
+            <label>标准答案
+              <select key={String(judgement)} name="answer" defaultValue="" required>
+                <option value="" disabled>请选择</option>
+                {[...(judgement ? '√×' : 'ABCD')].map(key => <option key={key}>{key}</option>)}
+              </select>
+            </label>
+          </fieldset>
+          <p>录入时已知答案，答对此题不计入独立正确记录。</p>
+          <label>
+            <input type="checkbox" checked={confirmed} disabled={submit.isPending}
+              onChange={event => setConfirmed(event.target.checked)} /> 我已核对题目、答案和出处
+          </label>
+          <button className="primary" disabled={!confirmed || submit.isPending}>确认录入</button>
+          {submit.isSuccess && <p role="status">已录入个人题库，可继续录题或开始测验。</p>}
+          {submit.error && <p role="alert">{submit.error instanceof TypeError ? '录入失败，请检查连接。' : submit.error.message}</p>}
+        </form>
+      )}
+    </details>
+  )
+}
+
 export function Materials({ workbench }: { workbench: Workbench }) {
   const { id: space, quiz_pending: quizPending } = workbench
   const client = useQueryClient()
@@ -261,7 +337,7 @@ export function Materials({ workbench }: { workbench: Workbench }) {
                     <button>保存补录</button>
                   </form>
                 ))}
-              {editing === doc.id && (
+              {!quizPending && editing === doc.id && (
                 <form
                   onSubmit={(event) => {
                     event.preventDefault()
