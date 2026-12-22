@@ -70,6 +70,7 @@ export type BatchResult = {
   doubts: Record<string, string[]>
   attempts: Attempt[]
   missing_topics: string[]
+  deleted_source_topics: string[]
   retests: (VariantOrigin & { prompt: string; options: string[]; attempt: Attempt; feedback: Feedback | null })[]
   feedback: (Feedback | null)[]
   previous: { attempt: Attempt; feedback: Grade | null; prompt: string; options: string[] }[]

@@ -235,6 +235,7 @@ class BatchResult(BaseModel):
     conflict: ConventionConflict | None = None
     previous: list[PreviousAttempt] = []
     missing_topics: list[str]
+    deleted_source_topics: list[str]
     retests: list[Retest]
 
 
@@ -468,6 +469,9 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
             diagram=diagram,
             conflict=conflict,
             missing_topics=missing,
+            deleted_source_topics=sorted(
+                {q["topic"] for q in questions.values() if not q["options"]}
+            ),
             retests=[
                 Retest(
                     provenance=q.get("provenance", "curated"),
@@ -478,7 +482,9 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
                     feedback=review.feedback(a, q),
                 )
                 for a in history
-                if a.variant and (q := questions.get((a.batch_token, a.question_id)))
+                if a.variant
+                and (q := questions.get((a.batch_token, a.question_id)))
+                and q["options"]
             ],
         )
     return None

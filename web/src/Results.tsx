@@ -114,6 +114,9 @@ export function Results({
             </button>
           </div>
           <h1>逐题回顾</h1>
+          {result.deleted_source_topics.map((topic) => (
+            <p className="badge" key={topic}>{topic} · 题源已删除</p>
+          ))}
           {result.conflict && <Conventions conflict={result.conflict} pending={pending} study={study} />}
           {prior.length > 0 && (
             <details>

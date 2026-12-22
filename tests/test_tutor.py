@@ -666,6 +666,14 @@ async def test_generated_retests_follow_the_confirmed_convention_and_suspend_whe
         assert (await client.patch(url, json=stale)).status_code == 409
         restored = (await client.patch(url, json={"active_convention": "tail"})).json()
         assert restored["practice"] == card
+        graded = (await client.patch(url, json=stale)).json()["result"]
+        assert graded["retests"][-1]["attempt"]["choice"] == "A"
+        document = graded["conflict"]["tail"]["document_id"]
+        assert (await client.delete(url + "/documents/" + document)).status_code == 204
+        remaining = (await client.get(url)).json()["result"]
+        assert len(remaining["retests"]) == 3
+        assert card["batch_token"] not in json.dumps(remaining)
+        assert remaining["deleted_source_topics"] == ["循环队列长度"]
 
 
 async def test_rear_follow_ups_require_the_active_source_in_the_current_scope(database_url):

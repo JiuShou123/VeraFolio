@@ -13,6 +13,7 @@ async function exhausted(request: APIRequestContext, topic: string, sheet: strin
     expect(practice.verification_status).toBe('curated')
     result = (await study({ practice_token: practice.batch_token, response: '?' })).result
   }
+  return url
 }
 
 test('AI practice reference stays separate from grades on the card and in history', async ({
@@ -137,4 +138,33 @@ test('on-demand generation for an exhausted topic preserves standard grades and 
   await expect(page.getByText('本空间尚未授权外发')).toBeVisible()
   await button('重新作答').click()
   await button('回到讲解').click()
+})
+
+test('deleted source leaves only the topic in the retest history', async ({ page, request }) => {
+  const url = await exhausted(request, '循环队列长度', '跳,跳,跳,跳,?')
+  const documents = []
+  try {
+    for (const text of ['栈与队列\nrear 指向队尾元素。', '栈与队列\nrear 指向下一写入位。']) {
+      const response = await request.post(url + '/documents', { data: { name: '教材', text } })
+      documents.push(url + '/documents/' + (await response.json()).id)
+    }
+    await request.patch(url, { data: { active_convention: 'tail' } })
+    await page.goto('/')
+    await page.getByRole('button', { name: '生成新变式 · 循环队列长度' }).click()
+    await page.getByRole('button', { name: '授权并发送' }).click()
+    const card = page.getByRole('region', { name: '变式练习' })
+    await card.getByRole('radio').first().check()
+    await expect(card).toContainText('已保存')
+    await card.getByRole('button', { name: '提交这题' }).click()
+    await expect(card).toContainText('参考答案 A · rear 指向队尾元素。')
+    expect((await request.delete(documents.shift()!)).status()).toBe(204)
+    await page.reload()
+    await expect(page.getByText('循环队列长度 · 题源已删除', { exact: true })).toBeVisible()
+    await expect(page.getByRole('main')).not.toContainText(/undefined|参考答案 A · rear/)
+    await page.getByRole('button', { name: '重新作答' }).click()
+    await expect(page.getByLabel('批量作答')).toHaveValue('')
+  } finally {
+    for (const document of documents) await request.delete(document)
+    await request.patch(url, { data: { study_mode: 'learn_then_test' } })
+  }
 })
