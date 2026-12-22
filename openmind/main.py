@@ -60,6 +60,7 @@ from .quiz import (
     VariantQuestion,
     current_quiz,
     metadata,
+    pending_quiz,
     read_review,
     read_session,
     record_dispute,
@@ -168,6 +169,7 @@ class Workbench(SpaceSummary):
     cards: list[Card]
     diagram: QueueDiagram | None = None
     questions: list[Question] = []
+    quiz_pending: bool
     draft: DraftSubmission | None = None
     result: BatchResult | None = None
     practice: PracticeCard | None = None
@@ -214,9 +216,9 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates) -> Workbe
         available_chapters = list(dict.fromkeys(card["title"] for card in cards))
         space = {**space, **await reading_overlay(db, space["id"], cards)}
     review = await read_review(db, space["id"], conflict) if curated else Review(conflict)
-    assessment = await current_quiz(db, space["id"], review) if curated and quiz else {}
-    if single and not assessment.get("result"):
-        assessment = {}
+    assessment = {}
+    if curated and quiz and (not single or review.current_round):
+        assessment = await current_quiz(db, space["id"], review)
     diagram = None
     if cards and cards[space["position"]].get("diagram_type") == "circular_queue":
         diagram = TAIL_DIAGRAM if conflict and conflict.active == "tail" else DIAGRAM
@@ -225,6 +227,7 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates) -> Workbe
         reading_only=not curated,
         available_chapters=available_chapters,
         review=review,
+        quiz_pending=curated and await pending_quiz(db, space["id"]),
         cards=cards,
         diagram=diagram,
         conflict=None if curated and quiz else conflict,
@@ -321,7 +324,7 @@ def create_app(
 
     async def current_step(space_id: UUID, position: int):
         state = await read_space(space_id)
-        if not state.cards or position != state.position:
+        if state.quiz_pending or not state.cards or position != state.position:
             raise HTTPException(404, "当前没有这一步讲解")
         if space_id != CURATED_ID:
             return state.cards[position]["citation"]["page_text"]

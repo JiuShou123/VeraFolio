@@ -530,6 +530,14 @@ async def save_draft(db, space_id: UUID, draft: DraftSubmission) -> DraftSubmiss
     return draft.model_copy(update={"revision": row.revision + 1})
 
 
+async def pending_quiz(db, space_id: UUID) -> bool:
+    submitted = select(batches.c.id).where(
+        batches.c.space_id == space_id, batches.c.batch_token == drafts.c.batch_token
+    )
+    pending = select(drafts).where(drafts.c.space_id == space_id, ~submitted.exists())
+    return await db.scalar(select(pending.exists()))
+
+
 async def current_quiz(db, space_id: UUID, review: Review):
     query = select(drafts).where(drafts.c.space_id == space_id)
     row = (await db.execute(query)).mappings().first()

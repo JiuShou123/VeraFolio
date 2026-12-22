@@ -39,8 +39,10 @@ class FollowUp(BaseModel, extra="forbid", str_strip_whitespace=True):
 
 def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
     async def allow_materials(space_id: UUID):
-        if (await read_space(space_id)).questions:
+        state = await read_space(space_id)
+        if state.draft:
             raise HTTPException(409, "统一测验中暂不提供资料，请先返回讲解")
+        return state
 
     router = APIRouter(prefix="/api/spaces/{space_id}", dependencies=[Depends(allow_materials)])
 
@@ -88,7 +90,11 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
         await vault.revise(space_id, document_id, **draft.model_dump())
 
     @router.post("/search")
-    async def search(space_id: UUID, question: FollowUp, response: Response) -> list[Citation]:
+    async def search(
+        space_id: UUID, question: FollowUp, response: Response, state=Depends(allow_materials)
+    ) -> list[Citation]:
+        if state.quiz_pending:
+            raise HTTPException(409, "请先交卷，再追问资料")
         response.headers["Cache-Control"] = "no-store"
         return await vault.search(space_id, question.query)
 
