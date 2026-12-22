@@ -107,6 +107,15 @@ class Doubt(QuizItem):
     ]
 
 
+class ConfirmAid(QuizItem):
+    confirm_aid: StrictBool
+
+
+class Assistance(BaseModel):
+    answer: str
+    explanation: str
+
+
 class Dispute(QuizItem):
     disputed: StrictBool
     corrected_answer: Literal["A", "B", "C", "D"] | None = None
@@ -328,8 +337,11 @@ class Review:
     def answer_keys(self):
         return {key: self.question(q)["answer"] for key, q in self.snapshots.items()}
 
+    def can_explain(self, q):
+        return q["topic"] not in self.suspended and bool(q["answer"])
+
     def feedback(self, a: Attempt, q: dict) -> Feedback | None:
-        if a.topic in self.suspended or not q["answer"]:
+        if not self.can_explain(q):
             return None
         disputed = (a.batch_token, a.question_id) in self.disputed
         return Feedback(
@@ -547,17 +559,24 @@ async def save_draft(db, space_id: UUID, draft: DraftSubmission) -> DraftSubmiss
     return draft.model_copy(update={"revision": row.revision + 1})
 
 
-async def quiz_help(db, state, action: Doubt):
+async def quiz_help(db, state, action: Doubt | ConfirmAid):
     if not state.draft or action.batch_token != state.draft.batch_token:
         raise HTTPException(409, "请返回当前未交卷的测验")
     row = await locked_draft(db, state.id, state.draft)
     question = next((q for q in row.questions if q["id"] == action.question_id), None)
     if question is None:
         raise HTTPException(409, "本轮测验没有这道题")
-    doubts = question.setdefault("doubts", [])
-    if action.doubt in doubts:
-        return
-    doubts.append(action.doubt)
+    if isinstance(action, Doubt):
+        doubts = question.setdefault("doubts", [])
+        if action.doubt in doubts:
+            return
+        doubts.append(action.doubt)
+    else:
+        if not action.confirm_aid:
+            raise HTTPException(422, "请先确认将本题转为有辅助练习")
+        if not state.review.can_explain(state.review.question(question)):
+            raise HTTPException(409, "教材约定或答案待确认，暂时无法提供解析")
+        question["solution_viewed"] = True
     await db.execute(
         update(drafts).where(drafts.c.space_id == state.id).values(questions=row.questions)
     )
@@ -582,17 +601,22 @@ async def current_quiz(db, space_id: UUID, review: Review):
     result = batch_result(await read_history(db, space_id), row, review, session)
     if result is None:
         await checkpoint_quiz(db, space_id, row.batch_token)
+    questions = [review.question(q) for q in row.questions]
     return {
         "result": result,
         "doubts": _doubts(row.questions) if result is None else {},
+        "assistance": {
+            q["id"]: Assistance(**q)
+            for q in questions
+            if result is None and q.get("solution_viewed") and review.can_explain(q)
+        },
         "draft": DraftSubmission(
             batch_token=row.batch_token, sheet=row.sheet, revision=row.revision
         )
         if result is None
         else None,
         "questions": [
-            {"id": q["id"], "prompt": review.question(q)["prompt"], "options": q["options"]}
-            for q in row.questions
+            {"id": q["id"], "prompt": q["prompt"], "options": q["options"]} for q in questions
         ],
     }
 
