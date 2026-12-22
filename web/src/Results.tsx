@@ -26,6 +26,10 @@ export function masteryBadgeClass(state: string) {
   return 'om-badge'
 }
 
+function pauseReason(result: BatchResult) {
+  return result.conflict?.active ? '原题选项与当前约定不匹配' : '待确认教材约定'
+}
+
 export function ResultsLedger({
   space,
   result,
@@ -49,7 +53,6 @@ export function ResultsLedger({
   const { counts, queue, mastery, retest } = summary
   const { right = 0, wrong = 0, unknown = 0, self_skipped = 0, unanswered = 0 } = counts
   const suspended = feedback.filter((item) => !item).length
-  const paused = result.conflict?.active ? '原题选项与当前约定不匹配' : '待确认教材约定'
   const disputed = feedback.filter((item) => item?.disputed).length
   useEffect(() => {
     if (!autoFocusSummary || card) return
@@ -87,7 +90,7 @@ export function ResultsLedger({
       </p>
       {suspended > 0 && (
         <p className="om-badge om-badge-err self-start">
-          {paused} · 暂停计分 {suspended} 题
+          {pauseReason(result)} · 暂停计分 {suspended} 题
         </p>
       )}
       {disputed > 0 && <p className="om-badge om-badge-warn self-start">异议待处理 {disputed} 题</p>}
@@ -191,7 +194,7 @@ export function ResultsReview({
   const prior = result.retests.filter(({ attempt }) => attempt.round_token !== round)
   const card = space.practice
   const { queue, mastery } = summary
-  const paused = result.conflict?.active ? '原题选项与当前约定不匹配' : '待确认教材约定'
+  const paused = pauseReason(result)
   useEffect(() => {
     void localDraft(space.id, null).catch(() => {})
   }, [space.id, round])

@@ -174,9 +174,6 @@
     padding-right: env(safe-area-inset-right);
   }
 
-  /* --------------------------------------------------------------------------
-     Shared Buttons, Badges, Notes, Inputs & Alerts (Variant A Editorial Stone)
-     -------------------------------------------------------------------------- */
   button.primary {
     background: var(--btn-primary-bg);
     color: var(--btn-primary-fg);
@@ -279,9 +276,6 @@
     font-size: 13px;
   }
 
-  /* --------------------------------------------------------------------------
-     Top Bar (52px single-row on Desktop >= 1100px; compact stacked on < 1100px)
-     -------------------------------------------------------------------------- */
   .om-topbar-wrap {
     flex: none;
     background: var(--bg-surface);
@@ -511,7 +505,6 @@
     font-weight: 600;
   }
 
-  /* Inline Scope Panel (inside <header>, normal document flow) */
   .om-scope-panel {
     border-top: 1px solid var(--border);
     padding: 12px 0 14px;
@@ -593,7 +586,6 @@
     font-weight: 500;
   }
 
-  /* Inline Bars below topbar (New Space / Sprint) */
   .om-inline-bar {
     border-top: 1px solid var(--border);
     background: var(--bg-sidebar);
@@ -626,7 +618,6 @@
     min-width: 0;
   }
 
-  /* Sprint Panel & Active Strip */
   .om-sprint-active {
     display: flex;
     flex-wrap: wrap;
@@ -709,9 +700,6 @@
     accent-color: var(--accent);
   }
 
-  /* --------------------------------------------------------------------------
-     Mobile 3-Segment Switcher (< 1100px only, in-flow directly beneath header)
-     -------------------------------------------------------------------------- */
   .om-mobile-only {
     display: none;
   }
@@ -743,10 +731,7 @@
     font-weight: 600;
   }
 
-  /* --------------------------------------------------------------------------
-     Main Three-Pane Workspace (Desktop >= 1100px: 260px | 1fr | 360px)
-     shortcut: fixed 260px/360px sidebars without drag-resize handles, upgrade if users need custom column widths
-     -------------------------------------------------------------------------- */
+  /* shortcut: fixed sidebar widths, add resizing if learners need custom reading space */
   main.om-workspace {
     flex: 1 1 0;
     min-height: 0;
@@ -840,7 +825,6 @@
     min-width: 0;
   }
 
-  /* Left Pane Sections */
   .om-pane-section {
     padding: 14px;
     border-bottom: 1px solid var(--border);
@@ -883,7 +867,6 @@
     color: var(--ink-muted);
   }
 
-  /* Outline / Chapter Topics */
   .om-outline {
     display: flex;
     flex-direction: column;
@@ -945,9 +928,6 @@
     color: var(--btn-primary-fg);
   }
 
-  /* --------------------------------------------------------------------------
-     Center Focus Stage Cards & Editorial Reading Typography
-     -------------------------------------------------------------------------- */
   .om-card {
     background: var(--bg-surface);
     border: 1px solid var(--border);
@@ -1052,7 +1032,6 @@
     border-color: var(--status-warn-border);
   }
 
-  /* Reading Step & Citation Inline Expansion */
   .reading {
     padding-top: 12px;
     border-top: 1px solid var(--border);
@@ -1093,7 +1072,6 @@
     background: var(--bg-surface);
   }
 
-  /* Quiz, Practice & Review */
   .question {
     display: grid;
     gap: 8px;
@@ -1255,7 +1233,6 @@
     gap: 12px;
   }
 
-  /* Conventions Conflict */
   .om-conflict-card {
     border: 1px solid var(--status-err-border);
     background: var(--status-err-bg);
@@ -1292,9 +1269,6 @@
     color: var(--ink-primary);
   }
 
-  /* --------------------------------------------------------------------------
-     Right Pane: Studio & Evidence (3 Tabs)
-     -------------------------------------------------------------------------- */
   .om-quiz-sheet-host {
     padding: 14px;
     border-bottom: 1px solid var(--border);
@@ -1380,7 +1354,6 @@
     color: var(--ink-primary);
   }
 
-  /* Circular Queue Diagram (Variant A Palette) */
   .om-queue-card figcaption {
     display: flex;
     align-items: center;
@@ -1498,7 +1471,6 @@
     flex: 0.7;
   }
 
-  /* Mastery Ledger Summary & Practice Queue inside Right Pane Tab 2 */
   .om-stat-pair {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -1590,7 +1562,6 @@
     border-bottom: none;
   }
 
-  /* Connection Panel (Restyled existing Connection.tsx) */
   .om-connection summary {
     cursor: pointer;
     font-weight: 600;
@@ -1641,7 +1612,6 @@
     accent-color: var(--accent);
   }
 
-  /* Materials & Tutor (Left Pane & Center AI Follow-up) */
   .materials {
     display: flex;
     flex-direction: column;
@@ -1838,7 +1808,6 @@
     font-size: 12.5px;
   }
 
-  /* Standalone Auth / Empty / Error Card */
   .om-standalone {
     margin: auto;
     width: min(520px, calc(100% - 24px));
@@ -1857,10 +1826,7 @@
     font-size: 14px;
   }
 
-  /* --------------------------------------------------------------------------
-     Responsive Single-Column Mode (< 1100px: Mobile 360-430 & Tablets 600-1024)
-     shortcut: single 1100px breakpoint into 3-segment switcher instead of a 2-pane tablet hybrid, upgrade if portrait tablets need simultaneous reader and evidence
-     -------------------------------------------------------------------------- */
+  /* shortcut: one breakpoint below 1100px, add a second pane if tablet readers need it */
   @media (max-width: 1099px) {
     .om-topbar .om-desktop-only {
       display: none;
@@ -1947,7 +1913,6 @@
       font-size: 12.5px;
     }
 
-    /* Consolidated touch targets >= 44px on mobile & tablet */
     button,
     select,
     input:not([type="checkbox"]):not([type="radio"]),

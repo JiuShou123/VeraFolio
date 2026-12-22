@@ -30,7 +30,6 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
   test('viewport-fit=cover, Variant A palette tokens, and single-row desktop top bar', async ({ page }) => {
     await page.goto('/')
 
-    // viewport-fit=cover and safe-area inset padding in stylesheet
     const viewport = await page.locator('meta[name="viewport"]').getAttribute('content')
     expect(viewport).toContain('viewport-fit=cover')
     const hasSafeAreaCss = await page.evaluate(() => {
@@ -42,20 +41,18 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
             }
           }
         } catch {
-          // ignore cross-origin stylesheets
+          // Cross-origin stylesheets can block CSSOM access.
         }
       }
       return false
     })
     expect(hasSafeAreaCss).toBe(true)
 
-    // Editorial Academic Stone palette tokens from DESIGN.md
-    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(250, 250, 249)') // #FAFAF9
+    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(250, 250, 249)')
     const primaryBtn = page.getByRole('button', { name: '下一张' })
-    await expect(primaryBtn).toHaveCSS('background-color', 'rgb(24, 24, 27)') // #18181B
+    await expect(primaryBtn).toHaveCSS('background-color', 'rgb(24, 24, 27)')
     await expect(primaryBtn).toHaveCSS('color', 'rgb(255, 255, 255)')
 
-    // Top bar holds Space selector + inline create, compact Scope trigger, 3-option StudyMode, and sprint toggle
     await expect(page.getByRole('combobox', { name: '切换学习空间' })).toBeVisible()
     await expect(page.getByRole('button', { name: '新建空间' })).toBeVisible()
 
@@ -67,7 +64,6 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     const sprintToggle = page.getByRole('button', { name: '10 分钟冲刺' })
     await expect(sprintToggle).toBeVisible()
 
-    // Scope trigger stays compact (does not spill all 408 units across the bar until opened)
     const scopeTrigger = page.getByRole('button', { name: /当前范围/ })
     await expect(scopeTrigger).toBeVisible()
     await expect(page.getByRole('list', { name: '学科覆盖范围' })).toHaveCount(0)
@@ -87,7 +83,6 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
       expect(box.height).toBeGreaterThanOrEqual(48)
       expect(box.height).toBeLessThanOrEqual(52)
 
-      // All three StudyMode buttons sit on one single row
       const [m1, m2, m3] = await Promise.all(
         ['先学后测', '直接测', '逐题练'].map((name) => modes.getByRole('button', { name, exact: true }).boundingBox()),
       )
@@ -115,13 +110,11 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
       await expect(materials).toBeVisible()
       await expect(outline).toBeVisible()
 
-      // Materials sits above the chapter outline inside the left pane
       const matBox = (await materials.boundingBox())!
       const outlineBox = (await outline.boundingBox())!
       expect(matBox.y + matBox.height).toBeLessThanOrEqual(outlineBox.y + 1)
       await expect(materials.getByRole('region', { name: 'AI 辅导' })).toHaveCount(0)
 
-      // Center column does NOT contain SourceDocuments, stays <= 760px, and hosts inline AI follow-up
       await openPane(page, '学习主区')
       const article = page.getByRole('article')
       await expect(article.getByRole('region', { name: '学习资料' })).toHaveCount(0)
@@ -151,19 +144,16 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     await expect(ledgerTab).toHaveAttribute('aria-selected', 'false')
     await expect(privacyTab).toHaveAttribute('aria-selected', 'false')
 
-    // Tab 1 mounts the circular-queue diagram on the 408 space and inline citation
     const panel = rightPane.getByRole('tabpanel')
     await expect(panel.getByRole('figure', { name: '循环队列图解' })).toBeVisible()
     await expect(panel).toContainText('OpenMind 数据结构讲义')
 
-    // ArrowRight moves to Tab 2 (掌握账本) and unmounts diagram
     await evidenceTab.focus()
     await page.keyboard.press('ArrowRight')
     await expect(ledgerTab).toBeFocused()
     await expect(ledgerTab).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByRole('figure')).toHaveCount(0)
 
-    // ArrowRight moves to Tab 3 (模型与隐私), hosting Connection & Consent (removed from left pane)
     await page.keyboard.press('ArrowRight')
     await expect(privacyTab).toBeFocused()
     await expect(privacyTab).toHaveAttribute('aria-selected', 'true')
@@ -172,7 +162,6 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     await expect(panel.getByRole('button', { name: '检查并连接' })).toBeVisible()
     await expect(page.getByRole('complementary', { name: '资料与目录' }).getByLabel('Server URL')).toHaveCount(0)
 
-    // Home returns focus & selection to Tab 1 and remounts the diagram
     await page.keyboard.press('Home')
     await expect(evidenceTab).toBeFocused()
     await expect(evidenceTab).toHaveAttribute('aria-selected', 'true')
@@ -186,7 +175,6 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     await page.goto('/')
     await expect(page.getByRole('article')).toBeVisible()
 
-    // Non-quiz views render Left -> Center -> Right in natural DOM order
     const domOrder = await page.evaluate(() => {
       const left = document.querySelector('.om-pane-left')!
       const center = document.querySelector('.om-pane-center')!
@@ -198,13 +186,11 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     })
     expect(domOrder).toEqual({ leftBeforeCenter: true, centerBeforeRight: true })
 
-    // Collapse buttons report truthful aria-expanded polarity
     const leftToggle = page.getByRole('button', { name: '折叠左栏' })
     const rightToggle = page.getByRole('button', { name: '折叠右栏' })
     await expect(leftToggle).toHaveAttribute('aria-expanded', 'true')
     await expect(rightToggle).toHaveAttribute('aria-expanded', 'true')
 
-    // Ctrl+Shift+J must NOT collapse the right pane
     await page.keyboard.press('Control+Shift+J')
     await expect(rightToggle).toHaveAttribute('aria-expanded', 'true')
     await expect(page.getByRole('complementary', { name: '证据与账本' })).toBeVisible()
@@ -215,7 +201,6 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     await page.keyboard.press('Control+b')
     await expect(leftToggle).toHaveAttribute('aria-expanded', 'true')
 
-    // Enter quiz and create an unsaved draft state
     await page.getByRole('button', { name: '直接测', exact: true }).click()
     const sheet = page.getByLabel('批量作答')
     const sheetNav = page.getByRole('navigation', { name: '测验题号' })
@@ -227,12 +212,10 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     await expect(sheetNav.getByRole('status')).toContainText('尚未保存')
     await expect(sheetNav.getByRole('button', { name: '重试保存' })).toBeVisible()
 
-    // Ctrl+J while focused inside #sheet textarea must NOT collapse the right pane
     await sheet.focus()
     await page.keyboard.press('Control+j')
     await expect(rightToggle).toHaveAttribute('aria-expanded', 'true')
 
-    // Switching Right Pane to 模型与隐私 keeps #sheet, 尚未保存, 重试保存, and 确认交卷 mounted and visible
     await page.getByRole('tablist', { name: '右栏功能切换' }).getByRole('tab', { name: '模型与隐私' }).click()
     await expect(page.getByLabel('Server URL')).toBeVisible()
     await expect(sheet).toBeVisible()
@@ -241,7 +224,6 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     await expect(sheetNav.getByRole('button', { name: '重试保存' })).toBeVisible()
     await expect(submit).toBeVisible()
 
-    // Pressing Ctrl+J outside inputs collapses right pane and falls back to rendering BatchAnswerSheet inline in Center
     await page.getByRole('heading', { name: '章节测验' }).click()
     await page.keyboard.press('Control+j')
     await expect(rightToggle).toHaveAttribute('aria-expanded', 'false')
@@ -251,14 +233,12 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     await expect(sheetNav.getByRole('button', { name: '重试保存' })).toBeVisible()
     await expect(submit).toBeVisible()
 
-    // Pressing Ctrl+J again restores right pane and re-docks BatchAnswerSheet to the right of <article>
     await page.keyboard.press('Control+j')
     await expect(rightToggle).toHaveAttribute('aria-expanded', 'true')
     const articleBox = (await page.getByRole('article').boundingBox())!
     const sheetBox = (await sheetNav.boundingBox())!
     expect(articleBox.x + articleBox.width).toBeLessThan(sheetBox.x)
 
-    // Clean up route and leave quiz cleanly
     await page.unroute('**/draft')
     await sheetNav.getByRole('button', { name: '重试保存' }).click()
     await expect(sheetNav.getByRole('status')).toHaveText('已保存')
@@ -331,7 +311,6 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     await page.goto('/')
     await expect(page.getByRole('article')).toBeVisible()
 
-    // All 3 aria-controls IDREFs resolve to mounted role="tabpanel" elements with tabIndex=0
     const ariaCheck = await page.evaluate(() => {
       const tabs = Array.from(document.querySelectorAll('[aria-label="右栏功能切换"] [role="tab"]'))
       const controls = tabs.map((tab) => {
@@ -356,7 +335,6 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     expect(ariaCheck.nestedAside).toBe(0)
     expect(ariaCheck.rolelessDivLabel).toBe(0)
 
-    // Top-bar inline drawers are mutually exclusive
     await page.getByRole('button', { name: /当前范围/ }).click()
     await expect(page.getByRole('list', { name: '学科覆盖范围' })).toBeVisible()
     await page.getByRole('button', { name: '新建空间' }).click()
@@ -366,7 +344,6 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     await expect(page.getByRole('button', { name: '还剩 10 分钟' })).toBeVisible()
     await expect(page.getByRole('region', { name: '新建学习空间' })).toHaveCount(0)
 
-    // Active sprint top-bar button focuses sprint status section cleanly instead of being a no-op
     await page.getByRole('button', { name: '还剩 10 分钟' }).click()
     await page.getByRole('button', { name: '开始冲刺' }).click()
     const sprintStatus = page.getByRole('region', { name: '冲刺状态' })
@@ -379,7 +356,6 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     await page.getByRole('button', { name: '退出冲刺' }).click()
     await restoreWalkthrough(page)
 
-    // Card 2 (text-only citation, no diagram) never renders leaked prototype copy in Tab 1
     await page.getByRole('button', { name: '下一张' }).click()
     await openPane(page, '证据与账本')
     const rightPane = page.getByRole('complementary', { name: '证据与账本' })
@@ -387,27 +363,23 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     await openPane(page, '学习主区')
     await page.getByRole('button', { name: '上一张' }).click()
 
-    // Submit a quiz: fresh submit focuses 交卷摘要, then ArrowRight walks Tab 1 -> Tab 2 -> Tab 3 without focus theft
     await page.getByRole('button', { name: '直接测', exact: true }).click()
     await page.getByLabel('批量作答').fill('A,B?,跳,跳,D')
     await page.getByRole('button', { name: '确认交卷' }).click()
     const summary = page.getByRole('region', { name: '交卷摘要' })
     await expect(summary).toBeFocused()
 
-    // Tab 2 renders full MasteryState table for all 5 topics (including non-queue topics)
     const masteryTable = summary.getByRole('table', { name: '考点掌握状态' })
     await expect(masteryTable).toBeVisible()
     await expect(masteryTable).toContainText(/栈的先进后出.*独立正确 1 次/)
     await expect(masteryTable).toContainText(/共享栈.*未验证/)
     await expect(masteryTable).toContainText(/循环队列长度.*待补/)
 
-    // Left pane shows compact mastery status badges beside topics
     await openPane(page, '资料与目录')
     const leftPane = page.getByRole('complementary', { name: '资料与目录' })
     await expect(leftPane).toContainText(/栈的先进后出.*独立正确 1 次/)
     await expect(leftPane).toContainText(/循环队列长度.*待补/)
 
-    // ArrowRight walks Tab 1 -> Tab 2 -> Tab 3 during space.result without focus theft
     await openPane(page, '证据与账本')
     const tablist = rightPane.getByRole('tablist', { name: '右栏功能切换' })
     const evidenceTab = tablist.getByRole('tab', { name: '证据与图示' })
@@ -442,7 +414,6 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
       await expect(page.getByRole('region', { name: '教材约定冲突' })).toHaveCSS('border-radius', '11px')
       await openPane(page, '资料与目录')
       await expect(page.locator('.source').first()).toHaveCSS('border-radius', '11px')
-      // Personal space reading ledger must not use nested <aside>
       expect(await page.evaluate(() => document.querySelectorAll('aside aside').length)).toBe(0)
     } finally {
       await request.delete('/api/spaces/' + id)
@@ -480,13 +451,11 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
       expect(undersized).toEqual([])
     }
 
-    // Tab 2 "直接开始本章测验" switches mobile immediately into Center quiz
     await page.getByRole('tablist', { name: '右栏功能切换' }).getByRole('tab', { name: '掌握账本' }).click()
     await page.getByRole('button', { name: '直接开始本章测验' }).click()
     await expect(switcher.getByRole('button', { name: '学习主区' })).toHaveAttribute('aria-pressed', 'true')
     await expect(page.getByRole('heading', { name: '章节测验' })).toBeVisible()
 
-    // Quiz links (回到答题卡) and checkbox label (确认留空) meet >= 44px at 360x800
     await expect(page.getByRole('link', { name: '回到答题卡' })).toBeVisible()
     await expect(page.getByRole('checkbox', { name: '确认留空' })).toBeVisible()
     const quizTargets = await page
@@ -498,7 +467,6 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
       )
     expect(quizTargets).toEqual([])
 
-    // Submit quiz, click RemediationQueue #question_id link on mobile -> switches to Center & scrolls target into view
     await page.getByLabel('批量作答').fill('A,跳,跳,跳,D')
     await page.getByRole('button', { name: '确认交卷' }).click()
     const summary = page.getByRole('region', { name: '交卷摘要' })
@@ -530,7 +498,6 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
       )
     expect(sprintCheckboxes).toEqual([])
 
-    // Missing space "返回学习空间" link >= 44px on mobile
     await page.goto('/?space=99999999-9999-4999-8999-999999999999')
     const backHome = page.getByRole('link', { name: '返回学习空间' })
     await expect(backHome).toBeVisible()

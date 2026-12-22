@@ -200,7 +200,7 @@ function SpaceCreateForm({ onCancel }: { onCancel?: () => void }) {
         e.preventDefault()
         if (client.isMutating({ mutationKey: createSpaceKey })) return
         create.mutate(new FormData(e.currentTarget), {
-          // Navigate only while this form is still mounted.
+          // A late reply must not redirect someone who has left this space.
           onSuccess: (space) => void navigate({ search: { space: space.id } }),
         })
       }}
@@ -268,6 +268,8 @@ function Chapter({
   const defaultTab = stageKey === 'draft' || stageKey === 'walkthrough' ? 'evidence' : 'ledger'
   const showPracticeQueue = !space.reading_only && (stageKey === 'practice' || stageKey === 'sprint')
   const result = stageKey === 'result' ? space.result : null
+  const showSources = stageKey !== 'sprint' && stageKey !== 'draft'
+  const showReading = showSources && !result && !space.practice
 
   const [leftCollapsed, setLeftCollapsed] = useState(false)
   const [rightCollapsed, setRightCollapsed] = useState(false)
@@ -357,37 +359,25 @@ function Chapter({
   })
 
   const sources = cards.map(({ citation }) => [citation?.document_id, citation?.page])
-  const showTutor =
-    !space.quiz_pending &&
-    !space.sprint &&
-    !space.draft &&
-    !space.result &&
-    !space.practice &&
-    space.tutor_available
+  const showTutor = showReading && !space.quiz_pending && space.tutor_available
   const coverageEntries = Object.entries(space.coverage)
   const coveredUnits = coverageEntries.filter(
     ([, chapters]) => chapters.length > 0 && chapters.every((c) => space.available_chapters?.includes(c)),
   ).length
 
-  function onTabKeyDown<T extends string>(
-    event: React.KeyboardEvent,
-    items: readonly { id: T }[],
-    currentIndex: number,
-    select: (id: T) => void,
-    refs: React.MutableRefObject<(HTMLButtonElement | null)[]>,
-  ) {
+  function onTabKeyDown(event: React.KeyboardEvent, index: number) {
+    const count = rightTabs.length
     let next = -1
-    if (event.key === 'ArrowRight') next = (currentIndex + 1) % items.length
-    else if (event.key === 'ArrowLeft') next = (currentIndex + items.length - 1) % items.length
+    if (event.key === 'ArrowRight') next = (index + 1) % count
+    else if (event.key === 'ArrowLeft') next = (index + count - 1) % count
     else if (event.key === 'Home') next = 0
-    else if (event.key === 'End') next = items.length - 1
+    else if (event.key === 'End') next = count - 1
     if (next < 0) return
     event.preventDefault()
-    select(items[next].id)
-    refs.current[next]?.focus()
+    setRightTab(rightTabs[next].id)
+    rightTabRefs.current[next]?.focus()
   }
 
-  const citationParts = card?.citation ? card.citation.page_text.split(card.citation.passage) : null
   const quizDock = isDesktop && stageKey === 'draft'
   const offline = !!offlineError || !online
   const backendBadge = offline
@@ -400,14 +390,9 @@ function Chapter({
           ? { label: '本地服务', tone: 'om-badge om-badge-ok' }
           : { label: '远端服务', tone: 'om-badge om-badge-ok' }
 
-  const hasEvidenceCitation = card?.citation && !space.practice && !result && (!space.sprint || space.reading_only)
-  const hasEvidenceDiagram = !!(
-    card?.diagram_type === 'circular_queue' &&
-    space.diagram &&
-    !space.sprint &&
-    !space.result &&
-    !space.practice
-  )
+  const citation = showReading || (space.reading_only && space.sprint && !space.practice) ? card?.citation : null
+  const citationParts = citation?.page_text.split(citation.passage)
+  const diagram = showReading && card?.diagram_type === 'circular_queue' ? space.diagram : null
 
   const rightPane = (
     <aside key="right" id="om-pane-right" className="om-pane-right" aria-label="证据与账本">
@@ -427,7 +412,7 @@ function Chapter({
             aria-selected={rightTab === tab.id}
             aria-controls={'om-rpanel-' + tab.id}
             onClick={() => setRightTab(tab.id)}
-            onKeyDown={(e) => onTabKeyDown(e, rightTabs, idx, setRightTab, rightTabRefs)}
+            onKeyDown={(e) => onTabKeyDown(e, idx)}
           >
             {tab.label}
           </button>
@@ -458,30 +443,30 @@ function Chapter({
           </div>
         ) : (
           <>
-            {hasEvidenceCitation && card?.citation && (
+            {citation && (
               <div className="om-panel-card">
                 <div className="om-section-header">
                   <span className="om-section-title">原文引用证据</span>
-                  <span className="om-badge om-badge-accent">第 {card.citation.page} 页</span>
+                  <span className="om-badge om-badge-accent">第 {citation.page} 页</span>
                 </div>
-                <p className="om-muted-note">{card.citation.document}</p>
+                <p className="om-muted-note">{citation.document}</p>
                 <blockquote className="om-cite-quote">
                   {citationParts && citationParts.length > 1 ? (
                     <>
                       {citationParts[0]}
-                      <mark>{card.citation.passage}</mark>
-                      {citationParts.slice(1).join(card.citation.passage)}
+                      <mark>{citation.passage}</mark>
+                      {citationParts.slice(1).join(citation.passage)}
                     </>
                   ) : (
-                    <mark>{card.citation.passage}</mark>
+                    <mark>{citation.passage}</mark>
                   )}
                 </blockquote>
               </div>
             )}
-            {rightTab === 'evidence' && hasEvidenceDiagram && space.diagram && (
-              <Queue key={space.conflict?.active} {...space.diagram} />
+            {rightTab === 'evidence' && diagram && (
+              <Queue key={space.conflict?.active} {...diagram} />
             )}
-            {!hasEvidenceCitation && !hasEvidenceDiagram && (
+            {!citation && !diagram && (
               <div className="om-panel-card">
                 <span className="om-section-title">原文证据</span>
                 <p className="om-muted-note">
@@ -505,7 +490,7 @@ function Chapter({
         tabIndex={0}
         className="om-right-body"
       >
-        {space.conflict && !space.draft && !space.result && !space.sprint && (
+        {space.conflict && showSources && !result && (
           <div className="om-panel-card om-conflict-notice" role={space.conflict.active ? undefined : 'alert'}>
             <div className="om-section-header">
               <span className="om-section-title">约定冲突提醒</span>
@@ -1098,7 +1083,7 @@ function Chapter({
         )}
 
         <aside id="om-pane-left" className="om-pane-left" aria-label="资料与目录">
-          {!space.sprint && !space.draft ? (
+          {showSources ? (
             <section className="om-pane-section">
               <Materials workbench={space} />
             </section>
@@ -1109,7 +1094,7 @@ function Chapter({
               </p>
             </section>
           )}
-          {!space.sprint && !space.draft && card && (
+          {showSources && card && (
             <section className="om-pane-section">
               <div className="om-section-header">
                 <h2 className="om-section-title">
@@ -1150,27 +1135,33 @@ function Chapter({
               </nav>
             </section>
           )}
-          {!space.sprint && !space.draft && !card && space.result && (
+          {!card && result && (
             <section className="om-pane-section">
               <div className="om-section-header">
                 <h2 className="om-section-title">
                   <List aria-hidden />
                   本章考点
                 </h2>
-                <span className="om-muted-note">{space.result.attempts.length} 个考点</span>
+                <span className="om-muted-note">{result.attempts.length} 个考点</span>
               </div>
               <nav className="om-outline" aria-label="本章考点">
-                {space.result.attempts.map(({ topic, question_id }, index) => {
-                  const state = space.result!.summary.mastery[topic]
-                  const badgeLabel = masteryLabels[state] ?? state
-                  return space.practice ? (
-                    <div key={question_id} className="om-topic-row">
+                {result.attempts.map(({ topic, question_id }, index) => {
+                  const state = result.summary.mastery[topic]
+                  const label = (
+                    <>
                       <span className="om-topic-idx" aria-hidden>
                         {index + 1}
                       </span>
                       <span className="truncate flex-1">{topic}</span>
-                      {state && <span className={masteryBadgeClass(state) + ' om-topic-badge'}>{badgeLabel}</span>}
-                    </div>
+                      {state && (
+                        <span className={masteryBadgeClass(state) + ' om-topic-badge'}>
+                          {masteryLabels[state] ?? state}
+                        </span>
+                      )}
+                    </>
+                  )
+                  return space.practice ? (
+                    <div key={question_id} className="om-topic-row">{label}</div>
                   ) : (
                     <a
                       key={question_id}
@@ -1178,11 +1169,7 @@ function Chapter({
                       className="om-topic-btn"
                       onClick={(event) => jumpToCenter(question_id, event)}
                     >
-                      <span className="om-topic-idx" aria-hidden>
-                        {index + 1}
-                      </span>
-                      <span className="truncate flex-1">{topic}</span>
-                      {state && <span className={masteryBadgeClass(state) + ' om-topic-badge'}>{badgeLabel}</span>}
+                      {label}
                     </a>
                   )
                 })}
@@ -1208,8 +1195,7 @@ function Chapter({
           </section>
         </aside>
 
-        {/* Natural Left -> Center -> Right DOM order off-quiz; during desktop quiz, place Right Pane
-            (which hosts BatchAnswerSheet above the tabs) before Center so Shift+Tab from Q1 walks back to 确认留空. */}
+        {/* Shift+Tab from the first question must reach the docked answer sheet. */}
         {quizDock ? (
           <>
             {rightPane}
