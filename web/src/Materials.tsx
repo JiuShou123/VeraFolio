@@ -3,7 +3,7 @@ import { ChevronDown, Files, Search, Text, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { request, type Citation, type Workbench } from './api'
 
-export type SourceDocument = {
+type SourceDocument = {
   id: string
   name: string
   page_count: number
@@ -75,15 +75,20 @@ export function Remove({
   )
 }
 
+export function useDocuments(space: string, enabled = true) {
+  return useQuery({
+    queryKey: ['documents', space],
+    queryFn: () => request<SourceDocument[]>('/' + space + '/documents'),
+    enabled,
+    gcTime: 0,
+  })
+}
+
 export function Materials({ workbench }: { workbench: Workbench }) {
   const { id: space, quiz_pending: quizPending } = workbench
   const client = useQueryClient()
   const path = '/' + space + '/documents'
-  const documents = useQuery({
-    queryKey: ['documents', space],
-    queryFn: () => request<SourceDocument[]>(path),
-    gcTime: 0,
-  })
+  const documents = useDocuments(space)
   const refresh = () =>
     Promise.all([documents.refetch(), client.invalidateQueries({ queryKey: ['space', space] })])
   const [importing, setImporting] = useState<'pdf' | 'text' | null>(null)

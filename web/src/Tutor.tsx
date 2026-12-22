@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { request, tutorStream, type TutorPreview, type Workbench } from './api'
 import { Reading } from './Reading'
+import { useDocuments } from './Materials'
 
 export function Consent({ space }: { space: Workbench }) {
   const client = useQueryClient()
@@ -34,7 +35,17 @@ export function Consent({ space }: { space: Workbench }) {
   )
 }
 
-export function Tutor({ space, doubt, topic }: { space: Workbench; doubt?: string; topic?: string }) {
+type TutorProps = { space: Workbench; doubt?: string; topic?: string }
+
+export function Tutor(props: TutorProps) {
+  const { space } = props
+  const documents = useDocuments(space.id, false)
+  if (!documents.isSuccess) return null
+  const version = JSON.stringify([space.coverage, space.position, space.conflict?.active, documents.data])
+  return <TutorSession key={version} {...props} />
+}
+
+function TutorSession({ space, doubt, topic }: TutorProps) {
   const input = useRef<HTMLInputElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const refocus = () => (input.current ?? trigger.current)?.focus()

@@ -28,7 +28,7 @@ import {
   storageUnavailable,
   webOrigin,
 } from './storage'
-import { Materials, Remove, type SourceDocument } from './Materials'
+import { Materials, Remove } from './Materials'
 import { Reading } from './Reading'
 import { Quiz } from './Quiz'
 import { masteryBadgeClass, masteryLabels, ResultsLedger, ResultsReview } from './Results'
@@ -359,12 +359,6 @@ function Chapter({
     !space.result &&
     !space.practice &&
     space.tutor_available
-  const documents = useQuery({
-    queryKey: ['documents', space.id],
-    queryFn: () => request<SourceDocument[]>('/' + space.id + '/documents'),
-    enabled: showTutor,
-    gcTime: 0,
-  })
   const coverageEntries = Object.entries(space.coverage)
   const coveredUnits = coverageEntries.filter(
     ([, chapters]) => chapters.length > 0 && chapters.every((c) => space.available_chapters?.includes(c)),
@@ -822,12 +816,9 @@ function Chapter({
             )}
           </article>
         )}
-        {showTutor && documents.data && (
+        {showTutor && (
           <div className="om-card">
-            <Tutor
-              key={JSON.stringify([space.coverage, space.position, space.conflict?.active, documents.data])}
-              space={space}
-            />
+            <Tutor space={space} />
           </div>
         )}
       </div>
