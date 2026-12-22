@@ -136,6 +136,7 @@ export type Workbench = Space & {
   outbound_consent: boolean
   tutor_available: boolean
   quiz_pending: boolean
+  paused_quiz: { batch_token: string; pages: Record<string, [string, number]> } | null
   doubts: Record<string, string[]>
   assistance: Record<string, { answer: string; explanation: string }>
   conflict: ConventionConflict | null

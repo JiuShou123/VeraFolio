@@ -91,6 +91,26 @@ export function localReview(id: string, value?: Workbench | null) {
   return draft(key, value && (value.result || value.practice) ? { ...value, cards: [] } : null)
 }
 
+export async function retainQuestions(id: string, token: string, quiz: Workbench['paused_quiz']) {
+  const key = memoryKey(id, token)
+  const memory = unsaved.get(key)
+  const local = typeof memory === 'object' ? memory : await localDraft(id)
+  const sheet = local?.space.draft
+  if (!local || sheet?.batch_token !== token) return
+  const { space } = local
+  const keep = (qid: string) => !!quiz?.pages[qid]
+  const questions = space.questions.filter(q => keep(q.id))
+  if (questions.length === space.questions.length && token === quiz?.batch_token) return
+  unsaved.delete(key)
+  if (!quiz || !questions.length) return localDraft(id, null)
+  const entries = sheet.sheet.split(/\r\n|[,，\r\n]/)
+  const retained = entries.filter((_, i) => !space.questions[i] || keep(space.questions[i].id))
+  const draft = { batch_token: quiz.batch_token, sheet: retained.join(','), revision: 0 }
+  const doubts = Object.fromEntries(Object.entries(space.doubts).filter(([qid]) => keep(qid)))
+  const assistance = Object.fromEntries(Object.entries(space.assistance).filter(([qid]) => keep(qid)))
+  return localDraft(id, { ...local, space: { ...space, draft, questions, doubts, assistance } })
+}
+
 export async function practiceSelection(id: string, batch: string, value?: string | null) {
   const key = memoryKey(id, batch)
   const local = unsaved.get(key)

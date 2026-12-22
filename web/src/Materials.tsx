@@ -160,7 +160,10 @@ export function QuestionEntry({ space, citation, topics }: {
   )
 }
 
-export function Materials({ workbench, refresh }: { workbench: Workbench; refresh: () => Promise<void> }) {
+export function Materials({ workbench, refresh }: {
+  workbench: Workbench
+  refresh: (document?: string, excluded?: number[]) => Promise<void>
+}) {
   const { id: space, quiz_pending: quizPending } = workbench
   const path = '/' + space + '/documents'
   const documents = useDocuments(space)
@@ -209,7 +212,9 @@ export function Materials({ workbench, refresh }: { workbench: Workbench; refres
         setEditing(added.id)
         setImporting(null)
       }
-      await refresh()
+      if ('excluded_pages' in body && Array.isArray(body.excluded_pages))
+        await refresh(suffix.slice(1), body.excluded_pages)
+      else await refresh()
       setMessage(added ? '已导入，请核对学习范围。' : '已保存。')
     } catch (error) {
       if (error instanceof EmbeddingApproval) {
@@ -331,29 +336,35 @@ export function Materials({ workbench, refresh }: { workbench: Workbench; refres
                     <button>保存补录</button>
                   </form>
                 ))}
-              {!quizPending && editing === doc.id && (
+              {editing === doc.id && (
                 <form
                   onSubmit={(event) => {
                     event.preventDefault()
                     const values = new FormData(event.currentTarget)
+                    const excluded_pages = values.getAll('excluded').map(Number)
+                    if (quizPending) return void save('/' + doc.id, 'PATCH', { excluded_pages })
                     save('/' + doc.id, 'PATCH', {
                       chapter: values.get('chapter'),
                       topics: String(values.get('topics'))
                         .split('\n')
                         .map((item) => item.trim())
                         .filter(Boolean),
-                      excluded_pages: values.getAll('excluded').map(Number),
+                      excluded_pages,
                     })
                   }}
                 >
-                  <label>
-                    章节草稿
-                    <input name="chapter" defaultValue={doc.chapter} required maxLength={80} />
-                  </label>
-                  <label>
-                    考点草稿（每行一个）
-                    <textarea name="topics" defaultValue={doc.topics.join('\n')} rows={3} />
-                  </label>
+                  {quizPending ? <p>交卷后可编辑章节和考点。排除资料页会移除相关试题及作答。</p> : (
+                    <>
+                      <label>
+                        章节草稿
+                        <input name="chapter" defaultValue={doc.chapter} required maxLength={80} />
+                      </label>
+                      <label>
+                        考点草稿（每行一个）
+                        <textarea name="topics" defaultValue={doc.topics.join('\n')} rows={3} />
+                      </label>
+                    </>
+                  )}
                   <fieldset>
                     <legend>排除页不会出现在检索或引用中</legend>
                     <div className="pages">
@@ -382,7 +393,7 @@ export function Materials({ workbench, refresh }: { workbench: Workbench; refres
                     setResult(undefined)
                     setEditing('')
                     setMessage('已删除资料。')
-                    void refresh()
+                    void refresh(doc.id)
                   }}
                 />
               )}

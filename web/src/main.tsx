@@ -25,6 +25,7 @@ import {
   localReview,
   practiceSelection,
   removeDrafts,
+  retainQuestions,
   server,
   storageUnavailable,
   webOrigin,
@@ -254,15 +255,25 @@ function Chapter({
   const navigate = route.useNavigate()
   const isDesktop = useIsDesktop()
   const [sourceRefresh, setSourceRefresh] = useState<'pending' | 'failed'>()
-  async function refreshSources() {
+  async function refreshSources(document?: string, excluded?: number[]) {
     // A failed refetch keeps React Query's previous data, including withdrawn passages.
     setSourceRefresh('pending')
     try {
       await localReview(space.id, null).catch(() => {})
+      const quiz = space.paused_quiz
+      if (quiz && document) {
+        const pages = Object.fromEntries(Object.entries(quiz.pages).filter(
+          ([, [source, page]]) => source !== document || (excluded && !excluded.includes(page)),
+        ))
+        await retainQuestions(space.id, quiz.batch_token, { ...quiz, pages }).catch(() => {})
+      }
       await Promise.all([
         client.invalidateQueries({ queryKey: ['documents', space.id] }, { throwOnError: true }),
         client.invalidateQueries({ queryKey: ['space', space.id] }, { throwOnError: true }),
       ])
+      const refreshed = client.getQueryData<Workbench>(['space', space.id])
+      if (quiz && refreshed)
+        await retainQuestions(space.id, quiz.batch_token, refreshed.paused_quiz).catch(() => {})
       setSourceRefresh(undefined)
     } catch {
       setSourceRefresh('failed')
@@ -1097,7 +1108,7 @@ function Chapter({
             ) : sourceRefresh === 'failed' ? (
               <div role="alert" className="om-offline-alert">
                 资料已变更，暂时无法刷新学习内容。
-                <button onClick={refreshSources}>重试刷新</button>
+                <button onClick={() => refreshSources()}>重试刷新</button>
               </div>
             ) : offlineError && (
               <p role="alert" className="om-offline-alert">

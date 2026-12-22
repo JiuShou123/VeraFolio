@@ -301,6 +301,52 @@ test('follow up inline and withdraw the citation as soon as its page is excluded
 })
 
 for (const action of ['delete', 'exclude']) {
+  test(`a paused material quiz drops withdrawn questions offline after ${action}`, async ({
+    page, request, space,
+  }) => {
+    const url = '/api/spaces/' + space
+    const { id } = await (await request.post(url + '/documents', {
+      data: { name: '私有讲义', text: '循环队列\n队头\n\n队尾位置' },
+    })).json()
+    const add = (number: number, prompt: string) => request.post(url + '/questions', {
+      data: {
+        document_id: id, page: number, topic: '队头', prompt, options: ['√', '×'], answer: '√', confirm: true,
+      },
+    })
+    expect((await add(1, '已撤回的题目')).status()).toBe(201)
+    if (action === 'exclude') expect((await add(2, '保留的题目')).status()).toBe(201)
+    await page.goto('/?space=' + space)
+    await page.getByRole('button', { name: '直接测', exact: true }).click()
+    const sheet = page.getByLabel('批量作答')
+    await sheet.fill(action === 'delete' ? '√' : '√,×?')
+    await expect(page.getByRole('status')).toContainText('已保存')
+    await page.getByRole('button', { name: '回到讲解' }).click()
+    await expect(page.getByRole('article')).toContainText('尚未交卷')
+    await openPane(page, '资料与目录')
+    const materials = page.getByRole('region', { name: '学习资料' })
+    await materials.getByRole('button', { name: /私有讲义/ }).click()
+    if (action === 'delete') {
+      await page.route(url, route => route.fulfill({ status: 503 }), { times: 1 })
+      await materials.getByRole('button', { name: '删除资料', exact: true }).click()
+      await materials.getByRole('button', { name: '永久删除资料' }).click()
+      await expect(page.getByRole('button', { name: '重试刷新' })).toBeVisible()
+    } else {
+      await materials.getByLabel('排除第 1 页').check({ timeout: 3000 })
+      await materials.getByRole('button', { name: '保存范围' }).click()
+      await expect(materials).toContainText('已保存')
+    }
+    await page.route('**/api/**', route => route.abort('internetdisconnected'))
+    await page.reload()
+    if (action === 'delete') {
+      await expect(page.getByText('无法打开学习空间', { exact: false })).toBeVisible()
+      await expect(sheet).toHaveCount(0)
+    } else {
+      await expect(sheet).toHaveValue('×?')
+      await expect(page.getByRole('article')).toContainText('保留的题目')
+    }
+    await expect(page.getByText(/已撤回的题目/)).toHaveCount(0)
+  })
+
   test(`withdraw stale sources on ${action} before a failed refresh and retry without losing drafts`, async ({
     page, request, space,
   }) => {
