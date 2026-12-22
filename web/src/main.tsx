@@ -29,7 +29,7 @@ import {
   webOrigin,
 } from './storage'
 import { Materials, Remove } from './Materials'
-import { Reading } from './Reading'
+import { CitedPage, Reading } from './Reading'
 import { Quiz } from './Quiz'
 import { masteryBadgeClass, masteryLabels, ResultsLedger, ResultsReview } from './Results'
 import { Practice } from './Practice'
@@ -391,7 +391,6 @@ function Chapter({
           : { label: '远端服务', tone: 'om-badge om-badge-ok' }
 
   const citation = showReading || (space.reading_only && space.sprint && !space.practice) ? card?.citation : null
-  const citationParts = citation?.page_text.split(citation.passage)
   const diagram = showReading && card?.diagram_type === 'circular_queue' ? space.diagram : null
 
   const rightPane = (
@@ -451,15 +450,7 @@ function Chapter({
                 </div>
                 <p className="om-muted-note">{citation.document}</p>
                 <blockquote className="om-cite-quote">
-                  {citationParts && citationParts.length > 1 ? (
-                    <>
-                      {citationParts[0]}
-                      <mark>{citation.passage}</mark>
-                      {citationParts.slice(1).join(citation.passage)}
-                    </>
-                  ) : (
-                    <mark>{citation.passage}</mark>
-                  )}
+                  <CitedPage citation={citation} />
                 </blockquote>
               </div>
             )}

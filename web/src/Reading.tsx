@@ -14,6 +14,12 @@ function Step({ url }: { url: string }) {
   return <p role="status">{text || '正在展开这一步…'}</p>
 }
 
+export function CitedPage({ citation: { page_text, passage } }: { citation: Citation }) {
+  const start = page_text.indexOf(passage)
+  if (start < 0) return page_text
+  return <>{page_text.slice(0, start)}<mark>{passage}</mark>{page_text.slice(start + passage.length)}</>
+}
+
 export function Reading({ url, citation }: { url?: string; citation: Citation }) {
   const [open, setOpen] = useState<'step' | 'citation' | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -34,7 +40,6 @@ export function Reading({ url, citation }: { url?: string; citation: Citation })
     scrollTop.current = scroller(button).scrollTop
     setOpen(kind)
   }
-  const [before, after] = citation.page_text.split(citation.passage)
   return (
     <section className="reading">
       <div className="flex gap-2 flex-wrap">
@@ -61,9 +66,7 @@ export function Reading({ url, citation }: { url?: string; citation: Citation })
             {citation.document} · 第 {citation.page} 页
           </h2>
           <p className="whitespace-pre-line mt-3">
-            {before}
-            <mark>{citation.passage}</mark>
-            {after}
+            <CitedPage citation={citation} />
           </p>
           <button onClick={close}>收起原文</button>
         </section>

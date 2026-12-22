@@ -14,6 +14,27 @@ const test = base.extend<{ space: string }>({
   },
 })
 
+test('a repeated citation retains the full page in the article and evidence pane', async ({
+  page, request, space,
+}) => {
+  const chunk = '循环队列' + '资料段落'.repeat(99)
+  const text = chunk + '中段' + chunk + '末段原文'
+  const response = await request.post('/api/spaces/' + space + '/documents', {
+    data: { name: '笔记', text },
+  })
+  const { id } = await response.json()
+  await request.patch('/api/spaces/' + space + '/documents/' + id, {
+    data: { chapter: '循环队列', topics: ['判空'], excluded_pages: [] },
+  })
+  await page.goto('/?space=' + space)
+  await page.getByRole('button', { name: '回到原文' }).click()
+  const citation = page.getByRole('region', { name: '原文证据' })
+  await expect(citation.locator('p')).toHaveText(text)
+  await expect(citation.locator('mark')).toHaveText(chunk)
+  await openRightTab(page, '证据与图示')
+  await expect(page.getByRole('tabpanel').locator('blockquote')).toHaveText(text)
+})
+
 test('paste a personal chapter, edit its topics and save exclusions in this space', async ({
   page,
   space,
