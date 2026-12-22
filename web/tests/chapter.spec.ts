@@ -107,8 +107,11 @@ test('responsive panes and inline controls never obscure the chapter or scope', 
   const article = page.getByRole('article')
   const rightPane = page.getByRole('complementary', { name: '证据与账本' })
   const diagram = page.getByRole('figure')
-  await page.screenshot({ path: testInfo.outputPath('workbench.png') })
+  await expect(article.getByRole('heading', { level: 1 })).toBeVisible()
+  await expect(page.getByRole('banner')).toBeVisible()
   if (page.viewportSize()!.width === 1440) {
+    await expect(leftPane).toBeVisible()
+    await expect(rightPane).toBeVisible()
     await expect(diagram).toBeVisible()
     const [left, center, right] = await Promise.all(
       [leftPane, article, rightPane].map(async (pane) => (await pane.boundingBox())!),
@@ -138,6 +141,8 @@ test('responsive panes and inline controls never obscure the chapter or scope', 
     await expect(article).toBeHidden()
     await openPane(page, '学习主区')
   }
+  await expect(article).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('workbench.png') })
   await page.getByRole('button', { name: '回到原文' }).click()
   await checkFlow(page)
   await openRightTab(page, '证据与图示')

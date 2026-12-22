@@ -1259,7 +1259,7 @@
   .om-conflict-card {
     border: 1px solid var(--status-err-border);
     background: var(--status-err-bg);
-    border-radius: var(--radius-ctrl);
+    border-radius: var(--radius-card);
     padding: 14px;
     display: flex;
     flex-direction: column;
@@ -1354,7 +1354,7 @@
   .om-queue-card {
     background: var(--bg-surface);
     border: 1px solid var(--border);
-    border-radius: var(--radius-ctrl);
+    border-radius: var(--radius-card);
     padding: 12px;
     display: flex;
     flex-direction: column;
@@ -1695,7 +1695,7 @@
 
   .materials .source {
     border: 1px solid var(--border);
-    border-radius: var(--radius-ctrl);
+    border-radius: var(--radius-card);
     background: var(--bg-surface);
     padding: 10px;
     display: flex;

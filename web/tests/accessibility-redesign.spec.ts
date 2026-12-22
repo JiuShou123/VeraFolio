@@ -437,6 +437,11 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
       const ledger = page.getByRole('tabpanel', { name: '掌握账本' })
       await expect(ledger.getByRole('alert')).toContainText('约定冲突提醒')
       await expect(ledger.getByRole('alert')).toContainText('相关考点暂停计分')
+      await expect(ledger.getByRole('alert')).toHaveCSS('border-radius', '11px')
+      await openPane(page, '学习主区')
+      await expect(page.getByRole('region', { name: '教材约定冲突' })).toHaveCSS('border-radius', '11px')
+      await openPane(page, '资料与目录')
+      await expect(page.locator('.source').first()).toHaveCSS('border-radius', '11px')
       // Personal space reading ledger must not use nested <aside>
       expect(await page.evaluate(() => document.querySelectorAll('aside aside').length)).toBe(0)
     } finally {
