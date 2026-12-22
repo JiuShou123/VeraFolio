@@ -178,6 +178,29 @@ export function ResultsLedger({
   )
 }
 
+type RecordProps = {
+  paused: string
+  pending: boolean
+  study: (action: Action) => void
+}
+
+function HistoryRecord({
+  record, independent, ...props
+}: RecordProps & { record: BatchResult['retests'][number]; independent?: boolean }) {
+  const { attempt, prompt, options, feedback } = record
+  return (
+    <div className="mt-4">
+      <p className="eyebrow">{variantLabel(record, attempt.verification_status)}</p>
+      <p>{prompt}</p>
+      {independent && <strong>首次独立答对</strong>}
+      <p>提示 {attempt.hints_used} 次</p>
+      <AttemptGrade attempt={attempt} grade={feedback} options={options} {...props} />
+      {feedback && !feedback.disputed && <p>{feedback.explanation}</p>}
+      {feedback && <Reading citation={feedback.citation} />}
+    </div>
+  )
+}
+
 export function ResultsReview({
   space,
   result,
@@ -195,6 +218,7 @@ export function ResultsReview({
   const card = space.practice
   const { queue, mastery } = summary
   const paused = pauseReason(result)
+  const recordProps = { paused, pending, study }
   useEffect(() => {
     void localDraft(space.id, null).catch(() => {})
   }, [space.id, round])
@@ -223,22 +247,10 @@ export function ResultsReview({
       {prior.length > 0 && (
         <details>
           <summary>查看往期变式（{prior.length} 次）</summary>
-          {prior.map(({ attempt, prompt, options, feedback, ...origin }) => (
-            <section key={attempt.batch_token} role="group" aria-label="往期变式" className="review">
-              <h2>{attempt.topic}</h2>
-              <p className="eyebrow">{variantLabel(origin, attempt.verification_status)}</p>
-              <p>{prompt}</p>
-              <p>提示 {attempt.hints_used} 次</p>
-              <AttemptGrade
-                attempt={attempt}
-                grade={feedback}
-                options={options}
-                paused={paused}
-                pending={pending}
-                study={study}
-              />
-              {feedback && !feedback.disputed && <p>{feedback.explanation}</p>}
-              {feedback && <Reading citation={feedback.citation} />}
+          {prior.map(record => (
+            <section key={record.attempt.batch_token} role="group" aria-label="往期变式" className="review">
+              <h2>{record.attempt.topic}</h2>
+              <HistoryRecord record={record} {...recordProps} />
             </section>
           ))}
         </details>
@@ -252,6 +264,10 @@ export function ResultsReview({
         )
         const evidence = summary.evidence[topic] ?? []
         const mastered = mastery[topic] === 'provisionally_mastered'
+        const independent = ({ attempt }: BatchResult['retests'][number]) =>
+          evidence.some(e => e.batch_token === attempt.batch_token && e.question_id === attempt.question_id)
+        const shown = mastered ? records.filter(independent) : records
+        const other = mastered ? records.filter(record => !independent(record)) : []
         const resume = space.pending_retests.includes(topic) && !queue.includes(topic)
         const needsRetest =
           queue.includes(topic) ||
@@ -329,28 +345,27 @@ export function ResultsReview({
               <details>
                 <summary>{mastered ? '展开两次独立正确记录' : '查看复测记录'}</summary>
                 <section aria-label={mastered ? '掌握证据' : '复测记录'}>
-                  {records.map(({ attempt: a, prompt, options, feedback, ...origin }) => {
-                    const independent = evidence.some((e) => e.batch_token === a.batch_token)
-                    if (mastered && !independent) return null
-                    return (
-                      <div className="mt-4" key={a.batch_token}>
-                        <p className="eyebrow">{variantLabel(origin, a.verification_status)}</p>
-                        <p>{prompt}</p>
-                        {independent && <strong>首次独立答对</strong>}
-                        <p>提示 {a.hints_used} 次</p>
-                        <AttemptGrade
-                          attempt={a}
-                          grade={feedback}
-                          options={options}
-                          paused={paused}
-                          pending={pending}
-                          study={study}
-                        />
-                        {feedback && !feedback.disputed && <p>{feedback.explanation}</p>}
-                        {feedback && <Reading citation={feedback.citation} />}
-                      </div>
-                    )
-                  })}
+                  {mastered && evidence.some(e => e.batch_token === round && e.question_id === question.id) && (
+                    <div className="mt-4">
+                      <p>{question.prompt}</p>
+                      <strong>首次独立答对</strong>
+                      <AttemptGrade attempt={attempt} grade={grade} options={question.options} {...recordProps} />
+                    </div>
+                  )}
+                  {shown.map(record => (
+                    <HistoryRecord key={record.attempt.batch_token} record={record}
+                      independent={independent(record)} {...recordProps} />
+                  ))}
+                </section>
+              </details>
+            )}
+            {other.length > 0 && (
+              <details>
+                <summary>查看其他复测记录</summary>
+                <section aria-label="其他复测记录">
+                  {other.map(record => (
+                    <HistoryRecord key={record.attempt.batch_token} record={record} {...recordProps} />
+                  ))}
                 </section>
               </details>
             )}
