@@ -28,10 +28,13 @@ function transaction<T>(
 export const webOrigin = location.hostname === 'tauri.localhost' || location.protocol === 'tauri:'
   ? ''
   : location.origin
-export const server =
-  (await transaction<string>('settings', 'readonly', (store) => store.get('server')).catch(() => null)) ?? webOrigin
+const saved = await transaction<string>('settings', 'readonly', (store) => store.get('server')).catch(() => null)
+export const storageUnavailable = saved === null
+export let server = storageUnavailable ? '' : saved ?? webOrigin
+let temporaryToken = ''
 
 export function tokenForServer() {
+  if (storageUnavailable) return temporaryToken
   try {
     return sessionStorage.getItem('openmind:' + server) ?? ''
   } catch {
@@ -40,6 +43,12 @@ export function tokenForServer() {
 }
 
 export async function saveConnection(address: string, token: string) {
+  // Only set a temporary connection before any workspace has been opened.
+  if (!server && storageUnavailable) {
+    server = address
+    temporaryToken = token
+    return
+  }
   await transaction('settings', 'readwrite', (store) => store.put(address, 'server'))
   sessionStorage.removeItem('openmind:' + server)
   if (token) sessionStorage.setItem('openmind:' + address, token)
