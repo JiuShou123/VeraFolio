@@ -176,6 +176,10 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
         space_id = state.id
         chapters = [chapter for unit in state.coverage.values() for chapter in unit]
         found = await vault.search(space_id, question.query, chapters=chapters, connection=db)
+        if conflict := state.review.conflict:
+            if conflict.active is None and "rear" in question.query.lower():
+                raise HTTPException(409, "请先核对教材约定。")
+            found = [p for p in found if conflict.permits(p.passage)]
         passages = [p.model_dump(mode="json") for p in found]
         if not passages and not state.reading_only:
             terms = set(search_terms(question.query))
@@ -200,11 +204,24 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
             ):
                 raise HTTPException(409, "请先使用已有练习题。")
             if question.topic not in state.review.suspended:
-                parent = next(q for q in QUESTIONS if q["topic"] == question.topic)
-                return jsonable_encoder(state.review.question(parent))
+                parent = next((q for q in QUESTIONS if q["topic"] == question.topic), None)
+                if parent:
+                    current = state.review.question(parent)
+                    source = current["citation"]
+                    if "document_id" in source:
+                        chapters = [chapter for unit in state.coverage.values() for chapter in unit]
+                        pages = await vault.readings(state.id, chapters, db)
+                        if not any(
+                            p.document_id == source["document_id"] and p.page == source["page"]
+                            for _, p in pages
+                        ):
+                            raise HTTPException(409, "所选约定不在学习范围内，请先调整范围。")
+                    return jsonable_encoder(current)
         if state.reading_only and state.cards and not state.sprint:
             card = state.cards[state.position]
             if card["topic"] == question.topic and not state.candidate_topics:
+                if state.review.conflict and not state.review.conflict.permits(card["body"]):
+                    raise HTTPException(409, "请先核对教材约定，选择符合当前约定的资料。")
                 return {
                     "id": page_key(card),
                     "topic": card["topic"],

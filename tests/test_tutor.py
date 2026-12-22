@@ -582,3 +582,51 @@ async def test_generated_retests_follow_the_confirmed_convention_and_suspend_whe
         assert (await client.patch(url, json=stale)).status_code == 409
         restored = (await client.patch(url, json={"active_convention": "tail"})).json()
         assert restored["practice"] == card
+
+
+async def test_rear_follow_ups_require_the_active_source_in_the_current_scope(database_url):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
+        url, _ = await notes(client, "rear 指向队尾元素。")
+        await client.post(
+            url + "/documents", json={"name": "乙", "text": "数列\nrear 指向下一写入位。"}
+        )
+        path = url + "/tutor/preview"
+        topic = (await client.get(url)).json()["cards"][0]["topic"]
+        for question in ({"query": "rear 指什么"}, {"topic": topic}):
+            assert (await client.post(path, json=question)).status_code == 409
+        await client.patch(url, json={"active_convention": "tail"})
+        answer = await client.post(path, json={"query": "rear 指什么"})
+        assert [p["passage"] for p in answer.json()["passages"]] == ["rear 指向队尾元素。"]
+        await client.patch(url, json={"active_convention": "next_slot"})
+        assert (await client.post(path, json={"topic": "数列 · 讲义 第 1 页"})).status_code == 409
+
+
+async def test_an_open_private_variant_cannot_be_graded_with_a_conflicting_definition(database_url):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
+        url, _ = await notes(client, "rear 指向队尾元素。")
+        topic = (await client.get(url)).json()["cards"][0]["topic"]
+        await generate(client, url, topic)
+        card = (await client.get(url)).json()["practice"]
+        await client.post(
+            url + "/documents", json={"name": "补充", "text": "数列\nrear 指向下一写入位。"}
+        )
+        suspended = (await client.get(url)).json()
+        assert not suspended["practice"] and not suspended["candidate_topics"]
+        stale = {"practice_token": card["batch_token"], "response": "A"}
+        assert (await client.patch(url, json=stale)).status_code == 409
+        restored = (await client.patch(url, json={"active_convention": "tail"})).json()
+        assert restored["practice"] == card
+        changed = (await client.patch(url, json={"active_convention": "next_slot"})).json()
+        assert not changed["practice"]
+
+
+async def test_a_selected_convention_cannot_send_an_out_of_scope_textbook(database_url):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
+        url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        topic = "循环队列长度"
+        await exhaust_pool(client, url, topic)
+        for passage in ("别章\n私密定义 rear 指向队尾元素。", "栈与队列\nrear 指向下一写入位。"):
+            await client.post(url + "/documents", json={"name": "讲义", "text": passage})
+        await client.patch(url, json={"active_convention": "tail"})
+        preview = await client.post(url + "/tutor/preview", json={"topic": topic})
+        assert preview.status_code == 409 and "私密定义" not in preview.text

@@ -104,7 +104,7 @@ async def reading_overlay(db, space_id, cards, review):
         )
         saved = session["cards"].get(page_key(cards[position])) if cards else None
         state = {"position": position}
-        if saved:
+        if saved and (not review.conflict or review.conflict.permits(cards[position]["body"])):
             topic = cards[position]["topic"]
             if not saved["attempt"]:
                 state["candidate_topics"] = [topic]
