@@ -286,7 +286,7 @@ async def save_session(db, space_id, data):
 async def save_practice(db, state, data, card, raw):
     cards = data["sprint_cards" if data.get("sprint") else "cards"]
     key = page_key(state.cards[state.position]) if state.reading_materials else card.topic
-    if state.result and card.verification_status != "unverified":
+    if state.review.current_round and card.verification_status != "unverified":
         data.setdefault("first_retests", {}).setdefault(card.topic, str(card.batch_token))
     cards[key] = {
         "question": raw,

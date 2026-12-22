@@ -1722,6 +1722,25 @@ async def test_sprint_does_not_replace_the_first_displayed_retest_after_a_hint(c
     assert (rate["total"], rate["assisted"], rate["passed"]) == (1, 1, 0)
 
 
+async def test_sprint_started_from_walkthrough_preserves_first_retest_after_reopening_results(client):
+    url, token, _ = await graded_quiz(client, "A,B,D,C,D")
+    await client.patch(url, json={"study_mode": "learn_then_test"})
+    start = {"start_sprint": {"brief": True, "focus": "循环队列长度"}}
+    first = (await client.patch(url, json=start)).json()["practice"]
+    action = {"practice_token": first["batch_token"]}
+    await client.patch(url, json={**action, "hint": 1})
+    solved = (await client.patch(url, json={**action, "response": "C"})).json()
+    assert solved["practice"]["attempt"]["correct"]
+    await client.patch(url, json={"end_sprint": True})
+    direct = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    assert direct["result"]["summary"]["retest"]["assisted"] == 1
+    second = await start_practice(client, url, token)
+    fresh = {"practice_token": second["batch_token"], "response": "A"}
+    done = (await client.patch(url, json=fresh)).json()
+    rate = done["result"]["summary"]["retest"]
+    assert (rate["assisted"], rate["passed"]) == (1, 0)
+
+
 async def test_sprint_on_same_topic_cannot_edit_a_pending_card_or_remove_its_hint(client):
     sample = (await client.get("/api/spaces")).json()[0]
     url = "/api/spaces/" + sample["id"]
