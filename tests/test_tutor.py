@@ -537,6 +537,47 @@ async def test_structured_generation_sends_only_approved_fields_and_checks_the_k
         assert not (await client.get(url)).json()["personal_history"]
 
 
+async def test_reworded_template_parameters_and_reordered_choices_are_not_a_new_variant(database_url):
+    proposal = {
+        "prompt": "首项=8，公差=3，第二项是多少？",
+        "options": ["4", "11", "7", "13"],
+        "answer": "B",
+        "hints": ["先看公差。", "第二项是首项加一次公差。"],
+        "explanation": "8 + 3 = 11。",
+        "script": "print(8+3)",
+    }
+    async with (
+        AsyncClient(
+            base_url="https://example.test/",
+            transport=MockTransport(lambda _: completion(json.dumps(proposal))),
+        ) as http,
+        workbench_client(
+            database_url,
+            llm=OpenAICompatibleLLM(http, "study"),
+            sandbox=LocalDeterministicSandboxAdapter(),
+        ) as client,
+    ):
+        url, path = await notes(client, "等差数列")
+        topic = "等差数列"
+        item = {
+            "document_id": path.rsplit("/", 1)[1],
+            "page": 1,
+            "topic": topic,
+            "prompt": "首项为 8，公差为 3，第二项是多少？",
+            "options": ["11", "4", "7", "13"],
+            "answer": "A",
+            "confirm": True,
+        }
+        assert (await client.post(url + "/questions", json=item)).status_code == 201
+        quiz = (await client.patch(url, json={"confirm_walkthrough": True})).json()
+        batch = {**quiz["draft"], "sheet": "B", "confirm_submission": True}
+        assert (await client.post(url + "/submissions", json=batch)).status_code == 200
+        frames = await generate(client, url, topic)
+        assert frames[-1][0] == "error" and "重复" in frames[-1][1]["text"]
+        state = (await client.get(url)).json()
+        assert not state["practice"] and not state["result"]["summary"]["evidence"]
+
+
 async def test_confirmed_import_can_be_retested_by_a_verified_variant_of_its_edited_topic(
     database_url,
 ):

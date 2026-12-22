@@ -195,13 +195,9 @@ class VariantQuestion(VariantContent):
     sample: bool = False
 
 
-def _stem(prompt):
-    return re.sub(r"[\s。.,?!、]+", "", unicodedata.normalize("NFKC", prompt).casefold())
-
-
 def _template_expression(question):
     prompt = re.sub(r"\s+", "", unicodedata.normalize("NFKC", question["prompt"]))
-    parent = question["parent_id"]
+    parent = question.get("parent_id", question.get("id"))
     if parent == "queue-length" and question.get("convention") != "tail":
         match = re.fullmatch(
             r"(?:循环队列|数组)长度?(?:为|=)?(\d+),front[=为](\d+),rear[=为](\d+),?"
@@ -228,12 +224,20 @@ def _template_expression(question):
             size, popped, pushed, index = match.groups()
             if int(popped) < int(size) and int(index) == len(pushed.split("、")) + 1:
                 return f"{int(size)}-{int(popped)}"
-    elif "等差数列" in question["citation"]["passage"]:
+    elif "等差数列" in question.get("citation", {}).get("passage", ""):
         match = re.fullmatch(r"首项[为=](-?\d+),公差[为=](-?\d+),第二项是多少\?", prompt)
         if match:
             first, difference = map(int, match.groups())
             return f"{first}+{difference}"
     return None
+
+
+def _stem(question):
+    # Compare the unevaluated operands and operation, never the final answer alone.
+    if expression := _template_expression(question):
+        return "template:" + expression
+    prompt = unicodedata.normalize("NFKC", question["prompt"]).casefold()
+    return re.sub(r"[\s。.,?!、]+", "", prompt)
 
 
 def verify_candidate(question, verify_variant):
@@ -253,8 +257,8 @@ def candidate_variants(candidates, space_id, review, session=None, *, parents=QU
             yield card["question"]
     parents = {(q["id"], q["topic"]): q for q in parents}
     seen = {
-        (q["topic"], q.get("citation", {}).get("document_id"), _stem(q[part]))
-        for q in chain(QUESTIONS, VARIANTS, review.snapshots.values())
+        (q["topic"], q.get("citation", {}).get("document_id"), _stem(dict(q, prompt=q[part])))
+        for q in chain(QUESTIONS, VARIANTS, review.bank, review.snapshots.values())
         for part in ("prompt", "submitted_prompt")
         if part in q
     }
@@ -262,15 +266,16 @@ def candidate_variants(candidates, space_id, review, session=None, *, parents=QU
         parent = parents.get((candidate.parent_id, candidate.topic))
         if not parent or candidate.space_id != space_id:
             continue
-        stem = _stem(candidate.prompt)
+        question = candidate.model_dump(mode="json", exclude={"space_id"})
+        question["citation"] = parent["citation"]
+        stem = _stem(question)
         identity = candidate.topic, parent["citation"].get("document_id"), stem
         if not stem or identity in seen or len(set(candidate.options)) != 4:
             continue
         yield dict(
-            candidate.model_dump(mode="json", exclude={"space_id"}),
+            question,
             id="ai-" + uuid5(NAMESPACE_URL, f"{identity[1]}:{stem}" if identity[1] else stem).hex,
             variant=True,
-            citation=parent["citation"],
             verification_status="unverified",
             provenance="ai_generated",
         )
