@@ -6,15 +6,15 @@
 
 **Blocked by:** 09: Editorial Three-Pane Workbench Redesign (Variant A)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 **Context pointers:**
 - `AGENTS.md`, `GLOSSARY.md`, `DESIGN.md`
 - Local skills: `~/.codex/skills/academic-humanizer/SKILL.md`, `~/.codex/skills/teach/SKILL.md`, `~/.codex/skills/ponytail/SKILL.md`
 - Target files: `web/src/*.tsx`, `openmind/curated.py`, `openmind/tutor.py`, plus matching literal-string test selectors in `tests/**` and `web/tests/**`.
 
-- [ ] Every frontend UI label, button, tooltip, and empty-state prompt in `web/src/*.tsx` uses concise, formal academic/engineering Chinese with zero AI filler, zero em-dashes, and zero colloquialisms, while preserving `GLOSSARY.md` domain terms and accessible names.
-- [ ] All four curated cards, derivation steps, diagram captions/notes, and question explanations in `openmind/curated.py` follow formal textbook register (definition/convention -> invariant/formula -> boundary condition), eliminating childhood analogies and diagram-text duplication while keeping every formula, number, option key, and `Citation` verbatim.
-- [ ] `OpenAICompatibleLLM.stream` in `openmind/tutor.py` instructs the model to reply in neutral, concise, citation-bound academic Chinese without storytelling filler.
-- [ ] Affected literal-string assertions in `tests/**` and `web/tests/**` are synced to the updated wording without removing or weakening any behavioral assertion.
-- [ ] Full isolated verification passes cleanly: `uv run --locked scripts/check.py` (both `backend` and `web` across `1440×900` and `360×800`).
+- [x] Every frontend UI label, button, tooltip, and empty-state prompt in `web/src/*.tsx` uses concise, formal academic/engineering Chinese with zero AI filler, zero em-dashes, and zero colloquialisms, while preserving `GLOSSARY.md` domain terms and accessible names.
+- [x] All four curated cards, derivation steps, diagram captions/notes, and question explanations in `openmind/curated.py` follow formal textbook register (definition/convention -> invariant/formula -> boundary condition), eliminating childhood analogies and diagram-text duplication while keeping every formula, number, option key, and `Citation` verbatim.
+- [x] `OpenAICompatibleLLM.stream` in `openmind/tutor.py` instructs the model to reply in neutral, concise, citation-bound academic Chinese without storytelling filler.
+- [x] Affected literal-string assertions in `tests/**` and `web/tests/**` are synced to the updated wording without removing or weakening any behavioral assertion.
+- [x] Full isolated verification passes cleanly: `uv run --locked scripts/check.py` (both `backend` and `web` across `1440×900` and `360×800`).
