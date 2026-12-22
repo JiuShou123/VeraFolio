@@ -139,3 +139,22 @@ async def test_pausing_for_the_reader_keeps_the_outline_but_not_the_worked_quiz_
     resumed = (await client.patch(url, json={"study_mode": "learn_then_test"})).json()
     assert resumed["diagram"]["path"] == [6, 7, 0]
     assert "共 3 个元素" in resumed["cards"][2]["body"]
+
+
+async def test_pending_quiz_hides_variant_hints_until_that_item_is_converted(client, quiz_round):
+    url, quiz = quiz_round
+    single = {"study_mode": "practice_one_by_one"}
+    one = (await client.patch(url, json=single)).json()
+    choose = {"round_token": one["practice"]["round_token"], "practice": "循环队列判空"}
+    card = (await client.patch(url, json=choose)).json()["practice"]
+    hinted = await client.patch(url, json={"practice_token": card["batch_token"], "hint": 1})
+    assert hinted.status_code == 200 and "重合" not in hinted.text
+    assert "重合" not in (await client.get(url)).text
+    await client.patch(url, json={"study_mode": "direct_test"})
+    convert = {"batch_token": quiz["draft"]["batch_token"], "confirm_aid": True}
+    await client.patch(url, json={**convert, "question_id": "queue-full"})
+    assert "重合" not in (await client.patch(url, json=single)).text
+    await client.patch(url, json={"study_mode": "direct_test"})
+    await client.patch(url, json={**convert, "question_id": "queue-empty"})
+    restored = (await client.patch(url, json=single)).json()["practice"]
+    assert "重合" in restored["hints"][0]

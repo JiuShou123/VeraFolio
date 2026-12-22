@@ -238,7 +238,7 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
     assessment = {}
     if curated and quiz and (not single or review.current_round):
         assessment = await current_quiz(db, space["id"], review)
-    pending = curated and await pending_quiz(db, space["id"])
+    pending = await pending_quiz(db, space["id"])
     if pending and cards:
         cards = [
             {
@@ -259,7 +259,7 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
         reading_only=not curated,
         available_chapters=available_chapters,
         review=review,
-        quiz_pending=pending,
+        quiz_pending=bool(pending),
         cards=cards,
         diagram=diagram,
         conflict=None if curated and quiz else conflict,
@@ -274,6 +274,12 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
     )
     if pending and state.conflict:
         state.conflict.limit_to_definitions()
+    if state.practice and any(
+        q["topic"] == state.practice.topic and not q.get("solution_viewed") for q in pending
+    ):
+        state.practice.hints = [
+            "先列出已知条件和要求的量。", "按题意逐步记录中间状态，再核对选项。"
+        ][:len(state.practice.hints)]
     if pending and state.practice and state.practice.feedback:
         state.practice.feedback.citation = None
         state.practice.feedback.explanation = "本章统测尚未交卷，交卷后再看这道变式的解析。"

@@ -45,6 +45,12 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
         return state
 
     router = APIRouter(prefix="/api/spaces/{space_id}", dependencies=[Depends(allow_materials)])
+    State = Annotated[object, Depends(allow_materials)]
+
+    def visible_document(document, state):
+        if state.quiz_pending:
+            return document.model_copy(update={"chapter": "", "topics": []})
+        return document
 
     @app.exception_handler(ConsentRequired)
     async def denied(request, error):
@@ -69,17 +75,18 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
         await vault.delete_document(space_id, document_id)
 
     @router.get("/documents")
-    async def list_documents(space_id: UUID, response: Response) -> list[SourceDocument]:
+    async def list_documents(space_id: UUID, response: Response, state: State) -> list[SourceDocument]:
         response.headers["Cache-Control"] = "no-store"
-        return await vault.documents(space_id)
+        return [visible_document(doc, state) for doc in await vault.documents(space_id)]
 
     @router.post("/documents", status_code=201)
-    async def paste(space_id: UUID, material: Paste) -> SourceDocument:
-        return await vault.ingest(space_id, material.name, material.text)
+    async def paste(space_id: UUID, material: Paste, state: State) -> SourceDocument:
+        return visible_document(await vault.ingest(space_id, material.name, material.text), state)
 
     @router.post("/documents/pdf", status_code=201)
-    async def upload(space_id: UUID, file: UploadFile) -> SourceDocument:
-        return await vault.ingest(space_id, file.filename or "讲义.pdf", await file.read())
+    async def upload(space_id: UUID, file: UploadFile, state: State) -> SourceDocument:
+        document = await vault.ingest(space_id, file.filename or "讲义.pdf", await file.read())
+        return visible_document(document, state)
 
     @router.put("/documents/{document_id}/pages/{page}", status_code=204)
     async def supplement(space_id: UUID, document_id: UUID, page: int, material: Supplement):
@@ -94,7 +101,7 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
         space_id: UUID,
         question: FollowUp,
         response: Response,
-        state: Annotated[object, Depends(allow_materials)],
+        state: State,
     ) -> list[Citation]:
         if state.quiz_pending:
             raise HTTPException(409, "请先交卷，再追问资料")

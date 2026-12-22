@@ -129,6 +129,17 @@ async def test_unsubmitted_quiz_does_not_offer_answer_bearing_search_or_document
         assert "秘密答案" not in result.text
     await client.patch(url, json={"study_mode": "learn_then_test"})
     assert (await client.get(f"{url}/documents")).status_code == 200
+    added = await client.post(
+        f"{url}/documents", json={"name": "附录", "text": "秘密答案\n判空条件"}
+    )
+    assert added.status_code == 201 and "秘密答案" not in added.text
+    listed = await client.get(f"{url}/documents")
+    assert {doc["name"] for doc in listed.json()} == {"押题", "附录"}
+    assert "秘密答案" not in listed.text and "判空条件" not in listed.text
+    restored = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    batch = {**restored["draft"], "sheet": "A,B,D,C,B", "confirm_submission": True}
+    assert (await client.post(url + "/submissions", json=batch)).status_code == 200
+    assert "秘密答案" in (await client.get(f"{url}/documents")).text
 
 
 async def test_invalid_materials_leave_no_partial_import_and_keep_valid_drafts_editable(client):
