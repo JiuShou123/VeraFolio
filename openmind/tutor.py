@@ -226,7 +226,9 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
         if state.reading_materials and state.cards and not state.sprint:
             card = state.cards[state.position]
             if card["topic"] == question.topic and not state.candidate_topics:
-                if state.review.conflict and not state.review.conflict.permits(card["body"]):
+                if state.review.conflict and not state.review.conflict.permits(
+                    card["citation"]["page_text"]
+                ):
                     raise HTTPException(409, "请先核对教材约定，选择符合当前约定的资料。")
                 return {
                     "id": page_key(card),
