@@ -1,4 +1,39 @@
+import asyncio
+
+import pytest
 from conftest import workbench_client
+
+
+@pytest.fixture
+async def quiz_round(client):
+    url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+    quiz = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    return url, quiz
+
+
+async def test_doubts_survive_duplicate_requests_and_are_answered_only_after_grading(
+    client, quiz_round
+):
+    url, quiz = quiz_round
+    item = {"batch_token": quiz["draft"]["batch_token"], "question_id": "queue-length"}
+    doubt = {**item, "doubt": "  怎样数过下标 0？ "}
+    for response in await asyncio.gather(client.patch(url, json=doubt), client.patch(url, json=doubt)):
+        assert response.status_code == 200
+        assert response.json() == {**quiz, "doubts": {"queue-length": ["怎样数过下标 0？"]}}
+    await client.patch(url, json={**item, "doubt": "答案是几？"})
+    doubts = {"queue-length": ["怎样数过下标 0？", "答案是几？"]}
+    assert (await client.get(url)).json() == {**quiz, "doubts": doubts}
+    batch = {**quiz["draft"], "sheet": "A,B,D,C,B", "confirm_submission": True}
+    result = (await client.post(url + "/submissions", json=batch)).json()
+    assert result["doubts"] == doubts
+    assert result["feedback"][4]["answer"] == "B"
+    assert "不计入" in result["feedback"][4]["explanation"]
+    assert result["summary"]["mastery"]["循环队列长度"] == "verified_once"
+    assert (await client.get(url)).json()["result"] == result
+    assert (await client.patch(url, json=doubt)).status_code == 409
+    fresh = (await client.patch(url, json={"restart_batch": item["batch_token"]})).json()
+    assert fresh["doubts"] == {}
+    assert (await client.patch(url, json=doubt)).status_code == 409
 
 
 async def test_only_an_unsubmitted_unified_quiz_locks_follow_ups_across_modes(client, database_url):
