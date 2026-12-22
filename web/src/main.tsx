@@ -424,6 +424,16 @@ function Chapter({
 
   const citation = showReading || (space.material_space && space.sprint && !space.practice) ? card?.citation : null
   const diagram = showReading && card?.diagram_type === 'circular_queue' ? space.diagram : null
+  const deferred = space.sprint && (
+    <>
+      <h3 className="om-sprint-deferred">本轮未覆盖</h3>
+      {space.sprint.deferred.map(({ topic, reason }) => (
+        <p key={topic} className="om-muted-note">
+          {topic} · {reason}
+        </p>
+      ))}
+    </>
+  )
 
   const rightPane = (
     <aside key="right" id="om-pane-right" className="om-pane-right" aria-label="证据与账本">
@@ -579,19 +589,10 @@ function Chapter({
                 AI 变式 · {topic}
               </button>
             ))}
-            {space.sprint && (
-              <>
-                {space.sprint.review_minutes > 0 && (
-                  <p className="om-muted-note">留 {space.sprint.review_minutes} 分钟复盘。</p>
-                )}
-                <h3>本轮未覆盖</h3>
-                {space.sprint.deferred.map(({ topic, reason }) => (
-                  <p key={topic} className="om-muted-note">
-                    {topic} · {reason}
-                  </p>
-                ))}
-              </>
+            {space.sprint && space.sprint.review_minutes > 0 && (
+              <p className="om-muted-note">留 {space.sprint.review_minutes} 分钟复盘。</p>
             )}
+            {deferred}
           </nav>
         ) : card?.citation && readingMaterials ? (
           <section className="om-panel-card" aria-label="学习记录">
@@ -604,16 +605,7 @@ function Chapter({
             </p>
             {!space.practice && space.reading_only && <p className="om-muted-note">待补题 · 回看原文不计独立复测。</p>}
             {!space.reading_only && <p className="om-muted-note">本章已有试题，可直接测验或逐题练习。</p>}
-            {space.sprint && (
-              <>
-                <h3 className="text-xs font-semibold text-[var(--ink-muted)] mt-2">本轮未覆盖</h3>
-                {space.sprint.deferred.map(({ topic, reason }) => (
-                  <p key={topic} className="om-muted-note">
-                    {topic} · {reason}
-                  </p>
-                ))}
-              </>
-            )}
+            {deferred}
           </section>
         ) : (
           <div className="om-panel-card">
