@@ -556,3 +556,29 @@ async def test_sqlalchemy_database_url_reopens_the_existing_workbench_and_draft(
     driver_url = database_url.replace("postgresql://", "postgresql+psycopg://")
     async with workbench_client(driver_url) as client:
         assert (await client.get(sample)).json()["draft"] == draft
+
+
+async def test_generated_retests_follow_the_confirmed_convention_and_suspend_when_switched(
+    database_url,
+):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
+        url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        topic = "循环队列长度"
+        await exhaust_pool(client, url, topic)
+        for definition in ("rear 指向队尾元素。", "rear 指向下一写入位。"):
+            result = await client.post(
+                url + "/documents", json={"name": "教材", "text": "栈与队列\n" + definition}
+            )
+            assert result.status_code == 201
+        assert (await client.post(url + "/tutor/preview", json={"topic": topic})).status_code == 409
+        await client.patch(url, json={"active_convention": "tail"})
+        frames = await generate(client, url, topic)
+        assert frames[-1][0] == "done"
+        card = (await client.get(url)).json()["practice"]
+        assert card and card["options"][0] == "rear 指向队尾元素。"
+        changed = (await client.patch(url, json={"active_convention": "next_slot"})).json()
+        assert not changed["practice"]
+        stale = {"practice_token": card["batch_token"], "response": "A"}
+        assert (await client.patch(url, json=stale)).status_code == 409
+        restored = (await client.patch(url, json={"active_convention": "tail"})).json()
+        assert restored["practice"] == card

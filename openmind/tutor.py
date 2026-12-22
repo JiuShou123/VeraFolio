@@ -24,7 +24,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
-from .curated import PAGES, QUESTIONS, Citation, citation
+from .curated import PAGES, QUESTIONS, REAR_TOPICS, Citation, citation
 from .materials import FollowUp
 from .practice import PracticeCard, eligible_topics, page_key, save_practice
 from .quiz import (
@@ -322,6 +322,8 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
                 if not raw:
                     raise HTTPException(409, "待补题，题目重复或选项无效。")
                 raw["verification_status"] = status
+                if question.topic in REAR_TOPICS and state.review.conflict:
+                    raw["convention"] = state.review.conflict.active
                 if status == "unverified":
                     raw.pop("script", None)
                 card = PracticeCard(

@@ -311,7 +311,8 @@ class Review:
         if not question.get("parent_id"):
             return True
         identity = question["parent_id"], question["topic"]
-        return _convention(None, *identity) == _convention(self.conflict, *identity)
+        convention = question.get("convention", _convention(None, *identity))
+        return convention == _convention(self.conflict, *identity)
 
     def question(self, original):
         q = original.copy()
