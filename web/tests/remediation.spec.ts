@@ -121,6 +121,8 @@ test('practice one by one changes topics without touching the saved chapter asse
   await expect(practice).toContainText('标准答案 B · 4')
   await page.reload()
   await expect(practice).toContainText('标准答案 B · 4')
+  await expect(practice).toContainText('交卷后再看这道变式的解析')
+  await expect(practice.getByRole('button', { name: '回到原文' })).toHaveCount(0)
   await expect(practice.getByRole('button', { name: '提出异议' })).toBeVisible()
   await button(page, '提出异议').press('Enter')
   await expect(practice).toContainText('异议处理中')

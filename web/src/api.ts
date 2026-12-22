@@ -49,7 +49,7 @@ export type PracticeCard = Question & VariantOrigin & {
   sheet: string
   hints: string[]
   attempt: Attempt | null
-  feedback: Feedback | null
+  feedback: (Omit<Feedback, 'citation'> & { citation: Citation | null }) | null
 }
 export type Grade = {
   answer: string
@@ -85,6 +85,7 @@ export type BatchResult = {
 export type Action =
   | { coverage: Workbench['coverage'] }
   | { batch_token: string; question_id: string; doubt: string }
+  | { batch_token: string; question_id: string; confirm_aid: true }
   | { batch_token: string; question_id: string; disputed: boolean; corrected_answer?: string }
   | { active_convention: 'tail' | 'next_slot' }
   | { position: number }
@@ -118,6 +119,7 @@ export type Workbench = Space & {
   reading_only: boolean
   quiz_pending: boolean
   doubts: Record<string, string[]>
+  assistance: Record<string, { answer: string; explanation: string }>
   conflict: ConventionConflict | null
   study_mode: 'learn_then_test' | 'direct_test' | 'practice_one_by_one'
   coverage: Record<string, string[]>

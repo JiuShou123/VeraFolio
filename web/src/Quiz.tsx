@@ -35,9 +35,13 @@ type QuizProps = {
   study: UseMutateFunction<Workbench, Error, Action>
 }
 
-function Doubt({ space, pending, study, id }: QuizProps & { id: string }) {
+function QuizHelp({ space, pending, study, id }: QuizProps & { id: string }) {
   const [open, setOpen] = useState(false)
+  const [confirm, setConfirm] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
+  const help = useRef<HTMLButtonElement>(null)
+  const aid = space.assistance?.[id]
+  const item = { batch_token: space.draft!.batch_token, question_id: id }
   return (
     <div className="mt-1">
       {space.doubts?.[id]?.map((note) => (
@@ -45,9 +49,16 @@ function Doubt({ space, pending, study, id }: QuizProps & { id: string }) {
           已记录 · {note}
         </p>
       ))}
-      <button ref={trigger} aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? '收起疑问' : '标记疑问'}
-      </button>
+      <div className="flex flex-wrap gap-2">
+        <button ref={trigger} aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? '收起疑问' : '标记疑问'}
+        </button>
+        {!aid && (
+          <button ref={help} aria-expanded={confirm} onClick={() => setConfirm(!confirm)}>
+            立即求助
+          </button>
+        )}
+      </div>
       {open && (
         <form
           className="detail"
@@ -56,7 +67,7 @@ function Doubt({ space, pending, study, id }: QuizProps & { id: string }) {
             const doubt = String(new FormData(event.currentTarget).get('doubt')).trim()
             if (!doubt) return
             study(
-              { batch_token: space.draft!.batch_token, question_id: id, doubt },
+              { ...item, doubt },
               {
                 onSuccess: () => {
                   setOpen(false)
@@ -78,6 +89,32 @@ function Doubt({ space, pending, study, id }: QuizProps & { id: string }) {
           />
           <button disabled={pending}>留到交卷后</button>
         </form>
+      )}
+      {aid ? (
+        <section className="detail" aria-live="polite">
+          <strong>已转为辅助练习 · 本题不计独立正确</strong>
+          <p>标准答案 {aid.answer}</p>
+          <p>{aid.explanation}</p>
+        </section>
+      ) : confirm && (
+        <section className="detail">
+          <p>确认后将显示答案与解法。本题不计独立正确，其他题仍可独立作答。此操作无法撤销。</p>
+          <div className="flex flex-wrap gap-x-2">
+            <button
+              autoFocus
+              disabled={pending}
+              onClick={() => {
+                setConfirm(false)
+                help.current?.focus()
+              }}
+            >
+              继续独立作答
+            </button>
+            <button disabled={pending} onClick={() => study({ ...item, confirm_aid: true })}>
+              确认转为辅助练习
+            </button>
+          </div>
+        </section>
       )}
     </div>
   )
@@ -302,7 +339,7 @@ export function Quiz({ space, pending, study }: QuizProps) {
                 </button>
               ))}
             </div>
-            <Doubt space={space} pending={pending} study={study} id={question.id} />
+            <QuizHelp space={space} pending={pending} study={study} id={question.id} />
           </fieldset>
         ))}
         <a href="#sheet" className="inline-block py-3 mt-4 underline">
