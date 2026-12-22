@@ -40,6 +40,7 @@ function QuizHelp({ space, pending, study, id }: QuizProps & { id: string }) {
   const [confirm, setConfirm] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const help = useRef<HTMLButtonElement>(null)
+  const assistance = useRef<HTMLElement>(null)
   const aid = space.assistance?.[id]
   const item = { batch_token: space.draft!.batch_token, question_id: id }
   return (
@@ -90,30 +91,46 @@ function QuizHelp({ space, pending, study, id }: QuizProps & { id: string }) {
           <button disabled={pending}>留到交卷后</button>
         </form>
       )}
-      {aid ? (
-        <section className="detail" aria-live="polite">
-          <strong>已转为辅助练习 · 本题不计独立正确</strong>
-          <p>标准答案 {aid.answer}</p>
-          <p>{aid.explanation}</p>
-        </section>
-      ) : confirm && (
-        <section className="detail">
-          <p>确认后将显示答案与解法。本题不计独立正确，其他题仍可独立作答。此操作无法撤销。</p>
-          <div className="flex flex-wrap gap-x-2">
-            <button
-              autoFocus
-              disabled={pending}
-              onClick={() => {
-                setConfirm(false)
-                help.current?.focus()
-              }}
-            >
-              继续独立作答
-            </button>
-            <button disabled={pending} onClick={() => study({ ...item, confirm_aid: true })}>
-              确认转为辅助练习
-            </button>
-          </div>
+      {(aid || confirm) && (
+        <section
+          className="detail"
+          aria-label={aid ? '本题辅助解析' : '确认辅助练习'}
+          aria-live="polite"
+          tabIndex={-1}
+          ref={assistance}
+        >
+          {aid ? (
+            <>
+              <strong>已转为辅助练习 · 本题不计独立正确</strong>
+              <p>标准答案 {aid.answer}</p>
+              <p>{aid.explanation}</p>
+            </>
+          ) : (
+            <>
+              <p>确认后将显示答案与解法。本题不计独立正确，其他题仍可独立作答。此操作无法撤销。</p>
+              <div className="flex flex-wrap gap-x-2">
+                <button
+                  autoFocus
+                  disabled={pending}
+                  onClick={() => {
+                    setConfirm(false)
+                    help.current?.focus()
+                  }}
+                >
+                  继续独立作答
+                </button>
+                <button
+                  disabled={pending}
+                  onClick={() => {
+                    assistance.current?.focus()
+                    study({ ...item, confirm_aid: true })
+                  }}
+                >
+                  确认转为辅助练习
+                </button>
+              </div>
+            </>
+          )}
         </section>
       )}
     </div>

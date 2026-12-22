@@ -26,6 +26,7 @@ export function Tutor({ space, doubt, topic }: { space: Workbench; doubt?: strin
   const trigger = useRef<HTMLButtonElement>(null)
   const refocus = () => (input.current ?? trigger.current)?.focus()
   const review = useRef<HTMLElement>(null)
+  const reply = useRef<HTMLElement>(null)
   const client = useQueryClient()
   const [progress, setProgress] = useState('')
   const [answer, setAnswer] = useState('')
@@ -43,6 +44,7 @@ export function Tutor({ space, doubt, topic }: { space: Workbench; doubt?: strin
       )
     },
     onSettled: () => {
+      if (reply.current?.contains(document.activeElement)) reply.current.focus()
       void client.invalidateQueries({ queryKey: ['space', space.id] })
     },
   })
@@ -127,20 +129,20 @@ export function Tutor({ space, doubt, topic }: { space: Workbench; doubt?: strin
       {data && generate.isError && controller.current?.signal.aborted ? (
         <p role="status">已取消生成。{!topic && '问题已保留。'}</p>
       ) : data && !generate.isIdle && (
-        <section className="detail" aria-label={topic ? '变式生成' : 'AI 回答'}>
+        <section className="detail" aria-label={topic ? '变式生成' : 'AI 回答'} ref={reply} tabIndex={-1}>
+          {!generate.error && (
+            <p role="status">{generate.isPending ? progress : topic ? '生成完成，正在打开练习…' : '回答完成'}</p>
+          )}
           {generate.isPending && (
-            <>
-              <p role="status">{progress}</p>
-              <button
-                autoFocus
-                onClick={() => {
-                  controller.current?.abort()
-                  refocus()
-                }}
-              >
-                取消生成
-              </button>
-            </>
+            <button
+              autoFocus
+              onClick={() => {
+                controller.current?.abort()
+                refocus()
+              }}
+            >
+              取消生成
+            </button>
           )}
           {generate.error ? (
             <>
@@ -151,9 +153,7 @@ export function Tutor({ space, doubt, topic }: { space: Workbench; doubt?: strin
               </p>
               <button onClick={() => generate.mutate(data.token)}>重试生成</button>
             </>
-          ) : topic ? (
-            generate.isSuccess && <p role="status">生成完成，正在打开练习…</p>
-          ) : (
+          ) : !topic && (
             <>
               <p className="whitespace-pre-wrap">{answer}</p>
               {generate.data?.citations.map((source, index) => (
