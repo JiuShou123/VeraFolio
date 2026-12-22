@@ -456,7 +456,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
                 <Reading
                   key={card.topic + '-' + space.conflict?.active}
                   citation={card.citation}
-                  url={space.reading_only ? undefined : `/api/spaces/${space.id}/steps/${position}`}
+                  url={space.reading_only ? undefined : `/${space.id}/steps/${position}`}
                 />
               )}
               {space.quiz_pending && (

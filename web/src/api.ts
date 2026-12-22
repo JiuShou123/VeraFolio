@@ -190,6 +190,37 @@ export async function request<T>(path: string, method = 'GET', body?: object): P
   return response.json()
 }
 
+async function* events(response: Response) {
+  const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader()
+  const interrupted = new Error('模型服务中断，请重试。')
+  if (!reader || !response.headers.get('Content-Type')?.startsWith('text/event-stream')) throw interrupted
+  let pending = ''
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) return
+      const frames = (pending + value).split(/\r?\n\r?\n/)
+      pending = frames.pop()!
+      for (const frame of frames) {
+        const event = /^event: *(.+)$/m.exec(frame)?.[1]
+        if (!event) continue
+        const data = JSON.parse(/^data: *(.+)$/m.exec(frame)?.[1] ?? 'null')
+        yield { event, data }
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+export async function readStep(path: string, signal: AbortSignal) {
+  const response = await spaces(path, 'GET', undefined, signal)
+  for await (const { event, data } of events(response)) {
+    if (event === 'step' && typeof data === 'string') return data
+  }
+  throw new Error('未收到讲解。')
+}
+
 export async function tutorStream(
   space: string,
   token: string,
@@ -198,29 +229,13 @@ export async function tutorStream(
   answer: (text: string) => void,
 ): Promise<{ kind: 'answer' | 'variant'; citations: Citation[] }> {
   const response = await spaces('/' + space + '/tutor/stream', 'POST', { token, confirm: true }, signal)
-  const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader()
-  const interrupted = new Error('模型服务中断，请重试。')
-  if (!reader || !response.headers.get('Content-Type')?.startsWith('text/event-stream')) throw interrupted
-  let pending = ''
-  try {
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) throw interrupted
-      const frames = (pending + value).split(/\r?\n\r?\n/)
-      pending = frames.pop()!
-      for (const frame of frames) {
-        const event = /^event: *(.+)$/m.exec(frame)?.[1]
-        if (!event) continue
-        const data = JSON.parse(/^data: *(.+)$/m.exec(frame)?.[1] ?? 'null')
-        if (event === 'done' && ['answer', 'variant'].includes(data?.kind) && Array.isArray(data.citations))
-          return data
-        if (typeof data?.text !== 'string') throw interrupted
-        if (event === 'error') throw new Error(data.text)
-        if (event === 'progress') progress(data.text)
-        if (event === 'delta') answer(data.text)
-      }
-    }
-  } finally {
-    reader.releaseLock()
+  for await (const { event, data } of events(response)) {
+    if (event === 'done' && ['answer', 'variant'].includes(data?.kind) && Array.isArray(data.citations))
+      return data
+    if (typeof data?.text !== 'string') break
+    if (event === 'error') throw new Error(data.text)
+    if (event === 'progress') progress(data.text)
+    if (event === 'delta') answer(data.text)
   }
+  throw new Error('模型服务中断，请重试。')
 }

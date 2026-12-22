@@ -40,6 +40,38 @@ test('connection settings recover from a failed start and check credentials befo
   await expect(address).toHaveValue(server)
 })
 
+test('step explanations and tutor answers both stream from the private server', async ({ page, request }) => {
+  const headers = { Authorization: 'Bearer ' + process.env.OPENMIND_TEST_AUTH_TOKEN }
+  const created = await request.post(server + '/api/spaces', {
+    headers,
+    data: { subject: '跨端学习', chapter: '循环队列' },
+  })
+  const { id } = await created.json()
+  const space = server + '/api/spaces/' + id
+  try {
+    await request.post(space + '/documents', {
+      headers,
+      data: { name: '学习笔记', text: '循环队列\n队列长度可用下标差表示。' },
+    })
+    await page.goto('/')
+    await switchServer(page, server)
+    const step = page.waitForResponse('**/steps/*')
+    await page.getByRole('button', { name: '这一步怎么来的？' }).click()
+    expect(new URL((await step).url()).origin).toBe(server)
+    await expect(page.getByText(/把 1、2、3 依次叠成一摞/)).toBeVisible()
+    await page.getByLabel('切换学习空间').selectOption(id)
+    const tutor = page.getByRole('region', { name: 'AI 辅导' })
+    await tutor.getByLabel('向 AI 追问').fill('队列长度')
+    await tutor.getByRole('button', { name: '预览外发' }).click()
+    const reply = page.waitForResponse('**/tutor/stream')
+    await tutor.getByRole('button', { name: '授权并发送' }).click()
+    expect((await reply).url()).toBe(space + '/tutor/stream')
+    await expect(tutor).toContainText('根据原文，队列长度可用下标差表示。')
+  } finally {
+    await request.delete(space, { headers })
+  }
+})
+
 test('different servers with the same Space ID isolate offline drafts and catalog deletion', async ({
   page,
   context,
