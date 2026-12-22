@@ -6,6 +6,13 @@ export type Citation = {
   page_text: string
   passage: string
 }
+export type TutorPreview = {
+  token: string
+  provider: string
+  model: string
+  passages: Citation[]
+  granted: boolean
+}
 export type ConventionConflict = {
   tail: Citation
   next_slot: Citation
@@ -117,6 +124,8 @@ export type SprintOverlay = {
 }
 export type Workbench = Space & {
   reading_only: boolean
+  outbound_consent: boolean
+  tutor_available: boolean
   quiz_pending: boolean
   doubts: Record<string, string[]>
   assistance: Record<string, { answer: string; explanation: string }>
@@ -138,9 +147,10 @@ export type Workbench = Space & {
   sprint_done: string[]
 }
 
-export async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
+async function send(path: string, method: string, body?: object, signal?: AbortSignal) {
   const response = await fetch('/api/spaces' + path, {
     method,
+    signal,
     headers: body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined,
     body: body instanceof FormData ? body : JSON.stringify(body),
   })
@@ -149,6 +159,45 @@ export async function request<T>(path: string, method = 'GET', body?: object): P
     if (typeof detail === 'string') throw new Error(detail)
     throw new Error(response.status === 422 ? '请检查填写内容。' : '无法打开学习空间，请检查连接后重试。')
   }
+  return response
+}
+
+export async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
+  const response = await send(path, method, body)
   if (response.status === 204) return undefined as T
   return response.json()
+}
+
+export async function tutorStream(
+  space: string,
+  token: string,
+  signal: AbortSignal,
+  progress: (text: string) => void,
+  answer: (text: string) => void,
+): Promise<Citation[]> {
+  const response = await send('/' + space + '/tutor/stream', 'POST', { token, confirm: true }, signal)
+  const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader()
+  const interrupted = new Error('模型服务中断，请重试。')
+  if (!reader || !response.headers.get('Content-Type')?.startsWith('text/event-stream')) throw interrupted
+  let pending = ''
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) throw interrupted
+      const frames = (pending + value).split(/\r?\n\r?\n/)
+      pending = frames.pop()!
+      for (const frame of frames) {
+        const event = /^event: *(.+)$/m.exec(frame)?.[1]
+        if (!event) continue
+        const data = JSON.parse(/^data: *(.+)$/m.exec(frame)?.[1] ?? 'null')
+        if (event === 'done' && data?.kind === 'answer' && Array.isArray(data.citations)) return data.citations
+        if (typeof data?.text !== 'string') throw interrupted
+        if (event === 'error') throw new Error(data.text)
+        if (event === 'progress') progress(data.text)
+        if (event === 'delta') answer(data.text)
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
 }

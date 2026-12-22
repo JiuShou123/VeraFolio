@@ -19,6 +19,9 @@
 .pages label { display: flex; gap: 7px; align-items: center; min-height: 44px; padding: 4px 10px; border-radius: 8px; background: #f2f6f2; cursor: pointer; }
 .pages input { width: 17px; height: 17px; accent-color: var(--green); }
 .materials .follow-up { grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.tutor { margin-bottom: 20px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+.tutor .follow-up { margin-top: 0; }
+.tutor blockquote { margin-bottom: 12px; padding-left: 12px; border-left: 3px solid #8eb9a9; line-height: 1.8; }
 .materials .detail h3 { font-size: 14px; font-weight: 650; color: var(--green); margin-bottom: 8px; }
 .materials .detail p, .materials mark { color: #172f2d; font-size: 16px; line-height: 1.9; }
 .passage-formula { display: block; width: fit-content; max-width: 100%; overflow-x: auto; white-space: pre; }
