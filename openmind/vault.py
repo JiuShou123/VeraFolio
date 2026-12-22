@@ -516,7 +516,9 @@ class KnowledgeVault:
                 ):
                     del cards[key]
         await db.execute(
-            text("UPDATE practice_sessions SET state = CAST(:state AS jsonb) WHERE space_id = :space"),
+            text(
+                "UPDATE practice_sessions SET state = CAST(:state AS jsonb) WHERE space_id = :space"
+            ),
             {"space": space_id, "state": json.dumps(data)},
         )
 

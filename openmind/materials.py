@@ -91,7 +91,10 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
 
     @router.post("/search")
     async def search(
-        space_id: UUID, question: FollowUp, response: Response, state=Depends(allow_materials)
+        space_id: UUID,
+        question: FollowUp,
+        response: Response,
+        state: Annotated[object, Depends(allow_materials)],
     ) -> list[Citation]:
         if state.quiz_pending:
             raise HTTPException(409, "请先交卷，再追问资料")

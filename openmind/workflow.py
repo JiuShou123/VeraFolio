@@ -33,7 +33,9 @@ workflow = StateGraph(TutorState)
 workflow.add_node(await_submission)
 workflow.add_node(generate)
 workflow.add_conditional_edges(
-    START, lambda state: state["operation"], {"quiz": "await_submission", "answer": "generate", "variant": "generate"}
+    START,
+    lambda state: state["operation"],
+    {"quiz": "await_submission", "answer": "generate", "variant": "generate"},
 )
 workflow.add_edge("await_submission", END)
 workflow.add_edge("generate", END)
@@ -54,7 +56,9 @@ async def checkpoint_quiz(db, space_id, batch_token, *, confirm=False):
         if saved.values.get("batch_token") != token:
             if saved.interrupts:
                 raise HTTPException(409, "测验已切换，请刷新")
-            await graph.ainvoke({"operation": "quiz", "batch_token": token, "submitted": False}, config)
+            await graph.ainvoke(
+                {"operation": "quiz", "batch_token": token, "submitted": False}, config
+            )
         elif not saved.interrupts:
             raise HTTPException(409, "本轮已交卷，请刷新")
         if confirm:
@@ -68,6 +72,10 @@ async def generation(db, space_id, stream, variant):
     with tracing_context(enabled=False):
         graph = workflow.compile(checkpointer=await checkpointer(db))
         async for chunk in graph.astream(
-            {"operation": "variant" if variant else "answer"}, config, context=stream, stream_mode="custom", durability="sync"
+            {"operation": "variant" if variant else "answer"},
+            config,
+            context=stream,
+            stream_mode="custom",
+            durability="sync",
         ):
             yield chunk

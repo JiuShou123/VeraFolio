@@ -414,7 +414,15 @@ def create_app(
             current = select(spaces).where(spaces.c.id == space_id).with_for_update()
             space = (await db.execute(current)).mappings().first()
             state = await workbench(db, space)
-            if isinstance(action, ChooseMode | ConfigureScope | ConfirmWalkthrough | RestartBatch | ChooseConvention | ReadCard):
+            if isinstance(
+                action,
+                ChooseMode
+                | ConfigureScope
+                | ConfirmWalkthrough
+                | RestartBatch
+                | ChooseConvention
+                | ReadCard,
+            ):
                 await db.execute(
                     update(requests).where(requests.c.space_id == space_id).values(token=uuid4())
                 )

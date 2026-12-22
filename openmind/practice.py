@@ -99,7 +99,9 @@ async def reading_overlay(db, space_id, cards, review):
     session = await read_session(db, space_id, space_id)
     plan = session.get("sprint")
     if not plan:
-        position = next((i for i, card in enumerate(cards) if page_key(card) == session["topic"]), 0)
+        position = next(
+            (i for i, card in enumerate(cards) if page_key(card) == session["topic"]), 0
+        )
         saved = session["cards"].get(page_key(cards[position])) if cards else None
         state = {"position": position}
         if saved:
@@ -107,7 +109,9 @@ async def reading_overlay(db, space_id, cards, review):
             if not saved["attempt"]:
                 state["candidate_topics"] = [topic]
             if not saved.get("paused"):
-                state["practice"] = PracticeCard.restore(saved, review, topic).model_copy(update={"topic": topic})
+                state["practice"] = PracticeCard.restore(saved, review, topic).model_copy(
+                    update={"topic": topic}
+                )
         return state
     available = {page_key(card): card for card in cards}
     current = [available[i["topic"]] for i in plan["covered"] if i["topic"] in available]
@@ -275,7 +279,11 @@ def eligible_topics(state):
 
 
 async def practice(db, state, action, verify_variant):
-    if state.reading_only and not state.practice and not isinstance(action, (StartSprint, EndSprint, OpenPractice)):
+    if (
+        state.reading_only
+        and not state.practice
+        and not isinstance(action, (StartSprint, EndSprint, OpenPractice))
+    ):
         raise HTTPException(409, "当前空间没有练习题")
     if not (
         state.result
@@ -342,7 +350,8 @@ async def practice(db, state, action, verify_variant):
         eligible.update(
             topic
             for topic, saved in cards.items()
-            if not saved["attempt"] and state.result.summary.mastery.get(topic) == "provisionally_mastered"
+            if not saved["attempt"]
+            and state.result.summary.mastery.get(topic) == "provisionally_mastered"
         )
     eligible -= state.review.suspended
     if isinstance(action, OpenPractice):

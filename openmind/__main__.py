@@ -2,7 +2,7 @@ import asyncio
 import os
 
 import uvicorn
-from httpx import AsyncClient, URL
+from httpx import URL, AsyncClient
 
 from .main import create_app
 from .tutor import DeterministicFakeLLM, OpenAICompatibleLLM
@@ -21,16 +21,25 @@ async def main():
         await serve(DeterministicFakeLLM(fail_once=fake == "fail_once", delay=2.3))
     elif url := os.getenv("OPENMIND_LLM_BASE_URL"):
         endpoint = URL(url)
-        if not endpoint.host or endpoint.userinfo or endpoint.query or endpoint.fragment or not (
-            endpoint.scheme == "https" or (
-                endpoint.scheme == "http" and endpoint.host in ("localhost", "127.0.0.1", "::1")
+        if (
+            not endpoint.host
+            or endpoint.userinfo
+            or endpoint.query
+            or endpoint.fragment
+            or not (
+                endpoint.scheme == "https"
+                or (
+                    endpoint.scheme == "http" and endpoint.host in ("localhost", "127.0.0.1", "::1")
+                )
             )
         ):
             raise ValueError("模型地址需使用 HTTPS 或本机 HTTP，不得包含账号、密钥或查询参数")
         key = os.getenv("OPENMIND_LLM_API_KEY")
         async with AsyncClient(
-            base_url=endpoint, headers={"Authorization": f"Bearer {key}"} if key else {},
-            timeout=45, trust_env=False,
+            base_url=endpoint,
+            headers={"Authorization": f"Bearer {key}"} if key else {},
+            timeout=45,
+            trust_env=False,
         ) as client:
             await serve(OpenAICompatibleLLM(client, os.environ["OPENMIND_LLM_MODEL"]))
     else:

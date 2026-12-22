@@ -8,10 +8,9 @@ from contextlib import asynccontextmanager
 
 import pytest
 import uvicorn
+from conftest import events, workbench_client
 from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
-
-from conftest import events, workbench_client
 from httpx import AsyncClient, ConnectError, MockTransport, Response
 
 from openmind.main import create_app
@@ -24,9 +23,15 @@ async def restarted_server(database_url):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
-    env = {**os.environ, "OPENMIND_DATABASE_URL": database_url,
-           "OPENMIND_API_PORT": str(port), "OPENMIND_FAKE_LLM": "1"}
-    with subprocess.Popen([sys.executable, "-m", "openmind"], env=env, stdout=subprocess.DEVNULL) as server:
+    env = {
+        **os.environ,
+        "OPENMIND_DATABASE_URL": database_url,
+        "OPENMIND_API_PORT": str(port),
+        "OPENMIND_FAKE_LLM": "1",
+    }
+    with await asyncio.to_thread(
+        subprocess.Popen, [sys.executable, "-m", "openmind"], env=env, stdout=subprocess.DEVNULL
+    ) as server:
         try:
             async with AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False) as client:
                 async with asyncio.timeout(20):
@@ -128,11 +133,16 @@ async def test_only_the_previewed_passage_and_prompt_reach_the_model(database_ur
 
     def provider(request):
         outbound.append(json.loads(request.content))
-        return Response(200, text='data: {"choices":[{"delta":{"content":"取极限"}}]}\n\ndata: [DONE]\n\n')
+        return Response(
+            200, text='data: {"choices":[{"delta":{"content":"取极限"}}]}\n\ndata: [DONE]\n\n'
+        )
 
-    async with AsyncClient(
-        base_url="https://api.example.test/v1/", transport=MockTransport(provider)
-    ) as http, workbench_client(database_url, llm=OpenAICompatibleLLM(http, "study")) as client:
+    async with (
+        AsyncClient(
+            base_url="https://api.example.test/v1/", transport=MockTransport(provider)
+        ) as http,
+        workbench_client(database_url, llm=OpenAICompatibleLLM(http, "study")) as client,
+    ):
         url, _ = await notes(client, "指数极限趋于零\n附录私密")
         path = url + "/tutor"
         preview = (await client.post(path + "/preview", json={"query": "指数极限"})).json()
@@ -140,7 +150,7 @@ async def test_only_the_previewed_passage_and_prompt_reach_the_model(database_ur
         body = {"token": preview["token"], "confirm": True}
         reply = await client.post(path + "/stream", json=body)
         assert ("delta", {"text": "取极限"}) in events(reply)
-        payload, = outbound
+        (payload,) = outbound
         assert payload["model"] == "study" and payload["stream"] is True
         assert "指数极限趋于零" in payload["messages"][-1]["content"]
         assert "附录私密" not in json.dumps(payload, ensure_ascii=False)
@@ -209,7 +219,9 @@ async def test_invalidating_the_source_stops_delivery_and_revokes_the_token(data
         except asyncio.CancelledError:
             cancelled.set()
             raise
-        return Response(200, text='data: {"choices":[{"delta":{"content":"隐私"}}]}\n\ndata: [DONE]\n\n')
+        return Response(
+            200, text='data: {"choices":[{"delta":{"content":"隐私"}}]}\n\ndata: [DONE]\n\n'
+        )
 
     async with live_client(database_url, provider) as client:
         url, doc = await notes(client)
@@ -233,7 +245,9 @@ async def test_invalidating_the_source_stops_delivery_and_revokes_the_token(data
 async def test_entering_a_quiz_stops_in_flight_tutoring_even_when_the_draft_is_hidden(database_url):
     async with workbench_client(database_url, llm=DeterministicFakeLLM(delay=0.5)) as client:
         url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
-        await client.post(url + "/documents", json={"name": "样例", "text": "栈与队列\n回绕时要加 N"})
+        await client.post(
+            url + "/documents", json={"name": "样例", "text": "栈与队列\n回绕时要加 N"}
+        )
         preview = await client.post(url + "/tutor/preview", json={"query": "回绕"})
         body = {"token": preview.json()["token"], "confirm": True}
         task = asyncio.create_task(client.post(url + "/tutor/stream", json=body))
@@ -262,7 +276,9 @@ async def test_sample_can_tutor_from_its_own_handout_but_empty_spaces_cannot(dat
         assert unknown.status_code == 409 and "当前资料无法确认" in unknown.text
 
 
-async def test_personal_page_generates_private_practice_with_hints_and_its_own_citation(database_url):
+async def test_personal_page_generates_private_practice_with_hints_and_its_own_citation(
+    database_url,
+):
     async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
         url, _ = await notes(client)
         topic = (await client.get(url)).json()["cards"][0]["topic"]
@@ -294,7 +310,9 @@ async def generate(client, url, topic):
     return events(await client.post(url + "/tutor/stream", json=body))
 
 
-async def test_pending_page_practice_cannot_be_overwritten_or_swapped_across_documents(database_url):
+async def test_pending_page_practice_cannot_be_overwritten_or_swapped_across_documents(
+    database_url,
+):
     async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
         url, _ = await notes(client)
         await client.post(url + "/documents", json={"name": "笔记", "text": "数列\n等差数列"})
@@ -321,34 +339,50 @@ def completion(content):
     return Response(200, text=f"data: {data}\n\ndata: [DONE]\n\n")
 
 
-@pytest.mark.parametrize("script, status", [
-    ("print(7 + 3)", "rule_verified"), ("print(7 - 3)", "unverified"),
-])
-async def test_structured_generation_sends_only_approved_fields_and_checks_the_key(database_url, script, status):
+@pytest.mark.parametrize(
+    "script, status",
+    [
+        ("print(7 + 3)", "rule_verified"),
+        ("print(7 - 3)", "unverified"),
+    ],
+)
+async def test_structured_generation_sends_only_approved_fields_and_checks_the_key(
+    database_url, script, status
+):
     outbound = []
 
     def provider(request):
         outbound.append(json.loads(request.content))
-        return completion(json.dumps({
-            "prompt": "首项为 7，公差为 3，第二项是多少？",
-            "options": ["4", "10", "7", "13"],
-            "answer": "B",
-            "hints": ["先看公差。", "第二项是首项加一次公差。"],
-            "explanation": "首项加上公差，7 + 3 = 10。",
-            "script": script,
-        }))
+        return completion(
+            json.dumps(
+                {
+                    "prompt": "首项为 7，公差为 3，第二项是多少？",
+                    "options": ["4", "10", "7", "13"],
+                    "answer": "B",
+                    "hints": ["先看公差。", "第二项是首项加一次公差。"],
+                    "explanation": "首项加上公差，7 + 3 = 10。",
+                    "script": script,
+                }
+            )
+        )
 
-    async with AsyncClient(
-        base_url="https://api.example.test/v1/", transport=MockTransport(provider)
-    ) as http, workbench_client(
-        database_url, llm=OpenAICompatibleLLM(http, "study"), sandbox=LocalDeterministicSandboxAdapter()
-    ) as client:
+    async with (
+        AsyncClient(
+            base_url="https://api.example.test/v1/", transport=MockTransport(provider)
+        ) as http,
+        workbench_client(
+            database_url,
+            llm=OpenAICompatibleLLM(http, "study"),
+            sandbox=LocalDeterministicSandboxAdapter(),
+        ) as client,
+    ):
         url, _ = await notes(client, "等差数列每一项都由前一项加上公差得到。")
         topic = (await client.get(url)).json()["cards"][0]["topic"]
         frames = await generate(client, url, topic)
         assert frames[-1][0] == "done" and "print" not in str(frames)
         assert json.loads(outbound[0]["messages"][-1]["content"]) == {
-            "考点": topic, "原文": ["数列\n等差数列每一项都由前一项加上公差得到。"],
+            "考点": topic,
+            "原文": ["数列\n等差数列每一项都由前一项加上公差得到。"],
         }
         card = (await client.get(url)).json()["practice"]
         assert card["verification_status"] == status
@@ -372,11 +406,15 @@ async def exhaust_pool(client, url, topic):
         await client.patch(url, json={"practice_token": card["batch_token"], "response": "?"})
 
 
-async def test_loopback_provider_only_fills_an_exhausted_pool_and_invalid_json_cannot_score(database_url):
+async def test_loopback_provider_only_fills_an_exhausted_pool_and_invalid_json_cannot_score(
+    database_url,
+):
     provider = FastAPI()
     proposal = {
         "prompt": "数组长 13，front = 10，rear = 3，指向下一写入位。队列长度？",
-        "options": ["3", "5", "6", "7"], "answer": "C", "script": "print((3 - 10 + 13) % 13)",
+        "options": ["3", "5", "6", "7"],
+        "answer": "C",
+        "script": "print((3 - 10 + 13) % 13)",
         "hints": ["从队头开始数。", "队头到数组末尾有三格。"],
         "explanation": "尾部和头部各占三格。",
     }
@@ -386,11 +424,20 @@ async def test_loopback_provider_only_fills_an_exhausted_pool_and_invalid_json_c
     async def complete(body: dict):
         assert body["stream"] and body["model"] == "study"
         assert "循环队列长度" in body["messages"][-1]["content"]
-        return PlainTextResponse(completion(json.dumps(next(responses))).text, media_type="text/event-stream")
+        return PlainTextResponse(
+            completion(json.dumps(next(responses))).text, media_type="text/event-stream"
+        )
 
-    async with loopback(provider) as upstream, loopback(create_app(
-        database_url, llm=OpenAICompatibleLLM(upstream, "study"), sandbox=LocalDeterministicSandboxAdapter()
-    )) as client:
+    async with (
+        loopback(provider) as upstream,
+        loopback(
+            create_app(
+                database_url,
+                llm=OpenAICompatibleLLM(upstream, "study"),
+                sandbox=LocalDeterministicSandboxAdapter(),
+            )
+        ) as client,
+    ):
         url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
         topic = "循环队列长度"
         await exhaust_pool(client, url, topic)
@@ -401,7 +448,9 @@ async def test_loopback_provider_only_fills_an_exhausted_pool_and_invalid_json_c
         done = await generate(client, url, topic)
         assert done[-1][0] == "done" and "print" not in str(done)
         card = (await client.get(url)).json()["practice"]
-        assert card["verification_status"] == "rule_verified" and card["prompt"] == proposal["prompt"]
+        assert (
+            card["verification_status"] == "rule_verified" and card["prompt"] == proposal["prompt"]
+        )
         answer = {"practice_token": card["batch_token"], "response": "C"}
         graded = (await client.patch(url, json=answer)).json()
         assert graded["practice"]["attempt"]["correct"] is True
@@ -423,7 +472,9 @@ async def test_excluding_then_reenabling_a_page_never_restores_generated_materia
         restored = (await client.get(url)).json()
         assert restored["practice"] is None and not restored["candidate_topics"]
         assert not restored["outbound_consent"]
-        assert (await client.patch(url, json={"pause_practice": card["batch_token"]})).status_code == 409
+        assert (
+            await client.patch(url, json={"pause_practice": card["batch_token"]})
+        ).status_code == 409
 
 
 async def test_deleted_page_history_does_not_reject_a_new_source_with_the_same_name(database_url):
@@ -454,7 +505,9 @@ async def test_pause_after_an_exclusion_targets_the_visible_fallback_page(databa
         assert not paused.json()["practice"] and paused.json()["candidate_topics"] == [topic]
 
 
-async def test_equal_titles_within_one_space_never_reuse_another_pages_pending_variant(database_url):
+async def test_equal_titles_within_one_space_never_reuse_another_pages_pending_variant(
+    database_url,
+):
     async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
         url, _ = await notes(client, "第一份原文")
         await client.post(url + "/documents", json={"name": "讲义", "text": "数列\n第二份原文"})
