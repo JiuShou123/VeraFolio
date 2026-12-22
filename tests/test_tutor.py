@@ -5,6 +5,8 @@ from contextlib import asynccontextmanager
 
 import pytest
 import uvicorn
+from fastapi import FastAPI
+from fastapi.responses import PlainTextResponse
 
 from conftest import events, workbench_client
 from httpx import AsyncClient, MockTransport, Response
@@ -120,20 +122,26 @@ async def live_client(database_url, provider):
         base_url="https://model.test/v1/", transport=MockTransport(provider)
     ) as upstream:
         app = create_app(database_url, llm=OpenAICompatibleLLM(upstream, "study"))
-        server = uvicorn.Server(uvicorn.Config(app, log_config=None, access_log=False))
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", 0))
-            port = listener.getsockname()[1]
-            serving = asyncio.create_task(server.serve(sockets=[listener]))
-            try:
-                async with asyncio.timeout(5):
-                    while not server.started and not serving.done():
-                        await asyncio.sleep(0.02)
-                async with AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False) as client:
-                    yield client
-            finally:
-                server.should_exit = True
-                await serving
+        async with loopback(app) as client:
+            yield client
+
+
+@asynccontextmanager
+async def loopback(app):
+    server = uvicorn.Server(uvicorn.Config(app, log_config=None, access_log=False))
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        serving = asyncio.create_task(server.serve(sockets=[listener]))
+        try:
+            async with asyncio.timeout(5):
+                while not server.started and not serving.done():
+                    await asyncio.sleep(0.02)
+            async with AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False) as client:
+                yield client
+        finally:
+            server.should_exit = True
+            await serving
 
 
 async def test_slow_model_streams_progress_and_disconnect_closes_the_upstream(database_url):
@@ -319,3 +327,53 @@ async def test_structured_generation_sends_only_approved_fields_and_checks_the_k
         assert result["attempt"]["correct"] is (True if status == "rule_verified" else None)
         assert (await generate(client, url, topic))[-1][0] == "error"
         assert (await client.get(url)).json()["practice"] == result
+
+
+async def exhaust_pool(client, url, topic):
+    quiz = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    submission = {**quiz["draft"], "sheet": "A,B,D,C,D", "confirm_submission": True}
+    await client.post(url + "/submissions", json=submission)
+    for _ in range(3):
+        available = await client.post(url + "/tutor/preview", json={"topic": topic})
+        assert available.status_code == 409 and "已有" in available.text
+        action = {"practice": topic, "round_token": submission["batch_token"]}
+        card = (await client.patch(url, json=action)).json()["practice"]
+        assert card["verification_status"] == "curated"
+        await client.patch(url, json={"practice_token": card["batch_token"], "response": "?"})
+
+
+async def test_loopback_provider_only_fills_an_exhausted_pool_and_invalid_json_cannot_score(database_url):
+    provider = FastAPI()
+    proposal = {
+        "prompt": "数组长 13，front = 10，rear = 3，指向下一写入位。队列长度？",
+        "options": ["3", "5", "6", "7"], "answer": "C", "script": "print((3 - 10 + 13) % 13)",
+        "hints": ["从队头开始数。", "队头到数组末尾有三格。"],
+        "explanation": "尾部和头部各占三格。",
+    }
+    responses = iter([{"verification_status": "rule_verified", "answer": "B"}, proposal])
+
+    @provider.post("/chat/completions")
+    async def complete(body: dict):
+        assert body["stream"] and body["model"] == "study"
+        assert "循环队列长度" in body["messages"][-1]["content"]
+        return PlainTextResponse(completion(json.dumps(next(responses))).text, media_type="text/event-stream")
+
+    async with loopback(provider) as upstream, loopback(create_app(
+        database_url, llm=OpenAICompatibleLLM(upstream, "study"), sandbox=LocalDeterministicSandboxAdapter()
+    )) as client:
+        url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        topic = "循环队列长度"
+        await exhaust_pool(client, url, topic)
+        before = (await client.get(url)).json()
+        failed = await generate(client, url, topic)
+        assert failed[-1][0] == "error" and "待补题" in failed[-1][1]["text"]
+        assert (await client.get(url)).json()["practice"] == before["practice"]
+        done = await generate(client, url, topic)
+        assert done[-1][0] == "done" and "print" not in str(done)
+        card = (await client.get(url)).json()["practice"]
+        assert card["verification_status"] == "rule_verified" and card["prompt"] == proposal["prompt"]
+        answer = {"practice_token": card["batch_token"], "response": "C"}
+        graded = (await client.patch(url, json=answer)).json()
+        assert graded["practice"]["attempt"]["correct"] is True
+        assert len(graded["result"]["retests"]) == 4
+        assert graded["result"]["summary"]["mastery"][topic] == "verified_once"

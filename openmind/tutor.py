@@ -13,9 +13,9 @@ from pydantic import BaseModel, StrictBool, TypeAdapter, ValidationError
 from sqlalchemy import Column, ForeignKey, Table, Text, Uuid, delete, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
-from .curated import PAGES, Citation, citation
+from .curated import PAGES, QUESTIONS, Citation, citation
 from .materials import FollowUp
-from .practice import PracticeCard, page_key, save_practice
+from .practice import PracticeCard, eligible_topics, page_key, save_practice
 from .quiz import (
     Content, VariantContent, VariantQuestion, candidate_variants, metadata, read_session,
 )
@@ -168,6 +168,14 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
         return passages
 
     async def variant_parent(db, state, question):
+        if state.result and not state.sprint and question.topic in eligible_topics(state):
+            session = await read_session(db, state.id, state.result.attempts[0].batch_token)
+            saved = session["cards"].get(question.topic)
+            if question.topic not in state.result.missing_topics or (saved and not saved["attempt"]):
+                raise HTTPException(409, "请先使用已有练习题。")
+            if question.topic not in state.review.suspended:
+                parent = next(q for q in QUESTIONS if q["topic"] == question.topic)
+                return jsonable_encoder(state.review.question(parent))
         if state.reading_only and state.cards and not state.sprint:
             card = state.cards[state.position]
             if card["topic"] == question.topic and not state.candidate_topics:

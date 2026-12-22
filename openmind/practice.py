@@ -262,6 +262,18 @@ async def save_practice(db, state, data, card, raw):
     await save_session(db, state.id, data)
 
 
+def eligible_topics(state):
+    if not state.result:
+        return {item.topic for item in state.recommendations} | set(state.candidate_topics)
+    summary = state.result.summary
+    token = state.result.attempts[0].batch_token
+    return set(summary.queue) | {
+        topic
+        for topic, passed in summary.evidence.items()
+        if summary.mastery[topic] == "verified_once" and passed[-1].round_token == token
+    }
+
+
 async def practice(db, state, action, verify_variant):
     if state.reading_only and not state.practice and not isinstance(action, (StartSprint, EndSprint, OpenPractice)):
         raise HTTPException(409, "当前空间没有练习题")
@@ -273,17 +285,8 @@ async def practice(db, state, action, verify_variant):
         or isinstance(action, StartSprint)
     ):
         raise HTTPException(409, "请先确认本轮交卷")
-    if state.result:
-        token = state.result.attempts[0].batch_token
-        summary = state.result.summary
-        eligible = set(summary.queue) | {
-            topic
-            for topic, passed in summary.evidence.items()
-            if summary.mastery[topic] == "verified_once" and passed[-1].round_token == token
-        }
-    else:
-        token = state.review.current_round or state.id
-        eligible = {item.topic for item in state.recommendations} | set(state.candidate_topics)
+    token = state.review.current_round or state.id
+    eligible = eligible_topics(state)
     card = state.practice
     if state.reading_only and card:
         eligible.add(card.topic)
@@ -338,7 +341,7 @@ async def practice(db, state, action, verify_variant):
         eligible.update(
             topic
             for topic, saved in cards.items()
-            if not saved["attempt"] and summary.mastery.get(topic) == "provisionally_mastered"
+            if not saved["attempt"] and state.result.summary.mastery.get(topic) == "provisionally_mastered"
         )
     eligible -= state.review.suspended
     if isinstance(action, OpenPractice):
