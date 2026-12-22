@@ -3,6 +3,7 @@ import json
 import socket
 from contextlib import asynccontextmanager
 
+import pytest
 import uvicorn
 
 from conftest import events, workbench_client
@@ -155,3 +156,36 @@ async def test_slow_model_streams_progress_and_disconnect_closes_the_upstream(da
                 assert await anext(lines) == "event: progress"
                 assert "正在生成" in json.loads((await anext(lines))[6:])["text"]
         await asyncio.wait_for(cancelled.wait(), timeout=2)
+
+
+@pytest.mark.parametrize("change", ["space", "document", "exclude", "consent"])
+async def test_invalidating_the_source_stops_delivery_and_revokes_the_token(database_url, change):
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def provider(request):
+        started.set()
+        try:
+            await asyncio.sleep(3)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        return Response(200, text='data: {"choices":[{"delta":{"content":"隐私"}}]}\n\ndata: [DONE]\n\n')
+
+    async with live_client(database_url, provider) as client:
+        url, doc = await notes(client)
+        preview = await client.post(url + "/tutor/preview", json={"query": "指数极限"})
+        body = {"token": preview.json()["token"], "confirm": True}
+        async with client.stream("POST", url + "/tutor/stream", json=body) as response:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            if change == "exclude":
+                scope = {"chapter": "数列", "topics": [], "excluded_pages": [1]}
+                assert (await client.patch(doc, json=scope)).status_code == 204
+            else:
+                paths = {"space": url, "document": doc, "consent": url + "/tutor/consent"}
+                assert (await client.delete(paths[change])).status_code == 204
+            await response.aread()
+            assert [e for e, _ in events(response) if e != "progress"] == ["error"]
+            assert "隐私" not in response.text
+            assert cancelled.is_set()
+        assert (await client.post(url + "/tutor/stream", json=body)).status_code in (404, 409)

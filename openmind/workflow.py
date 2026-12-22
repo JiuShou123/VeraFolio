@@ -68,6 +68,6 @@ async def generation(db, space_id, stream):
     with tracing_context(enabled=False):
         graph = workflow.compile(checkpointer=await checkpointer(db))
         async for chunk in graph.astream(
-            {"operation": "answer"}, config, context=stream, stream_mode="custom"
+            {"operation": "answer"}, config, context=stream, stream_mode="custom", durability="sync"
         ):
             yield chunk

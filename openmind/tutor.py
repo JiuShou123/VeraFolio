@@ -10,7 +10,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from httpx import AsyncClient, HTTPError, ReadError
 from pydantic import BaseModel, StrictBool
-from sqlalchemy import Column, ForeignKey, Table, Text, Uuid, delete, select, update
+from sqlalchemy import Column, ForeignKey, Table, Text, Uuid, delete, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
 from .curated import Citation
@@ -162,14 +162,38 @@ def register_tutor(app, vault, spaces, workbench, llm):
             grant = update(requests).where(current).values(consent=fingerprint)
             if fingerprint != saved.fingerprint or not (await db.execute(grant)).rowcount:
                 raise HTTPException(409, "资料或服务已变化，请重新预览。")
-            return question, passages
+            return question, passages, confirmation.token
+
+    async def ensure_active(db, space_id, token, *, final=False):
+        query = select(requests.c.token).where(
+            requests.c.space_id == space_id,
+            requests.c.token == token,
+            requests.c.consent == requests.c.fingerprint,
+        )
+        if final:
+            query = query.with_for_update()
+        if not await db.scalar(query):
+            raise HTTPException(409, "授权或资料已变化，生成已停止。")
 
     async def produce(space_id, authorized, output):
-        question, passages = authorized
-        upstream = llm.stream(question, [p["passage"] for p in passages])
+        question, passages, token = authorized
         async with vault.engine.begin() as db:
-            async for chunk in generation(db, space_id, upstream):
+            locked = await db.scalar(
+                text("SELECT pg_try_advisory_xact_lock(hashtextextended(:thread, 0))"),
+                {"thread": "tutor/" + str(space_id)},
+            )
+            if not locked:
+                raise HTTPException(409, "生成中，请稍候重试。")
+
+            async def upstream():
+                async with vault.engine.connect() as check:
+                    await ensure_active(check, space_id, token)
+                async for chunk in llm.stream(question, [p["passage"] for p in passages]):
+                    yield chunk
+
+            async for chunk in generation(db, space_id, upstream()):
                 output.put_nowait(chunk)
+            await ensure_active(db, space_id, token, final=True)
 
     @app.post(prefix + "/stream", response_class=EventSourceResponse)
     async def stream(space_id: UUID, authorized=Depends(authorize)):
@@ -181,12 +205,19 @@ def register_tutor(app, vault, spaces, workbench, llm):
                 try:
                     chunk = await asyncio.wait_for(output.get(), timeout=1)
                 except TimeoutError:
+                    chunk = ""
+                async with vault.engine.connect() as db:
+                    await ensure_active(db, space_id, authorized[2])
+                if chunk == "":
                     yield ServerSentEvent(event="progress", data={"text": "正在生成，请稍候…"})
                     continue
                 if chunk is None:
                     await task
                     break
                 yield ServerSentEvent(event="delta", data={"text": chunk})
+        except HTTPException as exc:
+            yield ServerSentEvent(event="error", data={"text": exc.detail})
+            return
         except HTTPError:
             yield ServerSentEvent(event="error", data={"text": "模型服务中断，请重试。"})
             return
