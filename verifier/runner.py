@@ -2,7 +2,6 @@ import ast
 import operator
 from math import isqrt
 
-
 _OPERATIONS = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
