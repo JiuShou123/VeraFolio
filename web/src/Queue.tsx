@@ -6,7 +6,7 @@ import type { QueueDiagram } from './api'
 export function ReservedSlot({ tail }: { tail: boolean }) {
   const pointers = 'front = 0，rear = ' + (tail ? 6 : 7)
   return (
-    <div role="img" aria-label={'队满留空示意，' + pointers + '。占用 0 到 6，保留 7。'}>
+    <div role="img" aria-label={'队满留空示意，' + pointers + '。下标 0 至 6 已占用，下标 7 为保留空位。'}>
       <div className="grid grid-cols-8 gap-1 text-center text-sm mb-2">
         {Array.from({ length: 8 }, (_, i) => (
           <span
@@ -21,7 +21,7 @@ export function ReservedSlot({ tail }: { tail: boolean }) {
           </span>
         ))}
       </div>
-      <small>{pointers}。占用 0 至 6，下标 7 是保留空位。</small>
+      <small>{pointers}。下标 0 至 6 已占用，下标 7 为保留空位。</small>
     </div>
   )
 }

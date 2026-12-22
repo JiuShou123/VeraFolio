@@ -24,7 +24,7 @@ export function MissingVariant({ topic, space, pending, study }: PracticeProps &
   const round = space.result?.attempts[0].batch_token
   return (
     <>
-      <p>待补题 · 暂无未见过的已核验变式。</p>
+      <p>待补题 · 暂无已核验的新变式题。</p>
       {round && space.candidate_topics?.includes(topic) && (
         <button disabled={pending} onClick={() => study({ practice: topic, round_token: round })}>
           AI 变式 · {topic}
@@ -45,7 +45,7 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
   const unsaved = !pending && (sheet !== card.sheet || selection?.local === false)
   const status = pending ? '正在保存…' : unsaved
     ? selection?.local ? pendingSync : storageError
-    : sheet ? '已保存' : '请选择一个选项'
+    : sheet ? '已保存' : '请选择答案'
   useEffect(() => {
     if (attempt) return
     practiceSelection(space.id, practice_token)
@@ -100,9 +100,9 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
             <div role="status">
               <strong>
                 {card.provenance === 'imported'
-                  ? '录入时已知答案，本题不计入独立正确记录。'
+                  ? '录入时已知答案，本题不计入掌握证据。'
                   : attempt.solution_viewed
-                  ? '已看解析'
+                  ? '已查看解析'
                   : skipped
                     ? '本轮跳过'
                     : !feedback.correct
@@ -110,7 +110,7 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
                       : hints.length
                         ? '借助提示完成'
                         : attempt.confidence === 'uncertain'
-                          ? '答对但不确定'
+                          ? '答对（不确定）'
                           : '复测通过'}
               </strong>
               {state && !skipped && (
@@ -118,10 +118,10 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
                   {mastered
                     ? '暂时掌握'
                     : state === 'verified_once'
-                      ? '新题通过 1 次'
+                      ? '新题独立通过 1 次'
                       : state === 'needs_verification'
                         ? '待独立验证'
-                        : '先核对关键一步'}
+                        : '请核对关键步骤'}
                 </p>
               )}
               <p>{feedback.explanation}</p>
@@ -141,7 +141,7 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
                 disabled={pending}
                 onClick={() => study({ practice: topic, round_token: card.round_token })}
               >
-                再做一道新题
+                练习新题
               </button>
             ))}
         </>
@@ -175,7 +175,7 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
                 不会
               </button>
               <button aria-pressed={sheet === '跳'} onClick={() => pick('跳')}>
-                我会，跳过
+                自评跳过
               </button>
             </div>
           </fieldset>
@@ -196,13 +196,13 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
               </button>
             ))}
             <button disabled={pending} onClick={() => study({ practice_token, reveal: true })}>
-              看答案
+              查看答案
             </button>
           </div>
           <p className="text-sm text-[var(--ink-muted)]">
             {reference
-              ? '本题不计分，不影响掌握状态。看答案会结束这题。'
-              : '看答案会结束这题。看提示或不确定时答对，需要换新题独立验证。'}
+              ? '本题不计分，不影响考点掌握状态。查看答案后本题结束。'
+              : '查看答案后本题结束。借助提示或标记「不确定」后答对，仍须独立作答新题。'}
           </p>
           {hints.map((hint, i) => (
             <p key={hint} className="detail">
@@ -214,18 +214,18 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
             disabled={pending || !sheet}
             onClick={() => study({ practice_token, response: sheet })}
           >
-            提交这题
+            提交本题
           </button>
         </>
       )}
       {next && (
         <button disabled={pending} onClick={() => study({ practice: next, round_token: card.round_token })}>
-          {remaining?.[0]?.topic === next ? '继续' : '换一个'}
+          {remaining?.[0]?.topic === next ? '继续' : '切换考点'}
         </button>
       )}
       {(result || readingMaterials) && !space.sprint && (
         <button disabled={pending} onClick={() => study({ pause_practice: practice_token })}>
-          {readingMaterials ? '返回资料' : '回到逐题回顾'}
+          {readingMaterials ? '返回资料' : '返回逐题回顾'}
         </button>
       )}
     </section>

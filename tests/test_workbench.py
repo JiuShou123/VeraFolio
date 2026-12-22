@@ -2,7 +2,7 @@ import asyncio
 import json
 
 import pytest
-from conftest import workbench_client
+from conftest import events, workbench_client
 from httpx import ASGITransport, AsyncClient
 
 from openmind.curated import QUESTIONS, VARIANTS
@@ -25,7 +25,8 @@ async def test_first_visit_opens_the_curated_stack_and_queue_space(client):
     }
     assert space["study_mode"] == "learn_then_test"
     assert space["position"] == 0
-    assert space["cards"][0]["title"] == "栈和队列，谁先离开？"
+    assert space["cards"][0]["title"] == "栈与队列的输出顺序"
+    assert "栈顶插入和删除" in space["cards"][0]["body"]
     assert space["questions"] == []
 
 
@@ -63,7 +64,7 @@ async def test_reading_position_follows_a_space_across_switches_and_restarts(cli
     url = f"/api/spaces/{sample}"
     moved = await client.patch(url, json={"position": 1})
     assert moved.status_code == 200
-    assert moved.json()["cards"][1]["title"] == "队尾走到尽头，下一格在哪？"
+    assert moved.json()["cards"][1]["title"] == "循环队列的入队与指针回绕"
     assert moved.json()["questions"] == []
     other = (await client.post("/api/spaces", json={"subject": "数学一", "chapter": "极限"})).json()
     assert (await client.get(f"/api/spaces/{other['id']}")).json()["position"] == 0
@@ -115,6 +116,7 @@ async def test_learn_then_test_waits_for_explicit_confirmation_on_the_final_card
     for position in [1, 2, 3]:
         reading = await client.patch(url, json={"position": position})
         assert reading.json()["questions"] == []
+    assert "保留当前 rear 所指的空位" in events(await client.get(url + "/steps/3"))[0][1]
     assert (await client.patch(url, json={"confirm_walkthrough": 1})).status_code == 422
     quiz = (await client.patch(url, json=confirmation)).json()
     assert quiz["study_mode"] == "learn_then_test"
@@ -136,7 +138,7 @@ async def test_step_explanation_streams_only_the_current_step_and_does_not_move_
     assert step.headers["content-type"].startswith("text/event-stream")
     assert "event: step" in step.text
     assert "(7 + 1) mod 8 = 0" in step.text
-    assert "出栈顺序" not in step.text
+    assert all("出栈顺序" not in text for _, text in events(step))
     assert (await client.get(url)).json() == reading
     assert (await client.get(f"{url}/steps/0")).status_code == 404
     await client.patch(url, json={"study_mode": "direct_test"})
@@ -148,6 +150,11 @@ async def test_walkthrough_cards_cite_specific_passages_in_the_curated_reader(cl
     reading = (await client.get(f"/api/spaces/{sample}")).json()
     cards = reading["cards"]
     assert [card["citation"]["page"] for card in cards] == [1, 2, 2, 3]
+    assert "rear 指向下一写入位" in cards[1]["body"]
+    assert "不计入队长" in cards[2]["body"]
+    assert "数组末段（下标 6、7）" in cards[2]["body"]
+    assert "有效容量为 7" in cards[3]["body"]
+    assert reading["diagram"]["captions"][1] == "写入位"
     assert cards[2]["formula"] == "(rear − front + N) mod N"
     assert "下一个写入位置" in cards[1]["citation"]["passage"]
     for card in cards:
@@ -508,10 +515,14 @@ async def test_active_convention_updates_lessons_steps_and_grades_until_a_source
     await client.patch(url, json={"study_mode": "learn_then_test"})
     await client.patch(url, json={"position": 2})
     lesson = (await client.patch(url, json={"active_convention": "tail"})).json()
+    assert "先更新 rear" in lesson["cards"][1]["body"]
+    assert "队头与队尾均计入队长" in lesson["cards"][2]["body"]
+    assert "下一写入位的后继" in lesson["cards"][3]["body"]
     assert lesson["cards"][2]["formula"] == "(rear − front + 1 + N) mod N"
     assert lesson["cards"][3]["formula"] == "(rear + 2) mod N = front"
     assert all(card["citation"]["document"] == "教材" for card in lesson["cards"][1:])
     assert lesson["diagram"]["path"] == [6, 7, 0, 1]
+    assert "计入队尾元素" in lesson["diagram"]["notes"][-1]
     step = await client.get(url + "/steps/2")
     assert "6、7、0、1" in json.loads(step.text.split("data: ", 1)[1])
     tail = (await client.patch(url, json={"study_mode": "direct_test"})).json()["result"]
@@ -670,7 +681,8 @@ async def test_answer_key_and_wrap_explanation_arrive_only_after_confirmation(cl
     result = await client.post(url + "/submissions", json={**saved, "confirm_submission": True})
     feedback = result.json()["feedback"]
     assert [item["answer"] for item in feedback] == ["A", "B", "D", "C", "B"]
-    assert "6、7、0" in feedback[4]["explanation"]
+    assert "有效下标为 6、7、0" in feedback[4]["explanation"]
+    assert "队列长度为" in feedback[4]["explanation"]
     assert "(1 − 6 + 8) mod 8 = 3" in feedback[4]["explanation"]
     assert feedback[4]["citation"]["page"] == 2
     for item in feedback:
@@ -827,10 +839,10 @@ async def test_two_step_hints_are_ordered_idempotent_and_restored_without_a_solu
     assert (await client.patch(url, json={**step, "hint": 2})).status_code == 409
     assert (await client.patch(url, json={**step, "hint": True})).status_code == 422
     first = (await client.patch(url, json=step)).json()
-    assert first["practice"]["hints"] == ["先在环上找出起点和移动方向。"]
+    assert first["practice"]["hints"] == ["从队头下标沿出队方向计算下一写入位。"]
     assert (await client.patch(url, json=step)).json() == first
     two = (await client.patch(url, json={**step, "hint": 2})).json()
-    assert two["practice"]["hints"][-1] == "从 8 出发，走两格后回到 0，还要再走两格。"
+    assert two["practice"]["hints"][-1] == "从下标 8 前进两步至下标 0，尚需前进两步。"
     assert two["practice"]["feedback"] is None
     assert two["result"] == original
     await client.patch(url, json={"study_mode": "learn_then_test"})
@@ -1012,6 +1024,7 @@ async def test_a_verified_candidate_is_supplied_once_and_can_earn_first_retest_e
     done = (await client.patch(url, json=answer)).json()
     assert done["practice"]["feedback"]["correct"]
     assert done["practice"]["feedback"]["citation"]["page"] == 1
+    assert "第 3 个出栈元素为 8" in done["practice"]["feedback"]["explanation"]
     assert done["result"]["summary"]["evidence"][topic] == [done["practice"]["attempt"]]
     assert done["result"]["summary"]["retest"]["passed"] == 1
     assert done["result"]["summary"]["mastery"][topic] == "verified_once"
@@ -1492,6 +1505,8 @@ async def test_all_queue_variants_use_tail_pointers_in_questions_hints_and_feedb
             done = (await client.patch(url, json={**select, "response": key})).json()
             assert done["practice"]["attempt"]["correct"]
             assert done["practice"]["feedback"]["citation"]["document"] == "教材"
+    assert "队尾下标的后继" in step["practice"]["hints"][0]
+    assert "(rear + 1) mod 3 = front" in done["practice"]["feedback"]["explanation"]
     assert done["result"]["summary"]["retest"]["assisted"] == 3
 
 

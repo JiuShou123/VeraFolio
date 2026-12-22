@@ -18,7 +18,7 @@ const HANDOFF_VIEWPORTS = [
 // Restarting opens another draft and hides chapter explanations in the shared 408 fixture.
 async function restoreWalkthrough(page: Page) {
   await page.getByRole('button', { name: '先学后测', exact: true }).click()
-  await expect(page.getByRole('button', { name: '这一步怎么来的？' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '查看推导' })).toBeVisible()
   await openPane(page, '资料与目录')
   await page.getByRole('button', { name: '删除学习记录', exact: true }).click()
   await page.getByRole('button', { name: '永久删除学习记录' }).click()
@@ -351,8 +351,8 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     const activeSprintBtn = page.getByRole('button', { name: /冲刺中/ })
     await activeSprintBtn.click()
     await expect(sprintStatus).toBeFocused()
-    await page.getByRole('button', { name: '看答案' }).click()
-    await expect(page.getByRole('region', { name: '变式练习' })).toContainText('已看解析')
+    await page.getByRole('button', { name: '查看答案' }).click()
+    await expect(page.getByRole('region', { name: '变式练习' })).toContainText('已查看解析')
     await page.getByRole('button', { name: '退出冲刺' }).click()
     await restoreWalkthrough(page)
 
@@ -407,7 +407,7 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
       await openPane(page, '证据与账本')
       await page.getByRole('tablist', { name: '右栏功能切换' }).getByRole('tab', { name: '掌握账本' }).click()
       const ledger = page.getByRole('tabpanel', { name: '掌握账本' })
-      await expect(ledger.getByRole('alert')).toContainText('约定冲突提醒')
+      await expect(ledger.getByRole('alert')).toContainText('教材约定冲突')
       await expect(ledger.getByRole('alert')).toContainText('相关考点暂停计分')
       await expect(ledger.getByRole('alert')).toHaveCSS('border-radius', '11px')
       await openPane(page, '学习主区')
@@ -520,8 +520,8 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
       practiceBtn.locator('span').first().boundingBox(),
     ])
     expect(labelBox!.x - btnBox0!.x).toBeLessThanOrEqual(20)
-    await page.getByRole('button', { name: '看答案' }).click()
-    await expect(page.getByRole('region', { name: '变式练习' })).toContainText('已看解析')
+    await page.getByRole('button', { name: '查看答案' }).click()
+    await expect(page.getByRole('region', { name: '变式练习' })).toContainText('已查看解析')
     await restoreWalkthrough(page)
 
     const created = await request.post('/api/spaces', { data: { subject: '级联验证', chapter: '样章' } })
@@ -548,7 +548,7 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
       test.skip(testInfo.project.name !== 'desktop', 'Run the 9-viewport matrix once per suite pass')
       await page.setViewportSize({ width: vp.width, height: vp.height })
       await page.goto('/')
-      await expect(page.getByRole('heading', { name: '栈和队列，谁先离开？' })).toBeVisible()
+      await expect(page.getByRole('heading', { name: '栈与队列的输出顺序' })).toBeVisible()
 
       const overflow = await page.evaluate(() => {
         const docOverflow = document.documentElement.scrollWidth - document.documentElement.clientWidth

@@ -2,12 +2,12 @@ import { choiceKeys, type Action, type Attempt, type Grade } from './api'
 
 function outcome(attempt: Attempt, grade: Grade) {
   if (grade.disputed) return '异议处理中，暂不计分'
-  if (attempt.solution_viewed && attempt.verification_status !== 'user_confirmed') return '已看解析'
+  if (attempt.solution_viewed && attempt.verification_status !== 'user_confirmed') return '已查看解析'
   if (attempt.confidence === 'unknown') return '不会'
   if (attempt.confidence === 'self_skipped') return '跳过'
   if (attempt.confidence === 'unanswered') return '未答'
   if (!grade.correct) return '答错'
-  return attempt.confidence === 'uncertain' ? '答对但不确定' : '答对'
+  return attempt.confidence === 'uncertain' ? '答对（不确定）' : '答对'
 }
 
 export function AttemptGrade({
@@ -32,14 +32,14 @@ export function AttemptGrade({
     return (
       <div className="detail wrap-anywhere">
         <strong role="status">仅供练习，不计分</strong>
-        {choice && <p>你的选择 {option(choice)}</p>}
+        {choice && <p>所选答案 {option(choice)}</p>}
         {grade && <p>参考答案 {option(grade.answer)}</p>}
       </div>
     )
   return (
     <div className="detail wrap-anywhere">
       <strong aria-live="polite">{grade ? outcome(attempt, grade) : paused + '，暂停计分'}</strong>
-      {choice && <p>你的选择 {option(choice)}</p>}
+      {choice && <p>所选答案 {option(choice)}</p>}
       {grade && <p>标准答案 {option(grade.answer)}</p>}
       {choice && grade && (
         <>
@@ -83,7 +83,7 @@ export function AttemptGrade({
                     ))}
                 </select>
               </label>
-              <p>将按新答案重算本空间同一约定下的这道题，保留原作答。</p>
+              <p>仅对当前学习空间内同一约定下的本题重新判分，原始作答记录保留。</p>
               <button className="primary" disabled={pending}>
                 确认更正
               </button>

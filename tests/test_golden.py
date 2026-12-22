@@ -188,8 +188,8 @@ async def test_t04_six_new_variants_separate_aided_and_independent_retests(clien
                 assert (
                     hinted.json()["practice"]["hints"]
                     == [
-                        "先在环上找出起点和移动方向。",
-                        "从 8 出发，走两格后回到 0，还要再走两格。",
+                        "从队头下标沿出队方向计算下一写入位。",
+                        "从下标 8 前进两步至下标 0，尚需前进两步。",
                     ][:step]
                 )
         done = (await client.patch(chapter, json={**token, "response": letter})).json()

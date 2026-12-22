@@ -11,22 +11,22 @@ test('first visit opens the 408 walkthrough with its full scope visible', async 
   for (const course of ['数据结构', '计算机组成原理', '操作系统', '计算机网络']) {
     await expect(scope).toContainText(course)
   }
-  await expect(page.getByRole('heading', { name: '栈和队列，谁先离开？' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '栈与队列的输出顺序' })).toBeVisible()
   await expect(page.getByRole('heading', { name: '章节测验' })).toHaveCount(0)
 })
 
 test('step detail expands in place and returns to the exact reading spot', async ({ page }) => {
   await page.goto('/')
-  const trigger = page.getByRole('button', { name: '这一步怎么来的？' })
+  const trigger = page.getByRole('button', { name: '查看推导' })
   const title = page.getByRole('heading', { level: 1 })
   await expect(trigger).toBeVisible()
   await trigger.scrollIntoViewIfNeeded()
   const before = await title.boundingBox()
   await trigger.press('Enter')
-  await expect(page.getByText('把 1、2、3 依次叠成一摞', { exact: false })).toBeVisible()
+  await expect(page.getByText('依次插入 1、2、3 后', { exact: false })).toBeVisible()
   await expect(page.getByRole('article')).toHaveCount(1)
-  await expect(page.getByText('减去一圈', { exact: false })).toHaveCount(0)
-  await page.getByRole('button', { name: '收起这一步' }).click()
+  await expect(page.getByText('(7 + 1) mod 8 = 0', { exact: false })).toHaveCount(0)
+  await page.getByRole('button', { name: '收起推导' }).click()
   await expect(trigger).toBeFocused()
   await expect(trigger).toHaveAttribute('aria-expanded', 'false')
   expect((await title.boundingBox())!.y).toBeCloseTo(before!.y, 0)
@@ -74,7 +74,7 @@ test('circular queue walks 6 to 7 to 0, stops before rear, and changes no study 
   await expect(status).toContainText('当前下标 7 · 已计数 2 / 3')
   await next.press('Enter')
   await expect(status).toContainText('当前下标 0 · 已计数 3 / 3')
-  await expect(status).toContainText('停止')
+  await expect(status).toContainText('计数在其前一位停止')
   await expect(next).toBeDisabled()
   await back.click()
   await expect(status).toContainText('当前下标 7 · 已计数 2 / 3')
@@ -83,7 +83,7 @@ test('circular queue walks 6 to 7 to 0, stops before rear, and changes no study 
   await expect(back).toBeDisabled()
   await next.click()
   await page.reload()
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('栈和队列')
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('栈与队列的输出顺序')
   await openRightTab(page, '证据与图示')
   await expect(status).toContainText('当前下标 6 · 已计数 1 / 3')
 })
@@ -174,7 +174,7 @@ test('advance through the chapter and confirm before the first question appears'
   const confirm = page.getByRole('button', { name: '学完本章，开始测验' })
   const question = page.getByText('空栈依次压入', { exact: false })
   await expect(next).toBeVisible()
-  for (const title of ['队尾走到尽头', '跨过下标', '为什么要留']) {
+  for (const title of ['循环队列的入队与指针回绕', '跨越下标 0 时的队列长度', '保留一个空位时的判空与判满']) {
     await expect(confirm).toHaveCount(0)
     await next.click()
     await expect(heading).toContainText(title)
@@ -187,9 +187,9 @@ test('advance through the chapter and confirm before the first question appears'
   await page.getByRole('radio').last().scrollIntoViewIfNeeded()
   await expect(page.getByRole('banner')).toBeInViewport({ ratio: 1 })
   await page.getByRole('button', { name: '回到讲解' }).click()
-  await expect(heading).toContainText('为什么要留')
+  await expect(heading).toContainText('保留一个空位时的判空与判满')
   await expect(page.getByRole('figure')).toHaveCount(0)
-  for (const title of ['跨过下标', '队尾走到尽头', '栈和队列']) {
+  for (const title of ['跨越下标 0 时的队列长度', '循环队列的入队与指针回绕', '栈与队列的输出顺序']) {
     await page.getByRole('button', { name: '上一张' }).click()
     await expect(heading).toContainText(title)
   }

@@ -7,11 +7,11 @@ function Step({ url }: { url: string }) {
   useEffect(() => {
     const controller = new AbortController()
     readStep(url, controller.signal).then(setText).catch(() => {
-      if (!controller.signal.aborted) setText('暂时无法读取讲解。请收起后重试。')
+      if (!controller.signal.aborted) setText('推导加载失败，请收起后重试。')
     })
     return () => controller.abort()
   }, [url])
-  return <p role="status">{text || '正在展开这一步…'}</p>
+  return <p role="status">{text || '正在加载推导…'}</p>
 }
 
 export function CitedPage({ citation: { page_text, passage } }: { citation: Citation }) {
@@ -46,7 +46,7 @@ export function Reading({ url, citation }: { url?: string; citation: Citation })
         {url && (
           <button aria-expanded={open === 'step'} onClick={(e) => toggle(e.currentTarget, 'step')}>
             <Lightbulb aria-hidden />
-            这一步怎么来的？
+            查看推导
           </button>
         )}
         <button aria-expanded={open === 'citation'} onClick={(e) => toggle(e.currentTarget, 'citation')}>
@@ -57,7 +57,7 @@ export function Reading({ url, citation }: { url?: string; citation: Citation })
       {open === 'step' && url && (
         <div className="detail">
           <Step url={url} />
-          <button onClick={close}>收起这一步</button>
+          <button onClick={close}>收起推导</button>
         </div>
       )}
       {open === 'citation' && (
