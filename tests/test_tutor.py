@@ -10,6 +10,7 @@ from conftest import events, workbench_client
 from httpx import AsyncClient, MockTransport, Response
 
 from openmind.main import create_app
+from openmind.sandbox import LocalDeterministicSandboxAdapter
 from openmind.tutor import DeterministicFakeLLM, OpenAICompatibleLLM
 
 
@@ -275,3 +276,46 @@ async def test_pending_page_practice_cannot_be_overwritten_or_swapped_across_doc
         await client.patch(url, json={"position": 1})
         restored = (await client.patch(url, json=resume)).json()["practice"]
         assert restored == {**card, "sheet": "D"}
+
+
+def completion(content):
+    data = json.dumps({"choices": [{"delta": {"content": content}}]})
+    return Response(200, text=f"data: {data}\n\ndata: [DONE]\n\n")
+
+
+@pytest.mark.parametrize("script, status", [
+    ("print(7 + 3)", "rule_verified"), ("print(7 - 3)", "unverified"),
+])
+async def test_structured_generation_sends_only_approved_fields_and_checks_the_key(database_url, script, status):
+    outbound = []
+
+    def provider(request):
+        outbound.append(json.loads(request.content))
+        return completion(json.dumps({
+            "prompt": "首项为 7，公差为 3，第二项是多少？",
+            "options": ["4", "10", "7", "13"],
+            "answer": "B",
+            "hints": ["先看公差。", "第二项是首项加一次公差。"],
+            "explanation": "首项加上公差，7 + 3 = 10。",
+            "script": script,
+        }))
+
+    async with AsyncClient(
+        base_url="https://api.example.test/v1/", transport=MockTransport(provider)
+    ) as http, workbench_client(
+        database_url, llm=OpenAICompatibleLLM(http, "study"), sandbox=LocalDeterministicSandboxAdapter()
+    ) as client:
+        url, _ = await notes(client, "等差数列每一项都由前一项加上公差得到。")
+        topic = (await client.get(url)).json()["cards"][0]["topic"]
+        frames = await generate(client, url, topic)
+        assert frames[-1][0] == "done" and "print" not in str(frames)
+        assert json.loads(outbound[0]["messages"][-1]["content"]) == {
+            "考点": topic, "原文": ["数列\n等差数列每一项都由前一项加上公差得到。"],
+        }
+        card = (await client.get(url)).json()["practice"]
+        assert card["verification_status"] == status
+        answer = {"practice_token": card["batch_token"], "response": "B"}
+        result = (await client.patch(url, json=answer)).json()["practice"]
+        assert result["attempt"]["correct"] is (True if status == "rule_verified" else None)
+        assert (await generate(client, url, topic))[-1][0] == "error"
+        assert (await client.get(url)).json()["practice"] == result
