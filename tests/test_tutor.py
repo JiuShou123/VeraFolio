@@ -377,6 +377,23 @@ async def generate(client, url, topic):
     return events(await client.post(url + "/tutor/stream", json=body))
 
 
+async def test_delete_history_leaves_another_spaces_completed_practice_available(database_url):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
+        first, _ = await notes(client)
+        other, _ = await notes(client)
+        for url in (first, other):
+            topic = (await client.get(url)).json()["cards"][0]["topic"]
+            await generate(client, url, topic)
+            card = (await client.get(url)).json()["practice"]
+            answer = {"practice_token": card["batch_token"], "response": "A"}
+            completed = (await client.patch(url, json=answer)).json()
+            assert completed["practice"]["attempt"]
+        removed = await client.request("DELETE", first + "/history", json={"confirm": True})
+        assert removed.status_code == 204
+        assert (await client.get(first)).json()["practice"] is None
+        assert (await client.get(other)).json() == completed
+
+
 async def test_pending_page_practice_cannot_be_overwritten_or_swapped_across_documents(
     database_url,
 ):
