@@ -176,8 +176,18 @@ for (const action of ['delete', 'exclude']) {
     await expect(page.getByRole('region', { name: '待外发片段' })).toHaveCount(0)
     await openRightTab(page, '证据与图示')
     await expect(page.getByText(passage, { exact: false })).toHaveCount(0)
+    const flashed = await page.evaluateHandle((text) => {
+      let seen = false
+      const observer = new MutationObserver(() => { seen ||= document.body.textContent!.includes(text) })
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+      return () => {
+        observer.disconnect()
+        return seen
+      }
+    }, passage)
     await retry.click()
     await expect(evidence).toContainText('队列先进先出。')
+    expect(await flashed.evaluate((seen) => seen())).toBe(false)
     await openPane(page, '学习主区')
     await expect(card).toContainText('队列先进先出。')
     await expect(question).toHaveValue('取模运算')
