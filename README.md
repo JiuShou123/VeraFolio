@@ -21,7 +21,7 @@ OpenMind 是一个学科无关的自适应学习工作台，面向个人讲义�
 | 离线补弱变式与 10 分钟冲刺（工单 03） | 已合入 | 两步提示与原文查证、首次复测区分独立通过与辅助完成、缺题提示、冲刺覆盖预览与草稿恢复 |
 | 无网 Docker 验算沙箱（工单 06） | 已合入 | 题池耗尽后按需核验 AI 变式，首次独立答对已核验新题可计入掌握证据，待核验题仅供练习，不影响复测统计 |
 | LangGraph 流式编排与评测集（工单 07） | 已合入 | PostgreSQL 测验中断与恢复、单题疑问、逐次预览与撤销、SSE 追问与按需出题、T01–T08 黄金评测 |
-| Tauri v2 跨端封装（工单 08） | 待开发 | Windows 与 Android 打包配置、后端地址配置与双视口全链路验收 |
+| Tauri v2 跨端封装（工单 08） | 进行中 | 服务地址配置、连接自检与双视口验收，Windows 和 Android 打包待验证 |
 
 ## 环境准备
 
@@ -46,6 +46,20 @@ uv run --locked scripts/check.py
 单独验证后端或前端时，在命令末尾追加 `backend` 或 `web`。测试脚本自动注入 `OPENMIND_TEST_DATABASE_URL`，不依赖本地开发库凭据。
 
 单独运行黄金评测可执行 `uv run --locked scripts/check.py golden`。它通过 HTTP 和 SSE 运行自编 408 讲义、5 道章末题、6 道新题、扫描页和刻意制造的教材冲突，覆盖 T01–T08 及真实 Docker 脚本核验的正反例。测试使用本机模拟模型，无需供应商账号。
+
+## 连接自托管服务
+
+Web 默认向当前站点的 `/api/` 发送请求。开发时 Vite 已转发到本机 FastAPI。其他设备上的客户端需填写可从设备访问的 Server URL，例如 `https://study.example.org`，不带 `/api`、用户名、口令或查询参数。手机上的 `localhost` 指向手机本身。
+
+FastAPI 默认只监听 `127.0.0.1:8000`。本机试用可不设令牌。跨设备使用时，请先在后端终端设置独立的随机访问令牌，再按下方「本地开发」启动。使用可信的 HTTPS 反向代理转发 `/api/`，保留 `Authorization` 请求头，关闭 SSE 响应缓冲。请勿在 URL、构建变量、日志或仓库中保存令牌。
+
+```powershell
+$env:ACCESS_TOKEN = Read-Host 'OpenMind 单用户访问令牌' -MaskInput
+```
+
+若 Web 页面与后端分属两个站点，在启动后端前将 `OPENMIND_WEB_ORIGIN` 设为页面的精确来源（协议、主机和可选端口），例如 `https://workbench.example.org`。默认允许本机 Vite 的 `http://127.0.0.1:5173`、`http://localhost:5173` 及 Tauri 的 `http://tauri.localhost`、`https://tauri.localhost`、`tauri://localhost`，不接受通配符。
+
+连接自检通过 `GET /api/health` 检查访问权限和数据库连接，成功返回 `{"status":"ok"}`。设置非空 `ACCESS_TOKEN` 后，健康检查、学习数据和两类事件流都需要 `Authorization: Bearer <令牌>`。缺失或错误时返回 401。该令牌仅用于登录本人的工作台，向模型发送资料仍需在对应空间单独确认。
 
 ## 模型配置与外发控制
 

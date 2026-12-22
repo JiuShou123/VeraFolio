@@ -65,6 +65,7 @@ from .quiz import (
     Review,
     VariantQuestion,
     current_quiz,
+    delete_history,
     metadata,
     pending_quiz,
     quiz_help,
@@ -117,6 +118,10 @@ class ConfirmWalkthrough(BaseModel, extra="forbid"):
 
 class RestartBatch(BaseModel, extra="forbid"):
     restart_batch: UUID
+
+
+class DeleteHistory(BaseModel, extra="forbid"):
+    confirm: StrictBool
 
 
 class ChooseConvention(BaseModel, extra="forbid"):
@@ -389,6 +394,16 @@ def create_app(
             current = select(spaces).where(spaces.c.id == space_id).with_for_update(read=True)
             space = (await db.execute(current)).mappings().first()
             return await workbench(db, space)
+
+    @app.delete("/api/spaces/{space_id}/history", status_code=204)
+    async def clear_history(space_id: UUID, action: DeleteHistory):
+        if not action.confirm:
+            raise HTTPException(422, "请确认删除当前空间的学习记录")
+        async with engine.begin() as db:
+            current = select(spaces.c.id).where(spaces.c.id == space_id).with_for_update()
+            if not await db.scalar(current):
+                raise HTTPException(404, "学习空间不存在")
+            await delete_history(db, space_id)
 
     async def current_step(space_id: UUID, position: int):
         state = await read_space(space_id)

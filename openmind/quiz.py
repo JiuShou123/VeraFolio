@@ -19,6 +19,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    delete,
     select,
     update,
 )
@@ -37,7 +38,7 @@ from .curated import (
 )
 from .learning_ledger import Attempt, Replay, replay, submit
 from .vault import ConventionConflict
-from .workflow import checkpoint_quiz
+from .workflow import checkpoint_quiz, checkpointer
 
 metadata = MetaData()
 drafts = Table(
@@ -596,6 +597,30 @@ async def pending_quiz(db, space_id: UUID) -> bool:
     )
     pending = select(drafts).where(drafts.c.space_id == space_id, ~submitted.exists())
     return await db.scalar(select(pending.exists()))
+
+
+async def delete_history(db, space_id: UUID):
+    session = await db.scalar(select(sessions.c.state).where(sessions.c.space_id == space_id))
+    if session:
+        if session.get("sprint"):
+            raise HTTPException(409, "请先退出冲刺，再删除学习记录")
+        current = await db.scalar(select(drafts.c.batch_token).where(drafts.c.space_id == space_id))
+        session["seen"] = []
+        for bucket in ("cards", "sprint_cards"):
+            cards = session.get(bucket, {})
+            for key, card in list(cards.items()):
+                if card["attempt"]:
+                    del cards[key]
+                elif session["round_token"] == str(current):
+                    raise HTTPException(409, "请先完成本轮未交的练习，再删除学习记录")
+        await db.execute(
+            update(sessions).where(sessions.c.space_id == space_id).values(state=session)
+        )
+    if not await pending_quiz(db, space_id):
+        await db.execute(delete(drafts).where(drafts.c.space_id == space_id))
+        saver = await checkpointer(db)
+        await saver.adelete_thread(str(space_id))
+    await db.execute(delete(batches).where(batches.c.space_id == space_id))
 
 
 async def current_quiz(db, space_id: UUID, review: Review):
