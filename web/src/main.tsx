@@ -295,11 +295,10 @@ function Chapter({
 
   useEffect(() => {
     if (!scrollTarget || (!isDesktop && mobilePane !== 'center')) return
-    const id = scrollTarget
+    const target = document.getElementById(scrollTarget)
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'start' })
     setScrollTarget(null)
-    requestAnimationFrame(() => {
-      document.getElementById(id)?.scrollIntoView({ block: 'start' })
-    })
   }, [scrollTarget, mobilePane, isDesktop])
 
   function jumpToCenter(targetId?: string, event?: React.MouseEvent) {

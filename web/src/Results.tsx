@@ -257,7 +257,7 @@ export function ResultsReview({
           (p) => p.attempt.question_id === attempt.question_id && p.attempt.topic === attempt.topic,
         )
         return (
-          <section className="review" key={attempt.question_id} id={attempt.question_id}>
+          <section className="review" key={attempt.question_id} id={attempt.question_id} tabIndex={-1}>
             <h2>
               第 {i + 1} 题 · {attempt.topic}
               <span className={masteryBadgeClass(mastery[attempt.topic])}>{masteryLabels[mastery[attempt.topic]]}</span>

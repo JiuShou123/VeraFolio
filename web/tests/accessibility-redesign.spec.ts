@@ -503,6 +503,13 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     await jumpLink.click()
     await expect(switcher.getByRole('button', { name: '学习主区' })).toHaveAttribute('aria-pressed', 'true')
     await expect(page.locator('#queue-length')).toBeInViewport()
+    await openPane(page, '证据与账本')
+    await jumpLink.press('Enter')
+    const target = page.locator('#queue-length')
+    await expect(target).toBeFocused()
+    await expect(target.getByRole('heading')).toBeInViewport()
+    await page.keyboard.press('Tab')
+    await expect(target.getByRole('button', { name: '提出异议' })).toBeFocused()
 
     await restoreWalkthrough(page)
     await page.getByRole('button', { name: '10 分钟冲刺', exact: true }).click()
