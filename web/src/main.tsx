@@ -352,12 +352,15 @@ function Chapter({
   const { mutate, isPending, error } = useMutation({
     mutationKey: ['study', space.id],
     networkMode: 'always',
-    mutationFn: async (action: Action) => {
+    onMutate: async (action: Action) => {
       if ('selection' in action) {
         await practiceSelection(space.id, action.practice_token, action.selection).catch(() => {
           throw new Error('本机存储不可用。请保留页面并重试。')
         })
+        return true
       }
+    },
+    mutationFn: async (action: Action) => {
       const updated = await request<Workbench>('/' + space.id, 'PATCH', action)
       if ('practice_token' in action && !('hint' in action))
         await practiceSelection(space.id, action.practice_token, null).catch(() => {})

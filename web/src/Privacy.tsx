@@ -1,6 +1,9 @@
 import { createContext, useContext } from 'react'
 import { createPortal } from 'react-dom'
 
+export const pendingSync = '尚未保存到服务器，本机已保留草稿。'
+export const storageError = '尚未保存，本机存储不可用。请保留页面并重试。'
+
 export const Privacy = createContext<{
   preview: HTMLElement | null
   previewToken?: string
