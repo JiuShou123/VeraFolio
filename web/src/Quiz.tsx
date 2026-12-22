@@ -25,9 +25,9 @@ function preview(question: Question, raw = '') {
     .trim()
     .toUpperCase()
     .replace(/[ＡＢＣＤ？]/g, (c) => 'ABCD?'['ＡＢＣＤ？'.indexOf(c)])
-  if (!value || value === '稍后') return { label: '未答' }
-  if (value === '?') return { label: '不会' }
-  if (value === '跳') return { label: '跳过' }
+  if (!value || value === '稍后') return { label: '未答', confidence: 'unanswered' }
+  if (value === '?') return { label: '不会', confidence: 'unknown' }
+  if (value === '跳') return { label: '跳过', confidence: 'self_skipped' }
   const [choice, flag] = value
   if (!choices(question).includes(choice) || (value.length > 1 && value !== choice + '?'))
     return { label: '无效' }
@@ -203,7 +203,7 @@ export function Quiz({
   }, [space.id])
   const tokens = sheet.split(/\r\n|[,，\r\n]/)
   const answers = questions.map((q, i) => preview(q, tokens[i]))
-  const blanks = answers.some((answer) => answer.label === '未答')
+  const blanks = answers.some((answer) => answer.confidence === 'unanswered')
   const invalid = answers.findIndex((answer) => answer.label === '无效')
   const error =
     tokens.length > questions.length
@@ -392,7 +392,7 @@ export function Quiz({
               {Object.entries({ 不会: '?', 跳过: '跳', 稍后: '' }).map(([label, value]) => (
                 <button
                   key={label}
-                  aria-pressed={answers[index].label === label}
+                  aria-pressed={answers[index].confidence === preview(question, value).confidence}
                   onClick={() => pick(index, value)}
                 >
                   {label}
