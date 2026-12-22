@@ -108,7 +108,7 @@ button:disabled { opacity: .45; cursor: default; }
 .reading button { color: var(--green); }
 .detail { margin-top: 12px; padding: 18px; background: #f6f8f5; border-radius: 12px; }
 .detail p { font-size: 16px; line-height: 1.9; }
-.detail button { margin-top: 14px; background: white; }
+:where(.detail) button { margin-top: 14px; background: white; }
 mark { background: #fce59f; color: #3f3512; }
 .workbench:has(.queue, .question-index) { grid-template-columns: 252px minmax(0, 1fr) minmax(336px, 28%); }
 .panel.queue { padding: 22px; }

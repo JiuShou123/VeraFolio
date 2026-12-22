@@ -253,16 +253,20 @@ test('cancel a slow answer from the keyboard and revoke consent without losing l
   page,
   request,
   space,
-}) => {
+}, info) => {
   await request.post('/api/spaces/' + space + '/documents', {
     data: { name: '笔记', text: '循环队列\n空位判定需要核对约定。' },
   })
   await page.goto('/?space=' + space)
   const tutor = page.getByRole('region', { name: 'AI 辅导' })
   const input = tutor.getByLabel('向 AI 追问')
+  const send = tutor.getByRole('button', { name: /^(授权并发送|确认发送)$/ })
   await input.fill('空位判定')
   await input.press('Enter')
-  await tutor.getByRole('button', { name: '授权并发送' }).press('Enter')
+  await expect(send).toHaveText('授权并发送')
+  await expect(send).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(send).toHaveCSS('background-color', 'rgb(17, 99, 83)')
+  await send.press('Enter')
   await expect(tutor.getByRole('status')).toContainText('正在生成')
   const cancel = tutor.getByRole('button', { name: '取消生成' })
   await expect(cancel).toBeFocused()
@@ -272,7 +276,11 @@ test('cancel a slow answer from the keyboard and revoke consent without losing l
   await expect(input).toHaveValue('空位判定')
   await expect(tutor.getByRole('region', { name: 'AI 回答' })).toHaveCount(0)
   await input.press('Enter')
-  await expect(tutor.getByRole('button', { name: '确认发送' })).toBeVisible()
+  await expect(send).toHaveText('确认发送')
+  await expect(send).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(send).toHaveCSS('background-color', 'rgb(17, 99, 83)')
+  await send.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: info.outputPath('confirm-preview.png') })
   await page.getByRole('button', { name: '撤销外发授权' }).press('Enter')
   await expect(page.getByText('本空间尚未授权外发')).toBeVisible()
   await expect(tutor.getByRole('button', { name: '确认发送' })).toHaveCount(0)
