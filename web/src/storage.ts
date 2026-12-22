@@ -1,4 +1,4 @@
-import type { Space, Workbench } from './api'
+import type { Workbench } from './api'
 
 type LocalDraft = { space: Workbench; pending: boolean }
 
@@ -56,24 +56,30 @@ export async function saveConnection(address: string, token: string) {
   else location.replace('/')
 }
 
-export function localDraft(id: string, value?: LocalDraft | null) {
-  // Same-origin drafts from before connection settings were keyed by Space ID alone.
-  const key = server === webOrigin ? id : [server, id]
-  return transaction<LocalDraft>('drafts', value === undefined ? 'readonly' : 'readwrite', (store) => {
+function draft<T>(key: IDBValidKey, value?: T | null) {
+  return transaction<T>('drafts', value === undefined ? 'readonly' : 'readwrite', (store) => {
     if (value === undefined) return store.get(key)
     if (value === null) store.delete(key)
     else store.put(value, key)
   })
 }
 
-export function removeMissingDrafts(catalog: Space[]) {
-  const ids = new Set(catalog.map((space) => space.id))
+export function localDraft(id: string, value?: LocalDraft | null) {
+  // Same-origin drafts from before connection settings were keyed by Space ID alone.
+  return draft(server === webOrigin ? id : [server, id], value)
+}
+
+export function practiceSelection(id: string, batch: string, value?: string | null) {
+  return draft([server, id, batch], value)
+}
+
+export function removeDrafts(matches: (id: string) => boolean) {
   return transaction('drafts', 'readwrite', (store) => {
     const keys = store.getAllKeys()
     keys.onsuccess = () => {
       for (const key of keys.result) {
         const [owner, id] = Array.isArray(key) ? key : [webOrigin, key]
-        if (owner === server && !ids.has(String(id))) store.delete(key)
+        if (owner === server && matches(String(id))) store.delete(key)
       }
     }
   })
