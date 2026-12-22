@@ -17,7 +17,9 @@ async def test_doubts_survive_duplicate_requests_and_are_answered_only_after_gra
     url, quiz = quiz_round
     item = {"batch_token": quiz["draft"]["batch_token"], "question_id": "queue-length"}
     doubt = {**item, "doubt": "  怎样数过下标 0？ "}
-    for response in await asyncio.gather(client.patch(url, json=doubt), client.patch(url, json=doubt)):
+    for response in await asyncio.gather(
+        client.patch(url, json=doubt), client.patch(url, json=doubt)
+    ):
         assert response.status_code == 200
         assert response.json() == {**quiz, "doubts": {"queue-length": ["怎样数过下标 0？"]}}
     await client.patch(url, json={**item, "doubt": "答案是几？"})
@@ -63,7 +65,13 @@ async def test_only_the_explicitly_converted_question_loses_independence_even_af
         assert (await restarted.patch(url, json=command)).json() == {**aided, "draft": saved}
         batch = {**saved, "confirm_submission": True}
         result = (await restarted.post(url + "/submissions", json=batch)).json()
-        assert [a["solution_viewed"] for a in result["attempts"]] == [False, True, False, False, False]
+        assert [a["solution_viewed"] for a in result["attempts"]] == [
+            False,
+            True,
+            False,
+            False,
+            False,
+        ]
         assert result["summary"]["queue"] == ["循环队列判空"]
         assert result["summary"]["mastery"]["循环队列判空"] == "needs_verification"
         assert (await restarted.post(url + "/submissions", json=batch)).json() == result
@@ -87,7 +95,9 @@ async def test_a_convention_conflict_withholds_pending_assistance_but_keeps_the_
     logged = (await client.patch(url, json={**item, "doubt": "采用哪个约定？"})).json()
     assert logged["doubts"] == {"queue-full": ["采用哪个约定？"]}
     assert logged["assistance"] == {}
-    assert (await client.patch(url, json={**command, "question_id": "stack-order"})).status_code == 200
+    assert (
+        await client.patch(url, json={**command, "question_id": "stack-order"})
+    ).status_code == 200
 
 
 async def test_only_an_unsubmitted_unified_quiz_locks_follow_ups_across_modes(client, database_url):
