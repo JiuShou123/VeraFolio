@@ -204,8 +204,19 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
             ):
                 raise HTTPException(409, "请先使用已有练习题。")
             if question.topic not in state.review.suspended:
-                parent = next(q for q in QUESTIONS if q["topic"] == question.topic)
-                return jsonable_encoder(state.review.question(parent))
+                parent = next((q for q in QUESTIONS if q["topic"] == question.topic), None)
+                if parent:
+                    current = state.review.question(parent)
+                    source = current["citation"]
+                    if "document_id" in source:
+                        chapters = [chapter for unit in state.coverage.values() for chapter in unit]
+                        pages = await vault.readings(state.id, chapters, db)
+                        if not any(
+                            p.document_id == source["document_id"] and p.page == source["page"]
+                            for _, p in pages
+                        ):
+                            raise HTTPException(409, "所选约定不在学习范围内，请先调整范围。")
+                    return jsonable_encoder(current)
         if state.reading_only and state.cards and not state.sprint:
             card = state.cards[state.position]
             if card["topic"] == question.topic and not state.candidate_topics:

@@ -618,3 +618,15 @@ async def test_an_open_private_variant_cannot_be_graded_with_a_conflicting_defin
         assert restored["practice"] == card
         changed = (await client.patch(url, json={"active_convention": "next_slot"})).json()
         assert not changed["practice"]
+
+
+async def test_a_selected_convention_cannot_send_an_out_of_scope_textbook(database_url):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
+        url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        topic = "循环队列长度"
+        await exhaust_pool(client, url, topic)
+        for passage in ("别章\n私密定义 rear 指向队尾元素。", "栈与队列\nrear 指向下一写入位。"):
+            await client.post(url + "/documents", json={"name": "讲义", "text": passage})
+        await client.patch(url, json={"active_convention": "tail"})
+        preview = await client.post(url + "/tutor/preview", json={"topic": topic})
+        assert preview.status_code == 409 and "私密定义" not in preview.text
