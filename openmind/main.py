@@ -1,6 +1,7 @@
 from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import datetime
+from functools import partial
 from typing import Literal, NotRequired, TypedDict
 from uuid import UUID, uuid4
 
@@ -27,6 +28,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from .curated import (
     CARDS,
     DIAGRAM,
+    SAMPLE_CANDIDATES,
     SEED_COVERAGE,
     STEPS,
     TAIL_CARDS,
@@ -55,6 +57,7 @@ from .quiz import (
     Dispute,
     DraftSubmission,
     Review,
+    VariantQuestion,
     current_quiz,
     metadata,
     read_review,
@@ -64,6 +67,7 @@ from .quiz import (
     save_draft,
     submit_batch,
 )
+from .sandbox import DockerSandboxAdapter, VerificationSandbox
 from .vault import (
     ConventionConflict,
     HashFakeEmbedder,
@@ -171,10 +175,11 @@ class Workbench(SpaceSummary):
     sprint_started_at: datetime | None = None
     sprint_done: list[str] = []
     recommendations: list[SprintItem] = []
+    candidate_topics: list[str] = []
     conflict: ConventionConflict | None = None
 
 
-async def workbench(db, space, vault: KnowledgeVault) -> Workbench:
+async def load_workbench(db, space, vault: KnowledgeVault, candidates) -> Workbench:
     if space is None:
         raise HTTPException(404, "学习空间不存在")
     curated = space["id"] == CURATED_ID
@@ -224,7 +229,9 @@ async def workbench(db, space, vault: KnowledgeVault) -> Workbench:
         diagram=diagram,
         conflict=None if curated and quiz else conflict,
         **(
-            await current_practice(db, space["id"], assessment.get("result"), single, review)
+            await current_practice(
+                db, space["id"], assessment.get("result"), single, review, candidates
+            )
             if curated
             else {}
         ),
@@ -232,11 +239,25 @@ async def workbench(db, space, vault: KnowledgeVault) -> Workbench:
     )
 
 
-def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None = None) -> FastAPI:
+def create_app(
+    database_url: str,
+    *,
+    embedder: OpenAICompatibleEmbedder | None = None,
+    candidates: list[dict] | None = None,
+    sandbox: VerificationSandbox | None = None,
+    verification_timeout_ms: int = 5000,
+) -> FastAPI:
     engine = create_async_engine(
         make_url(database_url).set(drivername="postgresql+psycopg"), hide_parameters=True
     )
     vault = KnowledgeVault(engine, embedder or HashFakeEmbedder())
+    sandbox = sandbox or DockerSandboxAdapter()
+    verify_variant = partial(sandbox.verify_variant, timeout_ms=verification_timeout_ms)
+    if candidates is None:
+        candidates = [dict(q, space_id=CURATED_ID, sample=True) for q in SAMPLE_CANDIDATES]
+    workbench = partial(
+        load_workbench, vault=vault, candidates=[VariantQuestion(**q) for q in candidates]
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -288,7 +309,7 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
         validate_coverage(scope.coverage, scope.chapter)
         async with engine.begin() as db:
             query = insert(spaces).values(id=uuid4(), **scope.model_dump()).returning(spaces)
-            return await workbench(db, (await db.execute(query)).mappings().one(), vault)
+            return await workbench(db, (await db.execute(query)).mappings().one())
 
     @app.get("/api/spaces/{space_id}")
     async def read_space(space_id: UUID) -> Workbench:
@@ -296,7 +317,7 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
             space = (
                 (await db.execute(select(spaces).where(spaces.c.id == space_id))).mappings().first()
             )
-            return await workbench(db, space, vault)
+            return await workbench(db, space)
 
     async def current_step(space_id: UUID, position: int):
         state = await read_space(space_id)
@@ -339,7 +360,7 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
             space = (
                 (await db.execute(select(spaces).where(spaces.c.id == space_id))).mappings().first()
             )
-            state = await workbench(db, space, vault)
+            state = await workbench(db, space)
             return await preview_sprint(db, state, request)
 
     @app.patch("/api/spaces/{space_id}")
@@ -357,32 +378,32 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
         async with engine.begin() as db:
             current = select(spaces).where(spaces.c.id == space_id).with_for_update()
             space = (await db.execute(current)).mappings().first()
-            state = await workbench(db, space, vault)
+            state = await workbench(db, space)
             if isinstance(action, PracticeAction):
-                await practice(db, state, action)
-                return await workbench(db, space, vault)
+                await practice(db, state, action, verify_variant)
+                return await workbench(db, space)
             if state.reading_only and isinstance(action, ReadCard):
                 if action.position >= len(state.cards):
                     raise HTTPException(422, "当前范围没有这张资料卡")
                 data = await read_session(db, space_id, space_id)
                 data["topic"] = page_key(state.cards[action.position])
                 await save_session(db, space_id, data)
-                return await workbench(db, space, vault)
+                return await workbench(db, space)
             if isinstance(action, Dispute):
                 await record_dispute(db, state, action)
-                return await workbench(db, space, vault)
+                return await workbench(db, space)
             if state.sprint:
                 raise HTTPException(409, "请先退出冲刺，原进度会保留")
             if isinstance(action, ChooseConvention):
                 if state.draft:
                     raise HTTPException(409, "请先交卷或回到讲解核对约定")
                 await vault.choose_convention(space_id, action.active_convention, connection=db)
-                return await workbench(db, space, vault)
+                return await workbench(db, space)
             if isinstance(action, RestartBatch):
                 if not state.result or state.result.attempts[0].batch_token != action.restart_batch:
                     raise HTTPException(409, "只能重做已交卷的本次测验")
                 await restart_batch(db, space_id)
-                return await workbench(db, space, vault)
+                return await workbench(db, space)
             if isinstance(action, ConfigureScope):
                 validate_coverage(action.coverage, state.chapter)
                 changes = {"coverage": action.coverage}
@@ -398,7 +419,7 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
                 changes = {"walkthrough_confirmed": True}
             query = update(spaces).where(spaces.c.id == space_id).values(**changes)
             updated = (await db.execute(query.returning(spaces))).mappings().one()
-            state = await workbench(db, updated, vault)
+            state = await workbench(db, updated)
             if (
                 space_id == CURATED_ID
                 and state.study_mode == "practice_one_by_one"
@@ -414,8 +435,10 @@ def create_app(database_url: str, *, embedder: OpenAICompatibleEmbedder | None =
                     None,
                 )
                 if topic:
-                    await practice(db, state, OpenPractice(practice=topic, round_token=token))
-                    return await workbench(db, updated, vault)
+                    await practice(
+                        db, state, OpenPractice(practice=topic, round_token=token), verify_variant
+                    )
+                    return await workbench(db, updated)
             return state
 
     register_materials(app, vault, read_space)

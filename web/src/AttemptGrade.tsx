@@ -27,6 +27,14 @@ export function AttemptGrade({
 }) {
   const { batch_token, question_id, choice, correct } = attempt
   const option = (key: string) => key + ' · ' + options['ABCD'.indexOf(key)]
+  if (attempt.verification_status === 'unverified')
+    return (
+      <div className="detail wrap-anywhere">
+        <strong role="status">仅供练习，不计分</strong>
+        {choice && <p>你的选择 {option(choice)}</p>}
+        {grade && <p>参考答案 {option(grade.answer)}</p>}
+      </div>
+    )
   return (
     <div className="detail wrap-anywhere">
       <strong aria-live="polite">{grade ? outcome(attempt, grade) : paused + '，暂停计分'}</strong>

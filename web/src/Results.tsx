@@ -5,7 +5,7 @@ import { Conventions } from './Conventions'
 import { localDraft } from './drafts'
 import { Queue, ReservedSlot } from './Queue'
 import { Reading } from './Reading'
-import { Practice } from './Practice'
+import { MissingVariant, Practice, variantLabel } from './Practice'
 
 const states: Record<string, string> = {
   unverified: '未验证',
@@ -117,9 +117,10 @@ export function Results({
           {prior.length > 0 && (
             <details>
               <summary>查看往期变式（{prior.length} 次）</summary>
-              {prior.map(({ attempt, prompt, options, feedback }) => (
+              {prior.map(({ attempt, prompt, options, feedback, ...origin }) => (
                 <section key={attempt.batch_token} role="group" aria-label="往期变式" className="review">
                   <h2>{attempt.topic}</h2>
+                  <p className="eyebrow">{variantLabel(origin, attempt.verification_status)}</p>
                   <p>{prompt}</p>
                   <p>提示 {attempt.hints_used} 次</p>
                   <AttemptGrade
@@ -130,6 +131,7 @@ export function Results({
                     pending={pending}
                     study={study}
                   />
+                  {feedback && !feedback.disputed && <p>{feedback.explanation}</p>}
                   {feedback && <Reading citation={feedback.citation} />}
                 </section>
               ))}
@@ -210,11 +212,12 @@ export function Results({
                   <details>
                     <summary>{mastered ? '展开两次独立正确记录' : '查看复测记录'}</summary>
                     <section aria-label={mastered ? '掌握证据' : '复测记录'}>
-                      {records.map(({ attempt: a, prompt, options, feedback }) => {
+                      {records.map(({ attempt: a, prompt, options, feedback, ...origin }) => {
                         const independent = evidence.some((e) => e.batch_token === a.batch_token)
                         if (mastered && !independent) return null
                         return (
                           <div className="mt-4" key={a.batch_token}>
+                            <p className="eyebrow">{variantLabel(origin, a.verification_status)}</p>
                             <p>{prompt}</p>
                             {independent && <strong>首次独立答对</strong>}
                             <p>提示 {a.hints_used} 次</p>
@@ -226,6 +229,8 @@ export function Results({
                               pending={pending}
                               study={study}
                             />
+                            {feedback && !feedback.disputed && <p>{feedback.explanation}</p>}
+                            {feedback && <Reading citation={feedback.citation} />}
                           </div>
                         )
                       })}
@@ -234,7 +239,7 @@ export function Results({
                 )}
                 {(queue.includes(topic) || (records.length > 0 && mastery[topic] === 'verified_once')) &&
                   (result.missing_topics.includes(topic) ? (
-                    <p>待补题 · 暂无未见过的已核验变式。</p>
+                    <MissingVariant topic={topic} space={space} pending={pending} study={study} />
                   ) : (
                     <button
                       className="primary"

@@ -1,16 +1,24 @@
 import asyncio
 import json
+from contextlib import asynccontextmanager
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from openmind.curated import QUESTIONS, VARIANTS
 from openmind.main import create_app
+from openmind.sandbox import LocalDeterministicSandboxAdapter
 
 
 @pytest.fixture
 async def client(database_url):
-    app = create_app(database_url)
+    async with workbench_client(database_url, sandbox=LocalDeterministicSandboxAdapter()) as http:
+        yield http
+
+
+@asynccontextmanager
+async def workbench_client(database_url, **options):
+    app = create_app(database_url, **options)
     async with (
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http,
@@ -851,6 +859,284 @@ async def test_unavailable_variants_remain_pending_and_supply_is_per_round(clien
     assert result["summary"]["retest"]["missing"] == 1
     assert result["summary"]["retest"]["not_started"] == 2
     assert result["summary"]["retest"]["total"] == 3
+
+
+async def exhaust_curated_round(client, topic, sheet):
+    url, token, _ = await graded_quiz(client, sheet)
+    for _ in range(3):
+        card = await start_practice(client, url, token, topic)
+        assert card["verification_status"] == "curated"
+        action = {"practice_token": card["batch_token"], "response": "?"}
+        assert (await client.patch(url, json=action)).status_code == 200
+    await client.patch(url, json={"restart_batch": token})
+    return await graded_quiz(client, sheet)
+
+
+async def test_unscripted_ai_variant_is_reference_only_even_after_refresh_and_submission(client):
+    topic = "共享栈"
+    url, token, before = await exhaust_curated_round(client, topic, "跳,跳,跳,?,跳")
+    assert before["summary"]["retest"]["missing"] == 1
+    card = await start_practice(client, url, token, topic)
+    assert card["verification_status"] == "unverified"
+    assert card["provenance"] == "ai_generated" and card["sample"]
+    assert "共享栈" in card["prompt"]
+    assert card["feedback"] is None and "answer" not in card
+    assert (await client.get(url)).json()["practice"] == card
+    action = {"practice_token": card["batch_token"], "response": "C"}
+    done = (await client.patch(url, json=action)).json()
+    assert (await client.patch(url, json=action)).json() == done
+    assert done["practice"]["attempt"]["correct"] is None
+    assert done["practice"]["feedback"]["answer"] == "C"
+    assert done["practice"]["feedback"]["correct"] is None
+    assert done["practice"]["feedback"]["citation"]["page"] == 4
+    assert done["result"]["summary"] == before["summary"]
+    assert done["result"]["missing_topics"] == [topic]
+    record = done["result"]["retests"][-1]
+    assert record["feedback"] == done["practice"]["feedback"]
+    assert record["prompt"] == card["prompt"]
+    assert record["provenance"] == "ai_generated" and record["sample"]
+    dispute = {"batch_token": card["batch_token"], "question_id": card["id"], "disputed": True}
+    assert (await client.patch(url, json=dispute)).status_code == 409
+    assert (
+        await client.patch(url, json={"practice": topic, "round_token": token})
+    ).status_code == 409
+
+
+async def test_a_pending_candidate_is_resumable_but_never_new_again_next_round(client):
+    topic = "共享栈"
+    sheet = "跳,跳,跳,?,跳"
+    url, token, _ = await exhaust_curated_round(client, topic, sheet)
+    state = (await client.get(url)).json()
+    assert state["candidate_topics"] == [topic]
+    assert not state["recommendations"]
+    card = await start_practice(client, url, token, topic)
+    await client.patch(url, json={"practice_token": card["batch_token"], "hint": 1})
+    paused = (await client.patch(url, json={"pause_practice": card["batch_token"]})).json()
+    assert paused["candidate_topics"] == [topic] and not paused["practice"]
+    restored = await start_practice(client, url, token, topic)
+    assert restored["batch_token"] == card["batch_token"] and len(restored["hints"]) == 1
+    await client.patch(url, json={"restart_batch": token})
+    _, token, _ = await graded_quiz(client, sheet)
+    assert not (await client.get(url)).json()["candidate_topics"]
+    assert (
+        await client.patch(url, json={"practice": topic, "round_token": token})
+    ).status_code == 409
+
+
+async def test_paused_practice_reference_keeps_its_snapshot_if_generation_stops(
+    client, database_url
+):
+    topic = "共享栈"
+    url, token, _ = await exhaust_curated_round(client, topic, "跳,跳,跳,?,跳")
+    card = await start_practice(client, url, token, topic)
+    await client.patch(url, json={"pause_practice": card["batch_token"]})
+    async with workbench_client(database_url, candidates=[]) as http:
+        assert (await http.get(url)).json()["candidate_topics"] == [topic]
+        assert await start_practice(http, url, token, topic) == card
+        reveal = {"practice_token": card["batch_token"], "reveal": True}
+        done = (await http.patch(url, json=reveal)).json()
+        assert done["practice"]["feedback"]["answer"] == "C" and not done["candidate_topics"]
+
+
+async def test_a_verified_candidate_is_supplied_once_and_can_earn_first_retest_evidence(client):
+    topic = "栈的先进后出"
+    url, token, _ = await exhaust_curated_round(client, topic, "?,跳,跳,跳,跳")
+    start = {"practice": topic, "round_token": token}
+    first, retry = await asyncio.gather(*(client.patch(url, json=start) for _ in range(2)))
+    assert first.status_code == retry.status_code == 200
+    assert first.json() == retry.json()
+    opened = first.json()
+    card = opened["practice"]
+    assert card["verification_status"] == "rule_verified"
+    assert card["provenance"] == "ai_generated" and card["sample"]
+    assert "script" not in str(opened) and "answer" not in card and "explanation" not in card
+    assert not opened["candidate_topics"] and not opened["result"]["missing_topics"]
+    assert opened["result"]["summary"]["retest"]["not_started"] == 1
+    assert (await client.get(url)).json() == opened
+    answer = {"practice_token": card["batch_token"], "response": "B"}
+    done = (await client.patch(url, json=answer)).json()
+    assert done["practice"]["feedback"]["correct"]
+    assert done["practice"]["feedback"]["citation"]["page"] == 1
+    assert done["result"]["summary"]["evidence"][topic] == [done["practice"]["attempt"]]
+    assert done["result"]["summary"]["retest"]["passed"] == 1
+    assert done["result"]["summary"]["mastery"][topic] == "verified_once"
+    assert done["result"]["retests"][-1]["prompt"] == card["prompt"]
+    assert done["result"]["missing_topics"] == [topic]
+    assert (await client.patch(url, json=start)).status_code == 409
+
+
+async def test_individual_practice_can_finish_a_candidate_without_touching_the_batch(client):
+    topic = "共享栈"
+    url, quiz = await open_quiz(client)
+    state = (await client.patch(url, json={"study_mode": "practice_one_by_one"})).json()
+    token = state["practice"]["round_token"]
+    for _ in range(3):
+        card = await start_practice(client, url, token, topic)
+        action = {"practice_token": card["batch_token"], "response": "?"}
+        state = (await client.patch(url, json=action)).json()
+    assert topic in state["candidate_topics"]
+    reference = await start_practice(client, url, token, topic)
+    assert reference["verification_status"] == "unverified"
+    action = {"practice_token": reference["batch_token"], "response": "A"}
+    done = (await client.patch(url, json=action)).json()
+    assert done["practice"]["feedback"]["correct"] is None
+    assert not done["candidate_topics"] and done["result"] is None
+    direct = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    assert direct["draft"] == quiz["draft"]
+
+
+async def test_ai_variant_needs_its_parent_convention_for_grading_and_replay(client, database_url):
+    topic = "循环队列长度"
+    url, token, _ = await exhaust_curated_round(client, topic, "跳,跳,跳,跳,?")
+    candidate = {
+        "space_id": url.split("/")[-1],
+        "topic": topic,
+        "parent_id": "queue-length",
+        "prompt": "数组长 13，front 为 10，rear 为 2 指向下一写入位。队内有几个元素？",
+        "options": ["4", "5", "6", "7"],
+        "answer": "B",
+        "script": "print((2-10+13)%13)",
+        "hints": ["看下标回绕。", "从 10 到 0 前进了 3 格。"],
+        "explanation": "10、11、12、0、1 共五项。",
+    }
+    async with workbench_client(
+        database_url, candidates=[candidate], sandbox=LocalDeterministicSandboxAdapter()
+    ) as http:
+        card = await start_practice(http, url, token, topic)
+        action = {"practice_token": card["batch_token"], "response": "B"}
+        await http.patch(url, json={"study_mode": "learn_then_test"})
+        source = await import_conflict(http, url)
+        suspended = (await http.patch(url, json={"study_mode": "direct_test"})).json()
+        assert (
+            suspended["practice"] is None and suspended["result"]["summary"]["retest"]["total"] == 0
+        )
+        assert (await http.patch(url, json=action)).status_code == 409
+        tail = (await http.patch(url, json={"active_convention": "tail"})).json()
+        assert tail["practice"] is None and tail["result"]["missing_topics"] == [topic]
+        assert not tail["candidate_topics"]
+        assert (
+            await http.patch(url, json={"practice": topic, "round_token": token})
+        ).status_code == 409
+        resumed = (await http.patch(url, json={"active_convention": "next_slot"})).json()
+        assert resumed["practice"] == card
+        done = (await http.patch(url, json=action)).json()
+        assert done["result"]["summary"]["retest"]["passed"] == 1
+        switched = (await http.patch(url, json={"active_convention": "tail"})).json()
+        record = switched["result"]["retests"][-1]
+        assert record["feedback"] is None and record["prompt"] == candidate["prompt"]
+        assert (
+            switched["practice"] is None and topic not in switched["result"]["summary"]["evidence"]
+        )
+        await http.delete(f"{url}/documents/{source}")
+        restored = (await http.get(url)).json()
+        assert restored["practice"] == done["practice"]
+        assert "P0" not in str(restored)
+
+
+async def test_only_distinct_server_candidates_with_a_local_parent_are_offered(
+    client, database_url
+):
+    topic = "共享栈"
+    url, token, _ = await exhaust_curated_round(client, topic, "跳,跳,跳,?,跳")
+    other = (await client.post("/api/spaces", json={"subject": "另一科", "chapter": topic})).json()
+    original = (await client.get(url)).json()
+    parent = original["questions"][3]
+    variant = original["result"]["retests"][-1]
+    proposal = {
+        "space_id": original["id"],
+        "topic": topic,
+        "parent_id": parent["id"],
+        "prompt": "共享栈数组有 16 格，左右栈分别占 5 格和 4 格，还剩几格？",
+        "options": ["6", "7", "8", "9"],
+        "answer": "B",
+        "hints": ["先合计已用空间。", "左右共用 9 格。"],
+        "explanation": "16 − 9 = 7。",
+    }
+    shuffled = [
+        dict(
+            proposal,
+            prompt="  " + q["prompt"].replace("，", ", ").replace("。", ".") + " ",
+            options=q["options"][::-1],
+        )
+        for q in (parent, variant)
+    ]
+    proposals = [
+        dict(proposal, space_id=other["id"], prompt="另一科的候选"),
+        dict(proposal, parent_id="stack-order", prompt="另一考点的候选"),
+        *shuffled,
+        dict(proposal, options=["6", "7", "7", "9"], prompt="两个相同选项", script="print(6 + 1)"),
+        proposal,
+        dict(proposal, options=["8", "6", "7", "9"], answer="C"),
+    ]
+    async with workbench_client(database_url, candidates=proposals) as http:
+        action = {"practice": topic, "round_token": token}
+        assert (await http.patch(url, json={**action, "script": "print(3 + 4)"})).status_code == 422
+        card = await start_practice(http, url, token, topic)
+        assert card["prompt"] == proposal["prompt"] and not card["sample"]
+        await http.patch(url, json={"practice_token": card["batch_token"], "reveal": True})
+        assert (await http.patch(url, json=action)).status_code == 409
+        assert (await http.delete(url)).status_code == 204
+        assert (await http.patch(url, json=action)).status_code == 404
+        other_space = (await http.get("/api/spaces/" + other["id"])).json()
+        assert not other_space["candidate_topics"] and not other_space["practice"]
+
+
+@pytest.mark.parametrize(
+    "script, budget",
+    [
+        ("print(6 + 1)", 1),
+        ("print(6 + 2)", 5000),
+        ("print(6 // 0)", 5000),
+        ("print(7)", 5000),
+        ("import socket\nprint(6 + 1)", 5000),
+        ("open('file')\nprint(6 + 1)", 5000),
+        ("print(6 + 1)\x00", 5000),
+        ("print(6 + 1)" + " " * 512, 5000),
+    ],
+)
+async def test_script_failures_never_replace_the_first_verified_retest(
+    client, database_url, script, budget
+):
+    topic = "共享栈"
+    url, token, before = await exhaust_curated_round(client, topic, "跳,跳,跳,?,跳")
+    candidate = {
+        "space_id": url.split("/")[-1],
+        "topic": topic,
+        "parent_id": "shared-stack",
+        "prompt": "共享栈总容量 16，左栈占 5 格，右栈占 4 格，还剩几格？",
+        "options": ["6", "7", "8", "9"],
+        "answer": "B",
+        "hints": ["先算已用空间。", "两栈共占 9 格。"],
+        "explanation": "16 − 9 = 7。",
+        "script": script,
+    }
+    options = {"candidates": [candidate], "verification_timeout_ms": budget}
+    if budget != 1:
+        options["sandbox"] = LocalDeterministicSandboxAdapter()
+    async with workbench_client(database_url, **options) as http:
+        card = await start_practice(http, url, token, topic)
+        assert card["verification_status"] == "unverified"
+        assert "script" not in card and "answer" not in card
+        action = {"practice_token": card["batch_token"], "response": "B"}
+        practice = (await http.patch(url, json=action)).json()
+        assert practice["result"]["summary"] == before["summary"]
+        assert practice["practice"]["feedback"]["correct"] is None
+    fresh = dict(
+        candidate,
+        prompt="共享栈总容量 15，左栈和右栈各占 4 格，还剩几格？",
+        script="print(15 - 2 * 4)",
+        explanation="15 − 8 = 7。",
+        hints=["先计算两栈的总量。", "已占 8 格。"],
+    )
+    async with workbench_client(
+        database_url, candidates=[fresh], sandbox=LocalDeterministicSandboxAdapter()
+    ) as http:
+        card = await start_practice(http, url, token, topic)
+        assert card["verification_status"] == "rule_verified"
+        action = {"practice_token": card["batch_token"], "response": "B"}
+        result = (await http.patch(url, json=action)).json()["result"]
+        assert result["summary"]["retest"]["passed"] == 1
+        assert [e["question_id"] for e in result["summary"]["evidence"][topic]] == [card["id"]]
 
 
 async def test_switching_topics_cannot_clear_a_hint_or_lose_a_pending_selection(client):

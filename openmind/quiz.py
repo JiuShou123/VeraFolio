@@ -1,11 +1,13 @@
+import re
+import unicodedata
 from dataclasses import dataclass, field
 from itertools import chain
-from typing import Literal
-from uuid import UUID, uuid4
+from typing import Annotated, Literal
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
-from pydantic import BaseModel, Field, StrictBool, TypeAdapter
+from pydantic import BaseModel, Field, StrictBool, StringConstraints, TypeAdapter
 from sqlalchemy import (
     Boolean,
     Column,
@@ -124,7 +126,66 @@ class Feedback(Grade):
     citation: Citation
 
 
-class Retest(BaseModel):
+class VariantOrigin(BaseModel):
+    provenance: Literal["curated", "ai_generated"] = "curated"
+    sample: bool = False
+
+
+Content = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=2048, pattern=r"^[^\x00]+$"),
+]
+
+
+class VariantQuestion(BaseModel, extra="forbid"):
+    space_id: UUID
+    parent_id: Content
+    topic: Content
+    prompt: Content
+    options: tuple[Content, Content, Content, Content]
+    answer: Literal["A", "B", "C", "D"]
+    hints: tuple[Content, Content]
+    explanation: Content
+    sample: bool = False
+    script: str | None = None
+
+
+def _stem(prompt):
+    return re.sub(r"[\s。.,?!、]+", "", unicodedata.normalize("NFKC", prompt).casefold())
+
+
+def candidate_variants(candidates, space_id, review, session):
+    for card in session["cards"].values():
+        if (
+            not card["attempt"]
+            and card.get("question", {}).get("verification_status") == "unverified"
+        ):
+            yield card["question"]
+    parents = {(q["id"], q["topic"]): q for q in QUESTIONS}
+    seen = {
+        (q["topic"], _stem(q[part]))
+        for q in chain(QUESTIONS, VARIANTS, review.snapshots.values())
+        for part in ("prompt", "submitted_prompt")
+        if part in q
+    }
+    for candidate in candidates:
+        parent = parents.get((candidate.parent_id, candidate.topic))
+        if not parent or candidate.space_id != space_id:
+            continue
+        stem = _stem(candidate.prompt)
+        if not stem or (candidate.topic, stem) in seen or len(set(candidate.options)) != 4:
+            continue
+        yield dict(
+            candidate.model_dump(mode="json", exclude={"space_id"}),
+            id="ai-" + uuid5(NAMESPACE_URL, stem).hex,
+            variant=True,
+            citation=parent["citation"],
+            verification_status="unverified",
+            provenance="ai_generated",
+        )
+
+
+class Retest(VariantOrigin):
     prompt: str
     options: list[str]
     attempt: Attempt
@@ -160,18 +221,26 @@ async def read_session(db, space_id, token):
     return {"round_token": str(token), "cards": {}, "topic": None, "seen": seen}
 
 
-def available_variants(history, session, *, sprint=False):
+def unseen_variants(questions, history, session, *, sprint=False):
     seen = {(a.topic, a.question_id) for a in history}
     seen.update(tuple(item) for item in session["seen"] if isinstance(item, list))
     other = session.get("cards" if sprint else "sprint_cards", {})
     seen.update((topic, card["id"]) for topic, card in other.items())
-    pool = {}
-    for q in VARIANTS:
-        if (
-            (q["topic"], q["id"]) not in seen
-            and q["id"] not in session["seen"]
-            and q["verification_status"] in ("curated", "rule_verified")
-        ):
+    for q in questions:
+        if (q["topic"], q["id"]) not in seen and q["id"] not in session["seen"]:
+            yield q
+
+
+def available_variants(history, session, review, *, sprint=False):
+    pool = {
+        topic: card["question"]
+        for topic, card in session.get("sprint_cards" if sprint else "cards", {}).items()
+        if not card["attempt"]
+        and card.get("question", {}).get("verification_status") == "rule_verified"
+        and review.matches_parent(card["question"])
+    }
+    for q in unseen_variants(VARIANTS, history, session, sprint=sprint):
+        if q["verification_status"] in ("curated", "rule_verified"):
             pool.setdefault(q["topic"], q)
     return pool
 
@@ -201,6 +270,7 @@ class Review:
     conflict: ConventionConflict | None
     current_round: UUID | None = None
     snapshots: dict[tuple[UUID, str], dict] = field(default_factory=dict)
+    candidates: dict[str, dict] = field(default_factory=dict)
     disputed: set[tuple[UUID, str]] = field(default_factory=set)
     corrections: dict[tuple[str, str, str, tuple[str, ...]], list[str]] = field(
         default_factory=dict
@@ -210,9 +280,18 @@ class Review:
     def suspended(self):
         return REAR_TOPICS if self.conflict and self.conflict.active is None else set()
 
+    def matches_parent(self, question):
+        if not question.get("parent_id"):
+            return True
+        identity = question["parent_id"], question["topic"]
+        return _convention(None, *identity) == _convention(self.conflict, *identity)
+
     def question(self, original):
         q = original.copy()
         q.setdefault("submitted_prompt", original["prompt"])
+        if not self.matches_parent(q):
+            q["answer"] = None
+            return q
         identity = q["id"], q["topic"]
         tail = TAIL_ANSWERS.get(identity)
         variant = TAIL_VARIANTS.get(identity)
@@ -245,7 +324,9 @@ class Review:
         return Feedback(
             **q,
             disputed=disputed,
-            correct=a.choice == q["answer"] if a.choice and not disputed else None,
+            correct=a.choice == q["answer"]
+            if a.choice and not disputed and a.verification_status != "unverified"
+            else None,
         )
 
 
@@ -312,7 +393,7 @@ async def record_dispute(db, state, action: Dispute):
 def batch_result(history: list[Attempt], row, review: Review, session) -> BatchResult | None:
     current = [a for a in history if a.batch_token == row.batch_token]
     if current:
-        available = available_variants(history, session)
+        available = available_variants(history, session, review)
         missing = [a.topic for a in current if a.topic not in available]
         suspended = review.suspended
         conflict = review.conflict
@@ -352,6 +433,8 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
             missing_topics=missing,
             retests=[
                 Retest(
+                    provenance=q.get("provenance", "curated"),
+                    sample=q.get("sample", False),
                     prompt=q["submitted_prompt"],
                     options=q["options"],
                     attempt=a,
