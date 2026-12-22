@@ -63,6 +63,7 @@ def main():
         if args.suite != "web":
             subprocess.run([sys.executable, "-m", "pytest", "-q"], check=True)
         if args.suite != "backend":
+            os.environ["OPENMIND_FAKE_LLM"] = "fail_once"
             with socket.socket() as api, socket.socket() as web:
                 api.bind(("127.0.0.1", 0))
                 web.bind(("127.0.0.1", 0))

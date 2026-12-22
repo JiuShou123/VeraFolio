@@ -1,9 +1,15 @@
+import asyncio
 import json
+import socket
+from contextlib import asynccontextmanager
+
+import uvicorn
 
 from conftest import workbench_client
 from httpx import AsyncClient, MockTransport, Response
 
-from openmind.tutor import DeterministicFakeLLM
+from openmind.main import create_app
+from openmind.tutor import DeterministicFakeLLM, OpenAICompatibleLLM
 
 
 async def test_interrupted_quiz_resumes_its_own_batch_once_after_restart(database_url):
@@ -92,8 +98,6 @@ async def test_interrupted_answer_retries_only_the_failed_step(database_url):
 
 
 async def test_only_the_previewed_passage_and_prompt_reach_the_model(database_url):
-    from openmind.tutor import OpenAICompatibleLLM
-
     outbound = []
 
     def provider(request):
@@ -114,3 +118,48 @@ async def test_only_the_previewed_passage_and_prompt_reach_the_model(database_ur
         assert payload["model"] == "study" and payload["stream"] is True
         assert "指数极限趋于零" in payload["messages"][-1]["content"]
         assert "附录私密" not in json.dumps(payload, ensure_ascii=False)
+
+
+@asynccontextmanager
+async def live_client(database_url, provider):
+    async with AsyncClient(
+        base_url="https://model.test/v1/", transport=MockTransport(provider)
+    ) as upstream:
+        app = create_app(database_url, llm=OpenAICompatibleLLM(upstream, "study"))
+        server = uvicorn.Server(uvicorn.Config(app, log_config=None, access_log=False))
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+            serving = asyncio.create_task(server.serve(sockets=[listener]))
+            try:
+                async with asyncio.timeout(5):
+                    while not server.started and not serving.done():
+                        await asyncio.sleep(0.02)
+                async with AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False) as client:
+                    yield client
+            finally:
+                server.should_exit = True
+                await serving
+
+
+async def test_slow_model_streams_progress_and_disconnect_closes_the_upstream(database_url):
+    cancelled = asyncio.Event()
+
+    async def provider(request):
+        try:
+            await asyncio.sleep(4)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        return Response(502)
+
+    async with live_client(database_url, provider) as client:
+        url, _ = await notes(client)
+        preview = await client.post(url + "/tutor/preview", json={"query": "指数极限"})
+        body = {"token": preview.json()["token"], "confirm": True}
+        async with client.stream("POST", url + "/tutor/stream", json=body) as response:
+            async with asyncio.timeout(2):
+                lines = response.aiter_lines()
+                assert await anext(lines) == "event: progress"
+                assert "正在生成" in json.loads((await anext(lines))[6:])["text"]
+        await asyncio.wait_for(cancelled.wait(), timeout=2)

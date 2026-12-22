@@ -1,8 +1,10 @@
+import asyncio
 import hashlib
 import json
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
+from anyio import CancelScope
 from fastapi import Depends, HTTPException, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.sse import EventSourceResponse, ServerSentEvent
@@ -30,10 +32,12 @@ requests = Table(
 @dataclass
 class DeterministicFakeLLM:
     fail_once: bool = False
+    delay: float = 0
     provider = "本机演示（不联网）"
     model = "openmind-test"
 
     async def stream(self, question, passages):
+        await asyncio.sleep(self.delay)
         yield "根据原文，"
         if self.fail_once:
             self.fail_once = False
@@ -160,15 +164,34 @@ def register_tutor(app, vault, spaces, workbench, llm):
                 raise HTTPException(409, "资料或服务已变化，请重新预览。")
             return question, passages
 
-    @app.post(prefix + "/stream", response_class=EventSourceResponse)
-    async def stream(space_id: UUID, authorized=Depends(authorize)):
+    async def produce(space_id, authorized, output):
         question, passages = authorized
         upstream = llm.stream(question, [p["passage"] for p in passages])
+        async with vault.engine.begin() as db:
+            async for chunk in generation(db, space_id, upstream):
+                output.put_nowait(chunk)
+
+    @app.post(prefix + "/stream", response_class=EventSourceResponse)
+    async def stream(space_id: UUID, authorized=Depends(authorize)):
+        output = asyncio.Queue()
+        task = asyncio.create_task(produce(space_id, authorized, output))
+        task.add_done_callback(lambda _: output.put_nowait(None))
         try:
-            async with vault.engine.begin() as db:
-                async for chunk in generation(db, space_id, upstream):
-                    yield ServerSentEvent(event="delta", data={"text": chunk})
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(output.get(), timeout=1)
+                except TimeoutError:
+                    yield ServerSentEvent(event="progress", data={"text": "正在生成，请稍候…"})
+                    continue
+                if chunk is None:
+                    await task
+                    break
+                yield ServerSentEvent(event="delta", data={"text": chunk})
         except HTTPError:
             yield ServerSentEvent(event="error", data={"text": "模型服务中断，请重试。"})
             return
-        yield ServerSentEvent(event="done", data={"kind": "answer", "citations": passages})
+        finally:
+            task.cancel()
+            with CancelScope(shield=True):
+                await asyncio.gather(task, return_exceptions=True)
+        yield ServerSentEvent(event="done", data={"kind": "answer", "citations": authorized[1]})
