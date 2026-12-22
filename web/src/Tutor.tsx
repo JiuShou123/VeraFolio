@@ -21,8 +21,10 @@ export function Consent({ space }: { space: Workbench }) {
   )
 }
 
-export function Tutor({ space }: { space: Workbench }) {
+export function Tutor({ space, doubt }: { space: Workbench; doubt?: string }) {
   const input = useRef<HTMLInputElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const refocus = () => (input.current ?? trigger.current)?.focus()
   const review = useRef<HTMLElement>(null)
   const client = useQueryClient()
   const [progress, setProgress] = useState('')
@@ -31,6 +33,7 @@ export function Tutor({ space }: { space: Workbench }) {
   useEffect(() => () => controller.current?.abort(), [])
   const generate = useMutation({
     networkMode: 'always',
+    gcTime: 0,
     mutationFn: (token: string) => {
       setProgress('正在连接模型…')
       setAnswer('')
@@ -45,6 +48,7 @@ export function Tutor({ space }: { space: Workbench }) {
   })
   const preview = useMutation({
     networkMode: 'always',
+    gcTime: 0,
     onMutate: () => generate.reset(),
     mutationFn: (query: string) =>
       request<TutorPreview>('/' + space.id + '/tutor/preview', 'POST', { query }),
@@ -66,22 +70,24 @@ export function Tutor({ space }: { space: Workbench }) {
         className="follow-up"
         onSubmit={(event) => {
           event.preventDefault()
-          preview.mutate(input.current!.value.trim())
+          preview.mutate(doubt ?? input.current!.value.trim())
         }}
       >
-        <label>
-          向 AI 追问
-          <input
-            ref={input}
-            required
-            maxLength={500}
-            pattern=".*\S.*"
-            placeholder="输入问题"
-            readOnly={pending}
-            onChange={() => preview.reset()}
-          />
-        </label>
-        <button disabled={pending}>预览外发</button>
+        {!doubt && (
+          <label>
+            向 AI 追问
+            <input
+              ref={input}
+              required
+              maxLength={500}
+              pattern=".*\S.*"
+              placeholder="输入问题"
+              readOnly={pending}
+              onChange={() => preview.reset()}
+            />
+          </label>
+        )}
+        <button disabled={pending} ref={trigger}>{doubt ? '预览这条追问' : '预览外发'}</button>
       </form>
       {preview.error && (
         <p role="alert">{preview.error instanceof TypeError ? '连接失败，请重新预览。' : preview.error.message}</p>
@@ -103,7 +109,7 @@ export function Tutor({ space }: { space: Workbench }) {
             <button
               onClick={() => {
                 preview.reset()
-                input.current?.focus()
+                refocus()
               }}
             >
               取消外发
@@ -125,7 +131,7 @@ export function Tutor({ space }: { space: Workbench }) {
                 autoFocus
                 onClick={() => {
                   controller.current?.abort()
-                  input.current?.focus()
+                  refocus()
                 }}
               >
                 取消生成
