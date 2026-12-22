@@ -274,7 +274,9 @@ def eligible_topics(state):
     return set(summary.queue) | {
         topic
         for topic, passed in summary.evidence.items()
-        if summary.mastery[topic] == "verified_once" and passed[-1].round_token == token
+        if topic not in summary.skipped
+        and summary.mastery[topic] == "verified_once"
+        and passed[-1].round_token == token
     }
 
 
@@ -345,13 +347,12 @@ async def practice(db, state, action, verify_variant):
     cards = data["sprint_cards" if data.get("sprint") else "cards"]
     if data.get("sprint"):
         eligible = {item["topic"] for item in data["sprint"]["covered"]} - set(data["sprint_done"])
-    elif state.result:
-        # Finishing a sprint can promote a topic while its original card is still open.
+    else:
+        # A sprint can change eligibility without closing the original card.
         eligible.update(
             topic
             for topic, saved in cards.items()
-            if not saved["attempt"]
-            and state.result.summary.mastery.get(topic) == "provisionally_mastered"
+            if not saved["attempt"] and state.review.matches_parent(saved.get("question", {}))
         )
     eligible -= state.review.suspended
     if isinstance(action, OpenPractice):

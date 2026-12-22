@@ -1847,6 +1847,29 @@ async def test_disputed_variant_can_be_withdrawn_and_corrected_after_a_new_round
     assert corrected["summary"]["retest"] == skipped["summary"]["retest"]
 
 
+async def test_skipping_in_a_sprint_does_not_strand_the_previous_unsubmitted_retest(client):
+    url, token, _ = await graded_quiz(client)
+    card = await start_practice(client, url, token)
+    selection = {"practice_token": card["batch_token"], "selection": "C"}
+    saved = (await client.patch(url, json=selection)).json()["practice"]
+    start = {"start_sprint": {"brief": True, "focus": card["topic"]}}
+    overlay = (await client.patch(url, json=start)).json()["practice"]
+    assert overlay["id"] != card["id"] and overlay["topic"] == card["topic"]
+    skip = {"practice_token": overlay["batch_token"], "response": "跳"}
+    assert (await client.patch(url, json=skip)).status_code == 200
+    restored = (await client.patch(url, json={"end_sprint": True})).json()
+    assert restored["practice"] == saved
+    assert card["topic"] not in restored["result"]["summary"]["queue"]
+    await client.patch(url, json={"pause_practice": card["batch_token"]})
+    assert await start_practice(client, url, token) == saved
+    answer = {"practice_token": card["batch_token"], "response": "C"}
+    assert (await client.patch(url, json=answer)).json()["practice"]["feedback"]["correct"]
+    again = {"practice": card["topic"], "round_token": token}
+    assert (await client.patch(url, json=again)).status_code == 409
+    deleted = await client.request("DELETE", url + "/history", json={"confirm": True})
+    assert deleted.status_code == 204
+
+
 async def test_restored_pending_variant_remains_editable_when_sprint_already_promoted_its_topic(
     client,
 ):
