@@ -37,6 +37,7 @@ from .curated import (
 )
 from .learning_ledger import Attempt, Replay, replay, submit
 from .vault import ConventionConflict
+from .workflow import checkpoint_quiz
 
 metadata = MetaData()
 drafts = Table(
@@ -483,6 +484,7 @@ async def submit_batch(
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
     if facts:
+        await checkpoint_quiz(db, space_id, batch.batch_token, confirm=True)
         snapshots = [
             dict(original, submitted_prompt=q["prompt"])
             for original, q in zip(row.questions, questions, strict=True)
@@ -578,6 +580,8 @@ async def current_quiz(db, space_id: UUID, review: Review):
         row = (await db.execute(query)).mappings().one()
     session = await read_session(db, space_id, row.batch_token)
     result = batch_result(await read_history(db, space_id), row, review, session)
+    if result is None:
+        await checkpoint_quiz(db, space_id, row.batch_token)
     return {
         "result": result,
         "doubts": _doubts(row.questions) if result is None else {},
