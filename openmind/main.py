@@ -53,7 +53,9 @@ from .practice import (
     save_session,
 )
 from .quiz import (
+    Assistance,
     BatchResult,
+    ConfirmAid,
     ConfirmBatch,
     Dispute,
     Doubt,
@@ -174,6 +176,7 @@ class Workbench(SpaceSummary):
     questions: list[Question] = []
     quiz_pending: bool
     doubts: dict[str, list[str]] = {}
+    assistance: dict[str, Assistance] = {}
     draft: DraftSubmission | None = None
     result: BatchResult | None = None
     practice: PracticeCard | None = None
@@ -394,6 +397,7 @@ def create_app(
         | ChooseConvention
         | PracticeAction
         | Doubt
+        | ConfirmAid
         | Dispute,
     ) -> Workbench:
         async with engine.begin() as db:
@@ -415,7 +419,7 @@ def create_app(
                 return await workbench(db, space)
             if state.sprint:
                 raise HTTPException(409, "请先退出冲刺，原进度会保留")
-            if isinstance(action, Doubt):
+            if isinstance(action, Doubt | ConfirmAid):
                 await quiz_help(db, state, action)
                 return await workbench(db, space)
             if isinstance(action, ChooseConvention):

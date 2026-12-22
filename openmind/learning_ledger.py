@@ -87,7 +87,9 @@ def submit(
             question["verification_status"],
             question.get("variant", False),
             hints_used=hints_used,
-            solution_viewed=solution_viewed or question["verification_status"] == "user_confirmed",
+            solution_viewed=solution_viewed
+            or question.get("solution_viewed", False)
+            or question["verification_status"] == "user_confirmed",
             round_token=round_token,
         )
         for question, a in zip(questions, answers, strict=True)
