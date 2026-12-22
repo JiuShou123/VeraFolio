@@ -1,4 +1,9 @@
+import json
+
 from conftest import workbench_client
+from httpx import AsyncClient, MockTransport, Response
+
+from openmind.tutor import DeterministicFakeLLM
 
 
 async def test_interrupted_quiz_resumes_its_own_batch_once_after_restart(database_url):
@@ -15,3 +20,97 @@ async def test_interrupted_quiz_resumes_its_own_batch_once_after_restart(databas
         assert len(result["attempts"]) == 5
         assert not (await client.get(url)).json()["quiz_pending"]
         assert (await client.post(url + "/submissions", json=batch)).json() == result
+
+
+async def notes(client, passage="指数极限趋于零"):
+    created = await client.post("/api/spaces", json={"subject": "数学", "chapter": "数列"})
+    url = "/api/spaces/" + created.json()["id"]
+    doc = await client.post(url + "/documents", json={"name": "讲义", "text": "数列\n" + passage})
+    return url, url + "/documents/" + doc.json()["id"]
+
+
+async def test_preview_only_includes_live_in_scope_passages_before_consent(database_url):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
+        await notes(client, "指数极限外部私密")
+        url, doc = await notes(client, "指数极限趋于零\n\n指数极限排除私密")
+        await client.patch(doc, json={"chapter": "数列", "topics": ["极限"], "excluded_pages": [2]})
+        for _ in range(5):
+            await client.post(url + "/documents", json={"name": "讲义", "text": "导数\n指数极限"})
+        preview = await client.post(url + "/tutor/preview", json={"query": "指数极限"})
+        assert preview.status_code == 200
+        assert preview.headers["cache-control"] == "no-store"
+        data = preview.json()
+        assert data["provider"] == "本机演示（不联网）"
+        assert data["model"] == "openmind-test"
+        assert not data["granted"]
+        assert [p["passage"] for p in data["passages"]] == ["指数极限趋于零"]
+        state = (await client.get(url)).json()
+        assert state["tutor_available"] and not state["outbound_consent"]
+
+
+def events(response):
+    return [
+        (lines[0][7:], json.loads(lines[1][6:]))
+        for frame in response.text.strip().split("\n\n")
+        if (lines := frame.splitlines()) and lines[0].startswith("event: ")
+    ]
+
+
+async def test_explicit_space_consent_streams_a_grounded_answer_and_can_be_revoked(database_url):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
+        url, _ = await notes(client)
+        other, _ = await notes(client)
+        preview = await client.post(url + "/tutor/preview", json={"query": "指数极限"})
+        token = preview.json()["token"]
+        stream = url + "/tutor/stream"
+        body = {"token": token, "confirm": True}
+        assert (await client.post(stream, json={**body, "confirm": False})).status_code == 403
+        assert (await client.post(other + "/tutor/stream", json=body)).status_code == 409
+        assert not (await client.get(url)).json()["outbound_consent"]
+        result = await client.post(stream, json=body)
+        assert result.headers["content-type"].startswith("text/event-stream")
+        frames = events(result)
+        assert "".join(d["text"] for e, d in frames if e == "delta") == "根据原文，指数极限趋于零"
+        assert frames[-1] == ("done", {"kind": "answer", "citations": preview.json()["passages"]})
+        assert (await client.get(url)).json()["outbound_consent"]
+        assert not (await client.get(other)).json()["outbound_consent"]
+        assert (await client.delete(url + "/tutor/consent")).status_code == 204
+        assert not (await client.get(url)).json()["outbound_consent"]
+        assert (await client.post(stream, json=body)).status_code == 409
+
+
+async def test_interrupted_answer_retries_only_the_failed_step(database_url):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM(fail_once=True)) as client:
+        url, _ = await notes(client)
+        preview = await client.post(url + "/tutor/preview", json={"query": "指数极限"})
+        body = {"token": preview.json()["token"], "confirm": True}
+        failed = events(await client.post(url + "/tutor/stream", json=body))
+        assert any(event == "delta" for event, _ in failed)
+        assert failed[-1] == ("error", {"text": "模型服务中断，请重试。"})
+        retried = events(await client.post(url + "/tutor/stream", json=body))
+        assert retried[-1][0] == "done"
+
+
+async def test_only_the_previewed_passage_and_prompt_reach_the_model(database_url):
+    from openmind.tutor import OpenAICompatibleLLM
+
+    outbound = []
+
+    def provider(request):
+        outbound.append(json.loads(request.content))
+        return Response(200, text='data: {"choices":[{"delta":{"content":"取极限"}}]}\n\ndata: [DONE]\n\n')
+
+    async with AsyncClient(
+        base_url="https://api.example.test/v1/", transport=MockTransport(provider)
+    ) as http, workbench_client(database_url, llm=OpenAICompatibleLLM(http, "study")) as client:
+        url, _ = await notes(client, "指数极限趋于零\n附录私密")
+        path = url + "/tutor"
+        preview = (await client.post(path + "/preview", json={"query": "指数极限"})).json()
+        assert not outbound and preview["provider"] == "https://api.example.test/v1/"
+        body = {"token": preview["token"], "confirm": True}
+        reply = await client.post(path + "/stream", json=body)
+        assert ("delta", {"text": "取极限"}) in events(reply)
+        payload, = outbound
+        assert payload["model"] == "study" and payload["stream"] is True
+        assert "指数极限趋于零" in payload["messages"][-1]["content"]
+        assert "附录私密" not in json.dumps(payload, ensure_ascii=False)

@@ -72,6 +72,7 @@ from .quiz import (
     submit_batch,
 )
 from .sandbox import DockerSandboxAdapter, VerificationSandbox
+from .tutor import consent_active, register_tutor
 from .vault import (
     ConventionConflict,
     HashFakeEmbedder,
@@ -162,6 +163,8 @@ class Question(TypedDict):
 
 
 class Workbench(SpaceSummary):
+    tutor_available: bool
+    outbound_consent: bool
     review: Review = Field(exclude=True)
     reading_only: bool
     study_mode: StudyMode
@@ -185,7 +188,7 @@ class Workbench(SpaceSummary):
     conflict: ConventionConflict | None = None
 
 
-async def load_workbench(db, space, vault: KnowledgeVault, candidates) -> Workbench:
+async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> Workbench:
     if space is None:
         raise HTTPException(404, "学习空间不存在")
     curated = space["id"] == CURATED_ID
@@ -239,6 +242,8 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates) -> Workbe
         diagram = TAIL_DIAGRAM if conflict and conflict.active == "tail" else DIAGRAM
     return Workbench(
         **space,
+        tutor_available=llm is not None,
+        outbound_consent=await consent_active(db, space["id"]),
         reading_only=not curated,
         available_chapters=available_chapters,
         review=review,
@@ -264,6 +269,7 @@ def create_app(
     candidates: list[dict] | None = None,
     sandbox: VerificationSandbox | None = None,
     verification_timeout_ms: int = 5000,
+    llm=None,
 ) -> FastAPI:
     engine = create_async_engine(
         make_url(database_url).set(drivername="postgresql+psycopg"), hide_parameters=True
@@ -274,7 +280,7 @@ def create_app(
     if candidates is None:
         candidates = [dict(q, space_id=CURATED_ID, sample=True) for q in SAMPLE_CANDIDATES]
     workbench = partial(
-        load_workbench, vault=vault, candidates=[VariantQuestion(**q) for q in candidates]
+        load_workbench, vault=vault, candidates=[VariantQuestion(**q) for q in candidates], llm=llm
     )
 
     @asynccontextmanager
@@ -466,4 +472,5 @@ def create_app(
             return state
 
     register_materials(app, vault, read_space)
+    register_tutor(app, vault, spaces, workbench, llm)
     return app
