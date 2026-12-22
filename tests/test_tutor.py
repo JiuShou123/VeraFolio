@@ -537,6 +537,54 @@ async def test_structured_generation_sends_only_approved_fields_and_checks_the_k
         assert not (await client.get(url)).json()["personal_history"]
 
 
+async def test_confirmed_import_can_be_retested_by_a_verified_variant_of_its_edited_topic(
+    database_url,
+):
+    proposal = {
+        "prompt": "首项为 8，公差为 3，第二项是多少？",
+        "options": ["4", "11", "7", "13"],
+        "answer": "B",
+        "hints": ["先看公差。", "第二项是首项加一次公差。"],
+        "explanation": "8 + 3 = 11。",
+        "script": "print(8 + 3)",
+    }
+    async with (
+        AsyncClient(
+            base_url="https://example.test/",
+            transport=MockTransport(lambda _: completion(json.dumps(proposal))),
+        ) as http,
+        workbench_client(
+            database_url,
+            llm=OpenAICompatibleLLM(http, "study"),
+            sandbox=LocalDeterministicSandboxAdapter(),
+        ) as client,
+    ):
+        url, path = await notes(client, "等差数列每一项都由前一项加上公差得到。")
+        topic = "等差数列通项"
+        scope = {"chapter": "数列", "topics": [topic], "excluded_pages": []}
+        await client.patch(path, json=scope)
+        item = {
+            "document_id": path.rsplit("/", 1)[1],
+            "page": 1,
+            "topic": topic,
+            "prompt": "首项为 1，公差为 1，第二项是 2。",
+            "options": ["√", "×"],
+            "answer": "√",
+            "confirm": True,
+        }
+        assert (await client.post(url + "/questions", json=item)).status_code == 201
+        quiz = (await client.patch(url, json={"confirm_walkthrough": True})).json()
+        batch = {**quiz["draft"], "sheet": "√", "confirm_submission": True}
+        assert (await client.post(url + "/submissions", json=batch)).status_code == 200
+        assert (await generate(client, url, topic))[-1][0] == "done"
+        card = (await client.get(url)).json()["practice"]
+        response = {"practice_token": card["batch_token"], "response": "B"}
+        result = (await client.patch(url, json=response)).json()["result"]
+        assert result["summary"]["mastery"] == {topic: "verified_once"}
+        assert result["summary"]["retest"]["passed"] == 1
+        assert result["retests"][0]["feedback"]["citation"]["document_id"] == item["document_id"]
+
+
 async def exhaust_pool(client, url, topic):
     quiz = (await client.patch(url, json={"study_mode": "direct_test"})).json()
     submission = {**quiz["draft"], "sheet": "A,B,D,C,D", "confirm_submission": True}

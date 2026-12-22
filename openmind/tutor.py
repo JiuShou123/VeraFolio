@@ -217,7 +217,8 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
                         chapters = [chapter for unit in state.coverage.values() for chapter in unit]
                         pages = await vault.readings(state.id, chapters, db)
                         if not any(
-                            p.document_id == source["document_id"] and p.page == source["page"]
+                            str(p.document_id) == str(source["document_id"])
+                            and p.page == source["page"]
                             for _, p, _ in pages
                         ):
                             raise HTTPException(409, "所选约定不在学习范围内，请先调整范围。")
