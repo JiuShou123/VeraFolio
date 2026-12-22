@@ -19,7 +19,7 @@ OpenMind 是一个学科无关的自适应学习工作台，面向个人讲义�
 | 资料导入、排除页与混合检索（工单 04） | 已合入 | 文本型 PDF/正文导入、无文本层扫描页识别与补录、排除页硬过滤、带页码 RRF 检索与空间级联删除 |
 | 教材约定冲突与题目异议（工单 05） | 已合入 | 同一空间内的 `rear` 定义冲突时暂停相关题目计分，对照两处原文选定约定后重算。可提出或撤回异议、更正答案并保留原始作答 |
 | 离线补弱变式与 10 分钟冲刺（工单 03） | 已合入 | 两步提示与原文查证、首次复测区分独立通过与辅助完成、缺题提示、冲刺覆盖预览与草稿恢复 |
-| 无网 Docker 验算沙箱（工单 06） | 待开发 | Python/`SymPy` 受限容器确定性验算 AI 变式题 |
+| 无网 Docker 验算沙箱（工单 06） | 已实现 | 题池耗尽后按需核验 AI 变式，已核验题可计分，待核验题仅供练习 |
 | LangGraph 流式编排与评测集（工单 07） | 待开发 | Postgres Checkpointer 流式会话、空间级外发隐私授权（`OutboundConsent`）与自动化黄金评测套件 |
 | Tauri v2 跨端封装（工单 08） | 待开发 | Windows 与 Android 打包配置、后端地址配置与双视口全链路验收 |
 
@@ -41,9 +41,27 @@ $env:PLAYWRIGHT_CHANNEL = 'chrome'
 uv run --locked scripts/check.py
 ```
 
-每次运行会启动独立的 `pgvector/pgvector:pg17` 容器，随机分配数据库、API 与 Web 端口，退出时自动移除容器，支持多工作树并行测试。后端 HTTP 与 SSE 用例使用独立临时库；前端依次执行 TypeScript 检查、Vite 构建与 Playwright 验证（覆盖 `1440 × 900` 与 `360 × 800`）。布局截图保存在 `web/test-results/`。
+每次运行会构建 `openmind-verifier:1`，在后端测试中启用本地和 Docker 两套核验器，并启动独立的 `pgvector/pgvector:pg17` 容器。数据库、API 与 Web 使用随机端口，退出时自动移除容器。后端 HTTP 与 SSE 用例使用独立临时库。前端依次执行 TypeScript 检查、Vite 构建与 Playwright 验证（覆盖 `1440 × 900` 与 `360 × 800`）。布局截图保存在 `web/test-results/`。
 
 单独验证后端或前端时，在命令末尾追加 `backend` 或 `web`。测试脚本自动注入 `OPENMIND_TEST_DATABASE_URL`，不依赖本地开发库凭据。
+
+## AI 变式的核验与练习
+
+首次使用前在仓库根目录构建核验镜像。首次构建需取得 Python 基础镜像和锁定版本的依赖。已有镜像时，核验过程禁用网络，也不会自动拉取镜像。
+
+```powershell
+docker build -t openmind-verifier:1 verifier
+$env:OPENMIND_TEST_DOCKER = '1'
+uv run --locked pytest tests/test_sandbox.py -q
+```
+
+在 408 样例中点「直接测」，交卷 `?,跳,跳,?,跳`。对「栈的先进后出」和「共享栈」各做完三道自编变式，可连续选「不会」。回到逐题回顾，选择相应的「AI 变式」。栈的样例附有整数验算脚本，共享栈样例没有脚本。两道均为离线 AI 生成样例，不调用外部模型。重新作答原卷后再打开 AI 变式，能观察本轮首道已核验新题的供给和独立通过情况。
+
+服务端可用 `create_app(database_url, candidates=[...])` 提供同一空间的候选。每条记录带 `space_id`、`parent_id`、`topic`、`prompt`、四个不同的 `options`、`answer`（A–D）、两步 `hints`、`explanation` 和可选 `script`。示例见 `openmind/curated.py` 中的 `SAMPLE_CANDIDATES`。工作台按原题和主考点匹配引用，排除同题干和仅重排选项的重复题。原题约定不适用时暂停相关变式的判分。当前只有样例空间有可计分原题，个人资料空间仍用于阅读和查证。学生端只提交考点和本轮标识，不能上传脚本或声明核验状态。
+
+核验器按受限语法解析计算，并与答案字母所指向的选项文本逐字比较。支持不超过 512 个 ASCII 字符的单条 `print(12 - 4)` 一类整数算式，允许负号、括号、`+`、`-`、`*`、`//`、`%`。也可用 `from sympy import sqrt` 后另起一行写 `print(sqrt(81))`，根号内须为完全平方数。直接打印常量、额外语句、文件和网络操作不会通过。核验只证明计算值与选项一致，无法判断自然语言题意与算式是否相符，故候选应来自可信模板。
+
+生产使用 Docker 的非特权用户、只读根文件系统、0.5 CPU、128 MiB 内存和最多 32 个进程，验算时限最长 5 秒。`LocalDeterministicSandboxAdapter` 只供快速测试。镜像或 Docker 不可用、缺少脚本、语法不支持、答案不符、计算失败或超时，均保留为「待核验 · 仅供练习」。提交后可看参考答案和出处，不计成绩、掌握证据或复测供给。没有候选时仍显示「待补题」。
 
 ## 本地开发
 

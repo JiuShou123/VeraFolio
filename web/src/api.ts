@@ -24,6 +24,7 @@ export type Question = { id: string; prompt: string; options: string[] }
 export type DraftSubmission = { batch_token: string; sheet: string; revision: number }
 export type QueueDiagram = { path: number[]; rear: number; captions: string[]; notes: string[] }
 export type Attempt = {
+  verification_status: 'curated' | 'user_confirmed' | 'rule_verified' | 'unverified'
   batch_token: string
   round_token: string | null
   question_id: string
@@ -39,7 +40,9 @@ type Feedback = Grade & {
   citation: Citation
   diagram_type: 'circular_queue' | 'reserved_slot' | null
 }
-export type PracticeCard = Question & {
+export type VariantOrigin = { provenance: 'curated' | 'ai_generated'; sample: boolean }
+export type PracticeCard = Question & VariantOrigin & {
+  verification_status: Attempt['verification_status']
   topic: string
   round_token: string
   batch_token: string
@@ -57,7 +60,7 @@ export type Grade = {
 export type BatchResult = {
   attempts: Attempt[]
   missing_topics: string[]
-  retests: { prompt: string; options: string[]; attempt: Attempt; feedback: Feedback | null }[]
+  retests: (VariantOrigin & { prompt: string; options: string[]; attempt: Attempt; feedback: Feedback | null })[]
   feedback: (Feedback | null)[]
   previous: { attempt: Attempt; feedback: Grade | null; prompt: string; options: string[] }[]
   conflict: ConventionConflict | null
@@ -123,6 +126,7 @@ export type Workbench = Space & {
   result: BatchResult | null
   practice: PracticeCard | null
   recommendations: SprintItem[]
+  candidate_topics: string[]
   sprint: SprintOverlay | null
   sprint_started_at: string | null
   sprint_done: string[]

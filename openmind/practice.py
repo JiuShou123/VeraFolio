@@ -1,3 +1,4 @@
+import asyncio
 import re
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
@@ -58,7 +59,10 @@ async def preview_sprint(db, state, request):
         history = await read_history(db, state.id)
         token = state.review.current_round or state.id
         session = await read_session(db, state.id, token)
-        missing = estimates.keys() - available_variants(history, session, sprint=True).keys()
+        missing = (
+            estimates.keys()
+            - available_variants(history, session, state.review, sprint=True).keys()
+        )
         summary = (
             state.result.summary if state.result else practice_summary(history, token, state.review)
         )
@@ -174,7 +178,7 @@ class PracticeCard(VariantOrigin):
     verification_status: str
     batch_token: UUID
     sheet: str = ""
-    hints: list[str] = []
+    hints: list[str] = Field(default_factory=list)
     attempt: Attempt | None = None
     feedback: Feedback | None = None
 
@@ -207,18 +211,24 @@ async def current_practice(db, space_id, result, single, review, candidates):
         history = await read_history(db, space_id)
         summary = result.summary if result else practice_summary(history, token, review)
         sprint = bool(session.get("sprint"))
-        pool = available_variants(history, session, sprint=sprint)
+        pool = available_variants(history, session, review, sprint=sprint)
         plan = plan_sprint(ESTIMATES, summary, minutes=None, missing=ESTIMATES.keys() - pool.keys())
-        if not sprint and candidates:
-            proposals = candidate_variants(candidates, space_id, review)
+        if not sprint:
+            proposals = candidate_variants(candidates, space_id, review, session)
             for q in unseen_variants(proposals, history, session):
-                if q["topic"] not in pool and q["topic"] not in review.suspended | summary.skipped:
+                if (
+                    q["topic"] not in pool
+                    and q["topic"] not in review.suspended | summary.skipped
+                    and review.matches_parent(q)
+                ):
                     review.candidates.setdefault(q["topic"], q)
         saved = session["sprint_cards" if sprint else "cards"].get(session["topic"])
         return {
             "candidate_topics": list(review.candidates),
             "practice": PracticeCard.restore(saved, review, session["topic"])
-            if saved and session["topic"] not in review.suspended
+            if saved
+            and session["topic"] not in review.suspended
+            and review.matches_parent(saved.get("question", {}))
             else None,
             "recommendations": plan.covered,
             "sprint": session.get("sprint"),
@@ -233,7 +243,7 @@ async def save_session(db, space_id, data):
     await db.execute(query.on_conflict_do_update(index_elements=["space_id"], set_={"state": data}))
 
 
-async def practice(db, state, action):
+async def practice(db, state, action, verify_variant):
     if state.reading_only and not isinstance(action, (StartSprint, EndSprint)):
         raise HTTPException(409, "当前空间没有练习题")
     if not (
@@ -253,7 +263,7 @@ async def practice(db, state, action):
         }
     else:
         token = state.review.current_round or state.id
-        eligible = {item.topic for item in state.recommendations}
+        eligible = {item.topic for item in state.recommendations} | set(state.candidate_topics)
     card = state.practice
     data = await read_session(db, state.id, token)
     if isinstance(action, PausePractice):
@@ -313,18 +323,27 @@ async def practice(db, state, action):
             raise HTTPException(409, "该考点不在本轮补弱队列中")
         saved = cards.get(action.practice)
         if saved and not saved["attempt"]:
+            if not state.review.matches_parent(saved.get("question", {})):
+                raise HTTPException(409, "当前教材约定下待补题")
             data["topic"] = action.practice
             await save_session(db, state.id, data)
             return
         else:
             history = await read_history(db, state.id)
-            raw = available_variants(history, data, sprint=bool(data.get("sprint"))).get(
-                action.practice
-            )
+            raw = available_variants(
+                history, data, state.review, sprint=bool(data.get("sprint"))
+            ).get(action.practice)
             if raw is None:
                 raw = state.review.candidates.get(action.practice)
-            if raw is None:
-                raise HTTPException(409, "待补题")
+                if raw is None:
+                    raise HTTPException(409, "待补题")
+                expected = raw["options"]["ABCD".index(raw["answer"])]
+                raw["verification_status"] = await asyncio.to_thread(
+                    verify_variant, raw["script"], expected
+                )
+                # Rejected scripts can include data PostgreSQL JSONB cannot store.
+                if raw["verification_status"] == "unverified":
+                    raw.pop("script")
             card = PracticeCard(**{**raw, "hints": []}, batch_token=uuid4(), round_token=token)
     else:
         if not card or card.batch_token != action.practice_token:

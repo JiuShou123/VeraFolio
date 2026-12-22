@@ -349,15 +349,17 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
       )}
       {space.result && !space.sprint ? (
         <Results space={space} result={space.result} pending={isPending} study={mutate} />
-      ) : space.practice ? (
+      ) : space.practice || space.candidate_topics?.length ? (
         <>
-          <Practice
-            key={space.practice.batch_token}
-            card={space.practice}
-            space={space}
-            pending={isPending}
-            study={mutate}
-          />
+          {space.practice && (
+            <Practice
+              key={space.practice.batch_token}
+              card={space.practice}
+              space={space}
+              pending={isPending}
+              study={mutate}
+            />
+          )}
           <nav className="panel question-index" aria-label="单题练习">
             <h2>{space.sprint ? '冲刺队列' : '本章练习'}</h2>
             {(space.sprint?.covered ?? space.recommendations).map(({ topic, minutes, reason }) => (
@@ -366,12 +368,21 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
                 key={topic}
                 disabled={isPending || space.sprint_done.includes(topic)}
                 aria-label={'练习 · ' + topic}
-                onClick={() => mutate({ practice: topic, round_token: space.practice!.round_token })}
+                onClick={() => mutate({ practice: topic, round_token: space.practice?.round_token ?? space.id })}
               >
                 <span>
                   {topic} · {minutes} 分钟
                 </span>
                 <small>{space.sprint_done.includes(topic) ? '已记录' : reason}</small>
+              </button>
+            ))}
+            {space.candidate_topics.map((topic) => (
+              <button
+                key={topic}
+                disabled={isPending}
+                onClick={() => mutate({ practice: topic, round_token: space.id })}
+              >
+                AI 变式 · {topic}
               </button>
             ))}
             {space.sprint && (

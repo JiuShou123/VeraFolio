@@ -67,6 +67,7 @@ from .quiz import (
     save_draft,
     submit_batch,
 )
+from .sandbox import DockerSandboxAdapter, VerificationSandbox
 from .vault import (
     ConventionConflict,
     HashFakeEmbedder,
@@ -228,7 +229,9 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates) -> Workbe
         diagram=diagram,
         conflict=None if curated and quiz else conflict,
         **(
-            await current_practice(db, space["id"], assessment.get("result"), single, review, candidates)
+            await current_practice(
+                db, space["id"], assessment.get("result"), single, review, candidates
+            )
             if curated
             else {}
         ),
@@ -241,14 +244,20 @@ def create_app(
     *,
     embedder: OpenAICompatibleEmbedder | None = None,
     candidates: list[dict] | None = None,
+    sandbox: VerificationSandbox | None = None,
+    verification_timeout_ms: int = 5000,
 ) -> FastAPI:
     engine = create_async_engine(
         make_url(database_url).set(drivername="postgresql+psycopg"), hide_parameters=True
     )
     vault = KnowledgeVault(engine, embedder or HashFakeEmbedder())
+    sandbox = sandbox or DockerSandboxAdapter()
+    verify_variant = partial(sandbox.verify_variant, timeout_ms=verification_timeout_ms)
     if candidates is None:
         candidates = [dict(q, space_id=CURATED_ID, sample=True) for q in SAMPLE_CANDIDATES]
-    workbench = partial(load_workbench, vault=vault, candidates=[VariantQuestion(**q) for q in candidates])
+    workbench = partial(
+        load_workbench, vault=vault, candidates=[VariantQuestion(**q) for q in candidates]
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -371,7 +380,7 @@ def create_app(
             space = (await db.execute(current)).mappings().first()
             state = await workbench(db, space)
             if isinstance(action, PracticeAction):
-                await practice(db, state, action)
+                await practice(db, state, action, verify_variant)
                 return await workbench(db, space)
             if state.reading_only and isinstance(action, ReadCard):
                 if action.position >= len(state.cards):
@@ -426,7 +435,9 @@ def create_app(
                     None,
                 )
                 if topic:
-                    await practice(db, state, OpenPractice(practice=topic, round_token=token))
+                    await practice(
+                        db, state, OpenPractice(practice=topic, round_token=token), verify_variant
+                    )
                     return await workbench(db, updated)
             return state
 

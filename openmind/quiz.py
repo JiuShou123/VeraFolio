@@ -7,7 +7,7 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
-from pydantic import BaseModel, Field, StrictBool, TypeAdapter
+from pydantic import BaseModel, Field, StrictBool, StringConstraints, TypeAdapter
 from sqlalchemy import (
     Boolean,
     Column,
@@ -131,10 +131,13 @@ class VariantOrigin(BaseModel):
     sample: bool = False
 
 
-Content = Annotated[str, Field(min_length=1, max_length=2048, pattern=r"^[^\x00]+$")]
+Content = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=2048, pattern=r"^[^\x00]+$"),
+]
 
 
-class VariantQuestion(BaseModel, extra="forbid", str_strip_whitespace=True):
+class VariantQuestion(BaseModel, extra="forbid"):
     space_id: UUID
     parent_id: Content
     topic: Content
@@ -144,13 +147,20 @@ class VariantQuestion(BaseModel, extra="forbid", str_strip_whitespace=True):
     hints: tuple[Content, Content]
     explanation: Content
     sample: bool = False
+    script: str | None = None
 
 
 def _stem(prompt):
-    return re.sub(r"[\s。,?!、]+", "", unicodedata.normalize("NFKC", prompt).casefold())
+    return re.sub(r"[\s。.,?!、]+", "", unicodedata.normalize("NFKC", prompt).casefold())
 
 
-def candidate_variants(candidates, space_id, review):
+def candidate_variants(candidates, space_id, review, session):
+    for card in session["cards"].values():
+        if (
+            not card["attempt"]
+            and card.get("question", {}).get("verification_status") == "unverified"
+        ):
+            yield card["question"]
     parents = {(q["id"], q["topic"]): q for q in QUESTIONS}
     seen = {
         (q["topic"], _stem(q[part]))
@@ -163,7 +173,7 @@ def candidate_variants(candidates, space_id, review):
         if not parent or candidate.space_id != space_id:
             continue
         stem = _stem(candidate.prompt)
-        if not stem or (candidate.topic, stem) in seen:
+        if not stem or (candidate.topic, stem) in seen or len(set(candidate.options)) != 4:
             continue
         yield dict(
             candidate.model_dump(mode="json", exclude={"space_id"}),
@@ -221,8 +231,14 @@ def unseen_variants(questions, history, session, *, sprint=False):
             yield q
 
 
-def available_variants(history, session, *, sprint=False):
-    pool = {}
+def available_variants(history, session, review, *, sprint=False):
+    pool = {
+        topic: card["question"]
+        for topic, card in session.get("sprint_cards" if sprint else "cards", {}).items()
+        if not card["attempt"]
+        and card.get("question", {}).get("verification_status") == "rule_verified"
+        and review.matches_parent(card["question"])
+    }
     for q in unseen_variants(VARIANTS, history, session, sprint=sprint):
         if q["verification_status"] in ("curated", "rule_verified"):
             pool.setdefault(q["topic"], q)
@@ -264,9 +280,18 @@ class Review:
     def suspended(self):
         return REAR_TOPICS if self.conflict and self.conflict.active is None else set()
 
+    def matches_parent(self, question):
+        if not question.get("parent_id"):
+            return True
+        identity = question["parent_id"], question["topic"]
+        return _convention(None, *identity) == _convention(self.conflict, *identity)
+
     def question(self, original):
         q = original.copy()
         q.setdefault("submitted_prompt", original["prompt"])
+        if not self.matches_parent(q):
+            q["answer"] = None
+            return q
         identity = q["id"], q["topic"]
         tail = TAIL_ANSWERS.get(identity)
         variant = TAIL_VARIANTS.get(identity)
@@ -368,7 +393,7 @@ async def record_dispute(db, state, action: Dispute):
 def batch_result(history: list[Attempt], row, review: Review, session) -> BatchResult | None:
     current = [a for a in history if a.batch_token == row.batch_token]
     if current:
-        available = available_variants(history, session)
+        available = available_variants(history, session, review)
         missing = [a.topic for a in current if a.topic not in available]
         suspended = review.suspended
         conflict = review.conflict

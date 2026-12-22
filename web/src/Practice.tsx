@@ -1,19 +1,35 @@
 import { useEffect, useRef, useState } from 'react'
 import { AttemptGrade } from './AttemptGrade'
-import type { Action, Workbench, PracticeCard } from './api'
+import type { Action, Attempt, Workbench, PracticeCard, VariantOrigin } from './api'
 import { Reading } from './Reading'
 
-export function Practice({
-  card,
-  space,
-  study,
-  pending,
-}: {
-  card: PracticeCard
+export function variantLabel(origin: VariantOrigin, status: Attempt['verification_status']) {
+  if (origin.provenance === 'curated') return '自编变式 · 已核验'
+  const source = origin.sample ? 'AI 生成样例' : 'AI 生成变式'
+  return source + (status === 'rule_verified' ? ' · 规则已核验' : ' · 待核验 · 仅供练习')
+}
+
+type PracticeProps = {
   space: Workbench
   study: (action: Action) => void
   pending: boolean
-}) {
+}
+
+export function MissingVariant({ topic, space, pending, study }: PracticeProps & { topic: string }) {
+  const round = space.result?.attempts[0].batch_token
+  return (
+    <>
+      <p>待补题 · 暂无未见过的已核验变式。</p>
+      {round && space.candidate_topics?.includes(topic) && (
+        <button disabled={pending} onClick={() => study({ practice: topic, round_token: round })}>
+          AI 变式 · {topic}
+        </button>
+      )}
+    </>
+  )
+}
+
+export function Practice({ card, space, study, pending }: PracticeProps & { card: PracticeCard }) {
   const { batch_token: practice_token, topic, hints, attempt, feedback } = card
   const [sheet, setSheet] = useState(card.sheet)
   const article = useRef<HTMLElement>(null)
@@ -28,6 +44,7 @@ export function Practice({
   const { result } = space
   const state = result?.summary.mastery[topic]
   const mastered = state === 'provisionally_mastered'
+  const reference = card.verification_status === 'unverified'
   const available = space.recommendations.map((item) => item.topic)
   const remaining = space.sprint?.covered.filter((item) => !space.sprint_done.includes(item.topic))
   const next = remaining
@@ -39,7 +56,7 @@ export function Practice({
   const uncertain = sheet.length === 2 && sheet.endsWith('?')
   return (
     <section className="panel practice" aria-label="变式练习" ref={article} tabIndex={-1}>
-      <div className="eyebrow">自编变式 · 已核验</div>
+      <div className="eyebrow">{variantLabel(card, card.verification_status)}</div>
       <h1>{topic}</h1>
       {attempt && feedback ? (
         <>
@@ -52,7 +69,8 @@ export function Practice({
             pending={pending}
             study={study}
           />
-          {!feedback.disputed && (
+          {reference && <p>{feedback.explanation}</p>}
+          {!reference && !feedback.disputed && (
             <div role="status">
               <strong>
                 {attempt.solution_viewed
@@ -86,7 +104,7 @@ export function Practice({
             !mastered &&
             !skipped &&
             (!available.includes(topic) ? (
-              <p>待补题 · 暂无未见过的已核验变式。</p>
+              <MissingVariant topic={topic} space={space} pending={pending} study={study} />
             ) : (
               <button
                 className="primary"
@@ -149,7 +167,9 @@ export function Practice({
             </button>
           </div>
           <p className="text-sm text-[var(--muted)]">
-            看答案会结束这题。看提示或不确定时答对，需要换新题独立验证。
+            {reference
+              ? '本题不计分，不影响掌握状态。看答案会结束这题。'
+              : '看答案会结束这题。看提示或不确定时答对，需要换新题独立验证。'}
           </p>
           {hints.map((hint, i) => (
             <p key={hint} className="detail">

@@ -46,6 +46,7 @@ export function Quiz({ space, pending, back }: { space: Workbench; pending: bool
     },
     onSuccess: (result) => {
       client.setQueryData(['space', space.id], { ...space, draft: null, result })
+      if (result.missing_topics.length) void client.invalidateQueries({ queryKey: ['space', space.id] })
     },
   })
   useEffect(() => {

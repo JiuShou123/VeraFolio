@@ -1,0 +1,100 @@
+import { expect, test, type APIRequestContext } from '@playwright/test'
+
+async function exhausted(request: APIRequestContext, topic: string, sheet: string) {
+  const { id } = (await (await request.get('/api/spaces')).json())[0]
+  const url = '/api/spaces/' + id
+  const study = async (data: object) => (await request.patch(url, { data })).json()
+  let state = await study({ study_mode: 'direct_test' })
+  if (state.result) state = await study({ restart_batch: state.result.attempts[0].batch_token })
+  const data = { ...state.draft, sheet, confirm_submission: true }
+  let result = await (await request.post(url + '/submissions', { data })).json()
+  for (let i = 0; i < 3 && !result.missing_topics.includes(topic); i++) {
+    const { practice } = await study({ practice: topic, round_token: data.batch_token })
+    expect(practice.verification_status).toBe('curated')
+    result = (await study({ practice_token: practice.batch_token, response: '?' })).result
+  }
+}
+
+test('AI practice reference stays separate from grades on the card and in history', async ({
+  page, request,
+}, info) => {
+  const topic = '共享栈'
+  const sheet = '跳,跳,跳,?,跳'
+  await exhausted(request, topic, sheet)
+  await page.goto('/')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await expect(button('AI 变式 · 共享栈')).toBeVisible()
+  await button('重新作答').click()
+  await page.getByLabel('批量作答').fill(sheet)
+  await button('确认交卷').click()
+  const summary = page.getByRole('region', { name: '交卷摘要' })
+  await expect(summary).toContainText('复测题供给 0/1')
+  await expect(button('AI 变式 · 共享栈')).toBeVisible()
+  await button('AI 变式 · 共享栈').press('Enter')
+  const card = page.getByRole('region', { name: '变式练习' })
+  await expect(card).toContainText('AI 生成样例 · 待核验 · 仅供练习')
+  await expect(card).not.toContainText('标准答案')
+  await card.getByRole('radio', { name: 'C · 4' }).press('Space')
+  await expect(card).toContainText('已保存')
+  await page.reload()
+  await expect(card.getByRole('radio', { name: 'C · 4' })).toBeChecked()
+  await button('提交这题').press('Enter')
+  await expect(card).toContainText('参考答案 C · 4')
+  await page.reload()
+  await expect(card).toContainText('参考答案 C · 4')
+  await expect(card).not.toContainText(/答对|答错|通过|标准答案|提出异议/)
+  await expect(summary).toContainText('复测题供给 0/1')
+  await expect(summary).toContainText('独立通过 0/1')
+  await button('回到原文').press('Enter')
+  await expect(card.locator('mark')).toContainText('两栈顶下标相邻')
+  expect(await page.getByRole('main').evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await page.screenshot({ path: info.outputPath('practice-only.png') })
+  await button('回到逐题回顾').click()
+  await page.getByText('查看复测记录').click()
+  const history = page.getByRole('region', { name: '复测记录' })
+  await expect(history).toContainText('AI 生成样例 · 待核验 · 仅供练习')
+  await expect(history).toContainText('参考答案 C · 4')
+  await expect(history).not.toContainText(/答对|答错|通过|标准答案|提出异议/)
+  await button('重新作答').click()
+  await page.getByLabel('批量作答').fill('跳,跳,跳,跳,跳')
+  await button('确认交卷').click()
+  await page.getByText(/查看往期变式/).click()
+  const prior = page.getByRole('group', { name: '往期变式' }).filter({ hasText: '待核验 · 仅供练习' })
+  await expect(prior).toContainText('参考答案 C · 4')
+  await expect(prior).not.toContainText(/答对|答错|通过|标准答案|提出异议/)
+  await button('重新作答').click()
+  await button('回到讲解').click()
+})
+
+test('AI rule verification can earn independent evidence after the verified pool runs out', async ({
+  page, request,
+}, info) => {
+  const topic = '栈的先进后出'
+  await exhausted(request, topic, '?,跳,跳,跳,跳')
+  await page.goto('/')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('重新作答').click()
+  await expect(page.getByLabel('批量作答')).toBeVisible()
+  await button('练一题看一题').press('Enter')
+  await expect(button('AI 变式 · 栈的先进后出')).toBeVisible()
+  await button('AI 变式 · 栈的先进后出').press('Enter')
+  const card = page.getByRole('region', { name: '变式练习' })
+  await expect(card).toContainText('AI 生成样例 · 规则已核验', { timeout: 8000 })
+  await expect(card).not.toContainText(/标准答案|历年真题|print\(/)
+  await expect(card.locator('legend')).toBeInViewport({ ratio: 1 })
+  await card.getByRole('radio', { name: 'B · 8' }).check()
+  await expect(card).toContainText('已保存')
+  await button('提交这题').press('Enter')
+  await expect(card).toContainText('复测通过')
+  await expect(card).toContainText('标准答案 B · 8')
+  await expect(button('提出异议')).toBeVisible()
+  await page.screenshot({ path: info.outputPath('verified.png') })
+  await button('直接测').click()
+  await page.getByLabel('批量作答').fill('跳,跳,跳,跳,跳')
+  await button('确认交卷').click()
+  await page.getByText(/查看往期变式/).click()
+  const history = page.getByRole('group', { name: '往期变式' }).filter({ hasText: 'AI 生成样例 · 规则已核验' })
+  await expect(history).toContainText('标准答案 B · 8')
+  await button('重新作答').click()
+  await button('回到讲解').click()
+})
