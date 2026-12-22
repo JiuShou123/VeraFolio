@@ -14,9 +14,10 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { request, type Action, type Space, type Workbench } from './api'
+import { AccessDenied, request, type Action, type Space, type Workbench } from './api'
+import { Connection } from './Connection'
 import { Conventions } from './Conventions'
-import { localDraft, removeMissingDrafts } from './drafts'
+import { localDraft, practiceSelection, removeDrafts, server, storageUnavailable } from './storage'
 import { Materials, Remove } from './Materials'
 import { Reading } from './Reading'
 import { Quiz } from './Quiz'
@@ -237,7 +238,17 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
   const { position, cards, questions } = space
   const { mutate, isPending, error } = useMutation({
     networkMode: 'always',
-    mutationFn: (action: Action) => request<Workbench>('/' + space.id, 'PATCH', action),
+    mutationFn: async (action: Action) => {
+      if ('selection' in action) {
+        await practiceSelection(space.id, action.practice_token, action.selection).catch(() => {
+          throw new Error('本机存储不可用。请保留页面并重试。')
+        })
+      }
+      const updated = await request<Workbench>('/' + space.id, 'PATCH', action)
+      if ('practice_token' in action && !('hint' in action))
+        await practiceSelection(space.id, action.practice_token, null).catch(() => {})
+      return updated
+    },
     onSuccess: (updated) => client.setQueryData(['space', updated.id], updated),
     onError: (_, action) => {
       if ('start_sprint' in action) void client.invalidateQueries({ queryKey: ['space', space.id] })
@@ -249,6 +260,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
     <>
       <aside className="panel settings" aria-label="学习设置">
         <SpacePicker id={space.id} catalog={catalog} />
+        <Connection />
         {!space.sprint && (
           <ScopeEditor
             key={JSON.stringify(space.coverage)}
@@ -333,11 +345,17 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
         )}
         {(space.tutor_available || space.outbound_consent) && <Consent space={space} />}
         <Remove
+          type="学习记录"
+          name={space.subject + ' · ' + space.chapter}
+          path={'/' + space.id + '/history'}
+          onRemoved={() => client.invalidateQueries({ queryKey: ['space', space.id] })}
+        />
+        <Remove
           type="空间"
           name={space.subject + ' · ' + space.chapter}
           path={'/' + space.id}
           onRemoved={async () => {
-            await localDraft(space.id, null).catch(() => {})
+            await removeDrafts((id) => id === space.id).catch(() => {})
             window.location.replace('/')
           }}
         />
@@ -444,13 +462,17 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
                   </tbody>
                 </table>
               ) : (
-                card.formula && <div className="formula">{card.formula}</div>
+                card.formula && (
+                  <section className="formula" aria-label="公式" tabIndex={0}>
+                    {card.formula}
+                  </section>
+                )
               )}
               {card.citation && (
                 <Reading
                   key={card.topic + '-' + space.conflict?.active}
                   citation={card.citation}
-                  url={space.reading_only ? undefined : `/api/spaces/${space.id}/steps/${position}`}
+                  url={space.reading_only ? undefined : `/${space.id}/steps/${position}`}
                 />
               )}
               {space.quiz_pending && (
@@ -538,11 +560,32 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
 }
 
 function App() {
+  const [ready, setReady] = useState(!!server)
+  if (!ready)
+    return (
+      <main className="panel m-auto w-full max-w-lg">
+        <h1>连接 OpenMind</h1>
+        {storageUnavailable && <p role="alert">无法读取本机连接设置，请确认服务器地址后重试。</p>}
+        <Connection open onReady={() => setReady(true)} />
+      </main>
+    )
+  return (
+    <>
+      {storageUnavailable && (
+        <p className="bg-orange-50 p-2 text-sm wrap-anywhere">本次临时连接 {server}，请在离开前确认作答已保存。</p>
+      )}
+      <Workspace />
+    </>
+  )
+}
+
+function Workspace() {
   const catalog = useQuery({
     queryKey: ['spaces'],
     queryFn: async () => {
       const spaces = await request<Space[]>('')
-      await removeMissingDrafts(spaces).catch(() => {})
+      const ids = new Set(spaces.map(({ id }) => id))
+      await removeDrafts((id) => !ids.has(id)).catch(() => {})
       return spaces
     },
   })
@@ -558,7 +601,7 @@ function App() {
   const offline = useQuery({
     queryKey: ['offline', selected],
     gcTime: 0,
-    enabled: !!error && !study.data,
+    enabled: !!error && !(error instanceof AccessDenied) && !study.data,
     queryFn: async () =>
       (await localDraft(selected ?? '00000000-0000-4000-8000-000000000408'))?.space ?? null,
   })
@@ -569,12 +612,18 @@ function App() {
       <main className="panel m-auto w-full max-w-lg">
         <h1>新建学习空间</h1>
         <SpacePicker id="" catalog={[]} />
+        <Connection />
       </main>
     )
   if ((error && !space) || (catalog.data && !id))
     return (
-      <main className="panel m-auto">
-        <p role="alert">{error ? '无法打开学习空间，请检查连接后重试。' : '学习空间不存在'}</p>
+      <main className="panel m-auto w-full max-w-lg">
+        <p role="alert">
+          {error instanceof AccessDenied
+            ? error.message
+            : error ? '无法打开学习空间，请检查连接后重试。' : '学习空间不存在'}
+        </p>
+        <Connection open={!!error} />
         <a className="inline-block mt-4 underline" href="/">
           返回学习空间
         </a>

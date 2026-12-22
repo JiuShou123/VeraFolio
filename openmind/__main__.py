@@ -9,7 +9,12 @@ from .tutor import DeterministicFakeLLM, OpenAICompatibleLLM
 
 
 async def serve(llm=None):
-    app = create_app(os.environ["OPENMIND_DATABASE_URL"], llm=llm)
+    app = create_app(
+        os.environ["OPENMIND_DATABASE_URL"],
+        llm=llm,
+        access_token=os.getenv("ACCESS_TOKEN", ""),
+        web_origin=os.getenv("OPENMIND_WEB_ORIGIN", ""),
+    )
     server = uvicorn.Server(uvicorn.Config(app, port=int(os.getenv("OPENMIND_API_PORT", "8000"))))
     await server.serve()
 

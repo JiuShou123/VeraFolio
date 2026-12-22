@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import type { Action, BatchResult, Workbench } from './api'
 import { AttemptGrade } from './AttemptGrade'
 import { Conventions } from './Conventions'
-import { localDraft } from './drafts'
+import { localDraft } from './storage'
 import { Queue, ReservedSlot } from './Queue'
 import { Reading } from './Reading'
 import { MissingVariant, Practice, variantLabel } from './Practice'
@@ -114,6 +114,9 @@ export function Results({
             </button>
           </div>
           <h1>逐题回顾</h1>
+          {result.deleted_source_topics.map((topic) => (
+            <p className="badge" key={topic}>{topic} · 题源已删除</p>
+          ))}
           {result.conflict && <Conventions conflict={result.conflict} pending={pending} study={study} />}
           {prior.length > 0 && (
             <details>
@@ -147,6 +150,10 @@ export function Results({
             )
             const evidence = summary.evidence[topic] ?? []
             const mastered = mastery[topic] === 'provisionally_mastered'
+            const resume = space.pending_retests.includes(topic) && !queue.includes(topic)
+            const needsRetest = queue.includes(topic) || (
+              records.length > 0 && mastery[topic] === 'verified_once' && !summary.skipped.includes(topic)
+            )
             const previous = result.previous.filter(
               (p) => p.attempt.question_id === attempt.question_id && p.attempt.topic === attempt.topic,
             )
@@ -246,7 +253,11 @@ export function Results({
                     </section>
                   </details>
                 )}
-                {(queue.includes(topic) || (records.length > 0 && mastery[topic] === 'verified_once')) &&
+                {resume ? (
+                  <button disabled={pending} onClick={() => study({ practice: topic, round_token: round })}>
+                    继续作答 · {topic}
+                  </button>
+                ) : needsRetest &&
                   (result.missing_topics.includes(topic) ? (
                     <MissingVariant topic={topic} space={space} pending={pending} study={study} />
                   ) : (

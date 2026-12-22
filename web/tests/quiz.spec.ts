@@ -1,4 +1,39 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
+
+test('a server storage failure keeps the exact local sheet through refresh for one-click retry', async ({
+  page,
+  browser,
+}, info) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '直接测' }).click()
+  const sheet = page.getByLabel('批量作答')
+  const status = page.getByRole('status')
+  await page.route('**/draft', (route) => route.fulfill({ status: 503 }))
+  const answers = 'Ｂ？，,?,跳,A'
+  await sheet.fill(answers)
+  await expect(status).toContainText('尚未保存到服务器')
+  await expect(status).toContainText('本机')
+  await expect(sheet).toHaveValue(answers)
+  await page.reload()
+  await expect(sheet).toHaveValue(answers)
+  await expect(status).toContainText('尚未保存')
+  await expect(page.getByRole('region', { name: '交卷摘要' })).toHaveCount(0)
+  const retry = page.getByRole('button', { name: '重试保存' })
+  await retry.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: info.outputPath('retry-draft.png') })
+  await page.unroute('**/draft')
+  await retry.click()
+  await expect(status).toHaveText('已保存')
+  const other = await browser.newPage({ viewport: page.viewportSize()! })
+  try {
+    await other.goto(page.url())
+    await expect(other.getByLabel('批量作答')).toHaveValue(answers)
+  } finally {
+    await other.close()
+  }
+  await page.getByRole('button', { name: '回到讲解' }).click()
+  await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
+})
 
 test('a late save reply from a previous visit cannot replace newer unsynced answers', async ({
   page,
@@ -181,6 +216,9 @@ test('denied storage explains the failure, preserves edits and allows an explici
     })
   })
   await page.goto('/')
+  await expect(page.getByRole('alert')).toContainText('无法读取本机连接设置')
+  await page.getByRole('button', { name: '使用本站地址' }).click()
+  await page.getByRole('button', { name: '检查并连接' }).click()
   await page.getByRole('button', { name: '直接测' }).click()
   const input = page.getByRole('textbox', { name: '批量作答' })
   await input.fill('C,D,D')
@@ -563,6 +601,57 @@ test('T02 · only the confirmed item uses aided practice and the rest of the she
   await page.getByRole('button', { name: '重新作答' }).click()
   await expect(sheet).toHaveValue('')
   await expect(page.getByText(/标准答案/)).toHaveCount(0)
+  await page.getByRole('button', { name: '回到讲解' }).click()
+  await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
+})
+
+test('keyboard only · choose, mark confidence, confirm blanks and submit with text feedback', async ({
+  page,
+}, info) => {
+  const press = (key: string) => page.keyboard.press(key)
+  async function tabTo(target: Locator, key = 'Tab') {
+    await expect(target).toBeVisible()
+    for (let i = 0; i < 40; i++) {
+      if (await target.evaluate((node) => node === document.activeElement)) return
+      await press(key)
+    }
+    await expect(target).toBeFocused()
+  }
+  await page.goto('/')
+  await tabTo(page.getByRole('button', { name: '直接测' }))
+  await press('Enter')
+  const input = page.getByLabel('批量作答')
+  await tabTo(input)
+  await press('Control+A')
+  await press('Backspace')
+  const first = page.getByRole('link', { name: '第 1 题' })
+  await tabTo(first)
+  await press('Enter')
+  await press('Tab')
+  const group = page.getByRole('group', { name: /^1\./ })
+  await expect(group.getByRole('radio').first()).toBeFocused()
+  await press('Space')
+  await press('ArrowRight')
+  await expect(group.getByRole('radio').nth(1)).toBeChecked()
+  await press('Tab')
+  const unsure = group.getByRole('button', { name: '不确定' })
+  await expect(unsure).toBeFocused()
+  await press('Enter')
+  await expect(unsure).toHaveAttribute('aria-pressed', 'true')
+  await expect(group.getByText('已选 B 不确定')).toBeVisible()
+  await expect(first).toContainText('B 不确定')
+  await page.screenshot({ path: info.outputPath('keyboard-selection.png') })
+  await tabTo(page.getByLabel('确认留空'), 'Shift+Tab')
+  await press('Space')
+  await press('Tab')
+  await expect(page.getByRole('button', { name: '确认交卷' })).toBeFocused()
+  await press('Enter')
+  const summary = page.getByRole('region', { name: '交卷摘要' })
+  await expect(summary).toBeFocused()
+  await expect(summary).toContainText('有效选项 1 题')
+  await expect(summary).toContainText('未答 4')
+  await page.getByRole('button', { name: '重新作答' }).click()
+  await expect(input).toHaveValue('')
   await page.getByRole('button', { name: '回到讲解' }).click()
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })

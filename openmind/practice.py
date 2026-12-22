@@ -234,6 +234,13 @@ async def current_practice(db, space_id, result, single, review, candidates):
         saved = session["sprint_cards" if sprint else "cards"].get(session["topic"])
         return {
             "candidate_topics": list(review.candidates),
+            "pending_retests": [
+                topic
+                for topic, card in session["cards"].items()
+                if not card["attempt"]
+                and topic not in review.suspended
+                and review.matches_parent(card.get("question", {}))
+            ],
             "practice": PracticeCard.restore(saved, review, session["topic"])
             if saved
             and session["topic"] not in review.suspended
@@ -274,7 +281,9 @@ def eligible_topics(state):
     return set(summary.queue) | {
         topic
         for topic, passed in summary.evidence.items()
-        if summary.mastery[topic] == "verified_once" and passed[-1].round_token == token
+        if topic not in summary.skipped
+        and summary.mastery[topic] == "verified_once"
+        and passed[-1].round_token == token
     }
 
 
@@ -345,14 +354,9 @@ async def practice(db, state, action, verify_variant):
     cards = data["sprint_cards" if data.get("sprint") else "cards"]
     if data.get("sprint"):
         eligible = {item["topic"] for item in data["sprint"]["covered"]} - set(data["sprint_done"])
-    elif state.result:
-        # Finishing a sprint can promote a topic while its original card is still open.
-        eligible.update(
-            topic
-            for topic, saved in cards.items()
-            if not saved["attempt"]
-            and state.result.summary.mastery.get(topic) == "provisionally_mastered"
-        )
+    else:
+        # A sprint can change eligibility without closing the original card.
+        eligible.update(state.pending_retests)
     eligible -= state.review.suspended
     if isinstance(action, OpenPractice):
         if token != action.round_token:

@@ -52,8 +52,10 @@ async def test_invalid_space_never_changes_the_catalog(client, invalid):
 
 
 async def test_unknown_space_cannot_fall_back_to_408(client):
-    response = await client.get("/api/spaces/88888888-8888-4888-8888-888888888888")
-    assert response.status_code == 404
+    missing = "/api/spaces/88888888-8888-4888-8888-888888888888"
+    assert (await client.get(missing)).status_code == 404
+    removed = await client.request("DELETE", missing + "/history", json={"confirm": True})
+    assert removed.status_code == 404
 
 
 async def test_reading_position_follows_a_space_across_switches_and_restarts(client, database_url):
@@ -721,6 +723,75 @@ async def graded_quiz(client, sheet="A,B?,?,跳,D"):
     batch = {**quiz["draft"], "sheet": sheet, "confirm_submission": True}
     result = (await client.post(url + "/submissions", json=batch)).json()
     return url, batch["batch_token"], result
+
+
+async def test_delete_history_requires_confirmation_and_keeps_documents(client):
+    url, token, _ = await graded_quiz(client)
+    note = {"name": "讲义", "text": "栈与队列\n循环队列"}
+    document = (await client.post(url + "/documents", json=note)).json()
+    before = (await client.get(url)).json()
+    for body in ({}, {"confirm": False}, {"confirm": 1}):
+        denied = await client.request("DELETE", url + "/history", json=body)
+        assert denied.status_code == 422
+    assert (await client.get(url)).json() == before
+
+    removed = await client.request("DELETE", url + "/history", json={"confirm": True})
+    assert removed.status_code == 204
+    reset = (await client.get(url)).json()
+    assert reset["result"] is None and reset["draft"]["sheet"] == ""
+    assert reset["draft"]["batch_token"] != token
+    assert (await client.patch(url, json={"restart_batch": token})).status_code == 409
+    await client.patch(url, json={"study_mode": "learn_then_test"})
+    assert (await client.get(url + "/documents")).json() == [document]
+
+
+async def test_delete_history_preserves_a_hidden_draft_but_removes_finished_practice(client):
+    url, token, _ = await graded_quiz(client)
+    doubt = {"batch_token": token, "question_id": "stack-order", "disputed": True}
+    assert (await client.patch(url, json=doubt)).status_code == 200
+    quiz = (await client.patch(url, json={"restart_batch": token})).json()
+    edited = {**quiz["draft"], "sheet": "A,B?,?,跳,D"}
+    saved = (await client.put(url + "/draft", json=edited)).json()
+    mode = {"study_mode": "practice_one_by_one"}
+    practice = (await client.patch(url, json=mode)).json()["practice"]
+    answer = {"practice_token": practice["batch_token"], "response": "B"}
+    assert (await client.patch(url, json=answer)).json()["practice"]["attempt"]
+    cleared = await client.request("DELETE", url + "/history", json={"confirm": True})
+    assert cleared.status_code == 204
+    assert (await client.get(url)).json()["practice"] is None
+    restored = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    assert restored["draft"] == saved
+    batch = {**saved, "confirm_submission": True}
+    result = (await client.post(url + "/submissions", json=batch)).json()
+    assert result["previous"] == result["retests"] == []
+    assert (await client.patch(url, json=doubt)).status_code == 409
+
+
+async def test_delete_history_cannot_orphan_an_unfinished_retest(client):
+    url, token, _ = await graded_quiz(client)
+    start = {"practice": "循环队列长度", "round_token": token}
+    practice = (await client.patch(url, json=start)).json()["practice"]
+    selection = {"practice_token": practice["batch_token"], "selection": "C"}
+    before = (await client.patch(url, json=selection)).json()
+    denied = await client.request("DELETE", url + "/history", json={"confirm": True})
+    assert denied.status_code == 409 and "练习" in denied.json()["detail"]
+    assert (await client.get(url)).json() == before
+
+
+async def test_delete_history_waits_for_the_sprint_and_keeps_the_selected_card(client):
+    url, quiz = await open_quiz(client)
+    sprint = (await client.patch(url, json={"start_sprint": {"minutes": 10}})).json()
+    token = sprint["practice"]["batch_token"]
+    select = {"practice_token": token, "selection": "B"}
+    before = (await client.patch(url, json=select)).json()
+    denied = await client.request("DELETE", url + "/history", json={"confirm": True})
+    assert denied.status_code == 409 and "冲刺" in denied.json()["detail"]
+    assert (await client.get(url)).json() == before
+    assert (await client.patch(url, json={"end_sprint": True})).json()["draft"] == quiz["draft"]
+    deleted = await client.request("DELETE", url + "/history", json={"confirm": True})
+    assert deleted.status_code == 204
+    resumed = (await client.patch(url, json={"start_sprint": {"minutes": 10}})).json()
+    assert resumed["practice"] == before["practice"]
 
 
 async def test_remediation_opens_a_distinct_verified_question_only_after_submission(client):
@@ -1774,6 +1845,29 @@ async def test_disputed_variant_can_be_withdrawn_and_corrected_after_a_new_round
     assert not corrected["retests"][0]["feedback"]["correct"]
     assert corrected["summary"]["mastery"]["循环队列判空"] == "needs_remediation"
     assert corrected["summary"]["retest"] == skipped["summary"]["retest"]
+
+
+async def test_skipping_in_a_sprint_does_not_strand_the_previous_unsubmitted_retest(client):
+    url, token, _ = await graded_quiz(client)
+    card = await start_practice(client, url, token)
+    selection = {"practice_token": card["batch_token"], "selection": "C"}
+    saved = (await client.patch(url, json=selection)).json()["practice"]
+    start = {"start_sprint": {"brief": True, "focus": card["topic"]}}
+    overlay = (await client.patch(url, json=start)).json()["practice"]
+    assert overlay["id"] != card["id"] and overlay["topic"] == card["topic"]
+    skip = {"practice_token": overlay["batch_token"], "response": "跳"}
+    assert (await client.patch(url, json=skip)).status_code == 200
+    restored = (await client.patch(url, json={"end_sprint": True})).json()
+    assert restored["practice"] == saved
+    assert card["topic"] not in restored["result"]["summary"]["queue"]
+    await client.patch(url, json={"pause_practice": card["batch_token"]})
+    assert await start_practice(client, url, token) == saved
+    answer = {"practice_token": card["batch_token"], "response": "C"}
+    assert (await client.patch(url, json=answer)).json()["practice"]["feedback"]["correct"]
+    again = {"practice": card["topic"], "round_token": token}
+    assert (await client.patch(url, json=again)).status_code == 409
+    deleted = await client.request("DELETE", url + "/history", json={"confirm": True})
+    assert deleted.status_code == 204
 
 
 async def test_restored_pending_variant_remains_editable_when_sprint_already_promoted_its_topic(

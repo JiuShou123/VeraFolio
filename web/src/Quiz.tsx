@@ -9,7 +9,10 @@ import {
   type Question,
   type Workbench,
 } from './api'
-import { localDraft } from './drafts'
+import { localDraft } from './storage'
+
+const pendingSync = '尚未保存到服务器，本机已保留草稿。'
+const storageError = '尚未保存，本机存储不可用。请保留页面并重试。'
 
 function choices(question: Question) {
   return question.options.join('') === '√×' ? '√×' : 'ABCD'
@@ -173,13 +176,13 @@ export function Quiz({ space, pending, study }: QuizProps) {
         if (local?.pending && draft?.batch_token === saved.current.batch_token) {
           setConflict(draft.revision < saved.current.revision && saved.current.sheet !== draft.sheet)
           setSheet(draft.sheet)
-          setStatus('尚未保存')
+          setStatus(pendingSync)
         } else {
           if (!space.sprint) await localDraft(space.id, { space, pending: false })
           setStatus('已保存')
         }
       })
-      .catch(() => setStatus('尚未保存，本机存储不可用。请保留页面并重试。'))
+      .catch(() => setStatus(storageError))
     return () => {
       // A reply from this visit must not replace a later edit after switching spaces.
       version.current++
@@ -212,21 +215,26 @@ export function Quiz({ space, pending, study }: QuizProps) {
     )
     syncing.current = syncing.current
       .then(async () => {
-        if (!(await local)) throw new Error('本机存储不可用')
+        const stored = await local
         if (version.current !== editNumber) return
+        if (!stored) return setStatus(storageError)
         saved.current = await request<DraftSubmission>('/' + space.id + '/draft', 'PUT', {
           ...saved.current,
           sheet: value,
         })
         if (version.current === editNumber) {
           await localDraft(space.id, { space: { ...space, draft: saved.current }, pending: false })
+          await client.refetchQueries({
+            predicate: ({ queryKey, state }) =>
+              state.status === 'error' && (queryKey[0] === 'spaces' || queryKey[0] === 'space'),
+          })
           if (version.current === editNumber) setStatus('已保存')
         }
       })
       .catch((error) => {
         if (version.current !== editNumber) return
         const reason = error instanceof TypeError ? '请检查网络连接。' : error.message
-        setStatus('尚未保存，' + reason)
+        setStatus(pendingSync + reason)
       })
   }
 
@@ -259,7 +267,7 @@ export function Quiz({ space, pending, study }: QuizProps) {
           rows={2}
           onChange={(e) => edit(e.target.value)}
         />
-        <p role="status">{status}</p>
+        <p role="status" className={status.startsWith('尚未保存') ? 'unsaved' : ''}>{status}</p>
         {conflict ? (
           <>
             <p role="alert" className="whitespace-pre-wrap wrap-anywhere">
@@ -338,6 +346,9 @@ export function Quiz({ space, pending, study }: QuizProps) {
                 </label>
               )
             })}
+            <span className="eyebrow" aria-live="polite">
+              {answers[index].choice ? '已选 ' : '本题 · '}{answers[index].label}
+            </span>
             <div className="answer-flags">
               <button
                 disabled={!answers[index].choice}

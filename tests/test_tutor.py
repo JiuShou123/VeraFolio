@@ -5,6 +5,7 @@ import socket
 import subprocess
 import sys
 from contextlib import asynccontextmanager
+from secrets import token_urlsafe
 
 import pytest
 import uvicorn
@@ -18,8 +19,15 @@ from openmind.sandbox import LocalDeterministicSandboxAdapter
 from openmind.tutor import DeterministicFakeLLM, OpenAICompatibleLLM
 
 
+async def test_health_checks_the_connection_without_returning_personal_data(client):
+    response = await client.get("/api/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+    assert response.headers["cache-control"] == "no-store"
+
+
 @asynccontextmanager
-async def restarted_server(database_url):
+async def restarted_server(database_url, **settings):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -28,6 +36,8 @@ async def restarted_server(database_url):
         "OPENMIND_DATABASE_URL": database_url,
         "OPENMIND_API_PORT": str(port),
         "OPENMIND_FAKE_LLM": "1",
+        "ACCESS_TOKEN": "",
+        **settings,
     }
     with await asyncio.to_thread(
         subprocess.Popen, [sys.executable, "-m", "openmind"], env=env, stdout=subprocess.DEVNULL
@@ -37,7 +47,7 @@ async def restarted_server(database_url):
                 async with asyncio.timeout(20):
                     while server.poll() is None:
                         try:
-                            (await client.get("/api/spaces")).raise_for_status()
+                            (await client.get("/openapi.json")).raise_for_status()
                             break
                         except ConnectError:
                             await asyncio.sleep(0.1)
@@ -46,6 +56,63 @@ async def restarted_server(database_url):
         finally:
             server.terminate()
             await asyncio.to_thread(server.wait, timeout=10)
+
+
+async def test_private_workbench_requires_the_access_token_for_health_http_and_sse(database_url):
+    key = token_urlsafe()
+    async with restarted_server(database_url, ACCESS_TOKEN=key) as client:
+        denied = await client.get("/api/health")
+        assert denied.status_code == 401
+        assert denied.headers["www-authenticate"] == "Bearer"
+        client.headers["Authorization"] = "Bearer " + key
+        assert (await client.get("/api/health")).json() == {"status": "ok"}
+        url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        assert events(await client.get(url + "/steps/0"))[0][0] == "step"
+
+        client.headers["Authorization"] = "Bearer " + token_urlsafe()
+        assert (await client.get("/api/health")).status_code == 401
+        assert (await client.get("/api/spaces")).status_code == 401
+        assert (await client.get(url + "/steps/0")).status_code == 401
+        assert (await client.post(url + "/tutor/stream", json={})).status_code == 401
+        assert (await client.delete(url)).status_code == 401
+
+
+async def test_only_trusted_web_and_tauri_origins_can_read_private_responses(database_url):
+    origin = "https://study.example"
+    key = token_urlsafe()
+    async with restarted_server(
+        database_url, ACCESS_TOKEN=key, OPENMIND_WEB_ORIGIN=origin
+    ) as client:
+        preflight = {
+            "Access-Control-Request-Method": "PUT",
+            "Access-Control-Request-Headers": "authorization, content-type",
+        }
+        for source in (
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+            "tauri://localhost",
+            "http://127.0.0.1:5173",
+            "http://localhost:5173",
+            origin,
+        ):
+            client.headers["Origin"] = source
+            ready = await client.options("/api/spaces", headers=preflight)
+            assert ready.status_code == 200
+            assert ready.headers["access-control-allow-origin"] == source
+            denied = await client.get("/api/health")
+            assert denied.status_code == 401
+            assert denied.headers["access-control-allow-origin"] == source
+
+        client.headers["Authorization"] = "Bearer " + key
+        url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        preview = await client.post(url + "/tutor/preview", json={"query": "为什么 rear 会回绕？"})
+        body = {"token": preview.json()["token"], "confirm": True}
+        stream = await client.post(url + "/tutor/stream", json=body)
+        assert stream.headers["access-control-allow-origin"] == origin
+        assert events(stream)[-1][0] == "done"
+
+        client.headers["Origin"] = origin + ".invalid"
+        assert "access-control-allow-origin" not in (await client.get("/api/spaces")).headers
 
 
 async def test_interrupted_quiz_resumes_its_own_batch_once_after_restart(database_url):
@@ -308,6 +375,23 @@ async def generate(client, url, topic):
     assert preview.status_code == 200, preview.text
     body = {"token": preview.json()["token"], "confirm": True}
     return events(await client.post(url + "/tutor/stream", json=body))
+
+
+async def test_delete_history_leaves_another_spaces_completed_practice_available(database_url):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
+        first, _ = await notes(client)
+        other, _ = await notes(client)
+        for url in (first, other):
+            topic = (await client.get(url)).json()["cards"][0]["topic"]
+            await generate(client, url, topic)
+            card = (await client.get(url)).json()["practice"]
+            answer = {"practice_token": card["batch_token"], "response": "A"}
+            completed = (await client.patch(url, json=answer)).json()
+            assert completed["practice"]["attempt"]
+        removed = await client.request("DELETE", first + "/history", json={"confirm": True})
+        assert removed.status_code == 204
+        assert (await client.get(first)).json()["practice"] is None
+        assert (await client.get(other)).json() == completed
 
 
 async def test_pending_page_practice_cannot_be_overwritten_or_swapped_across_documents(
@@ -582,6 +666,14 @@ async def test_generated_retests_follow_the_confirmed_convention_and_suspend_whe
         assert (await client.patch(url, json=stale)).status_code == 409
         restored = (await client.patch(url, json={"active_convention": "tail"})).json()
         assert restored["practice"] == card
+        graded = (await client.patch(url, json=stale)).json()["result"]
+        assert graded["retests"][-1]["attempt"]["choice"] == "A"
+        document = graded["conflict"]["tail"]["document_id"]
+        assert (await client.delete(url + "/documents/" + document)).status_code == 204
+        remaining = (await client.get(url)).json()["result"]
+        assert len(remaining["retests"]) == 3
+        assert card["batch_token"] not in json.dumps(remaining)
+        assert remaining["deleted_source_topics"] == ["循环队列长度"]
 
 
 async def test_rear_follow_ups_require_the_active_source_in_the_current_scope(database_url):

@@ -2,10 +2,13 @@ from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import datetime
 from functools import partial
-from typing import Literal, NotRequired, TypedDict
+from secrets import compare_digest
+from typing import Annotated, Literal, NotRequired, TypedDict
 from uuid import UUID, uuid4
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import (
@@ -62,6 +65,7 @@ from .quiz import (
     Review,
     VariantQuestion,
     current_quiz,
+    delete_history,
     metadata,
     pending_quiz,
     quiz_help,
@@ -114,6 +118,10 @@ class ConfirmWalkthrough(BaseModel, extra="forbid"):
 
 class RestartBatch(BaseModel, extra="forbid"):
     restart_batch: UUID
+
+
+class DeleteHistory(BaseModel, extra="forbid"):
+    confirm: StrictBool
 
 
 class ChooseConvention(BaseModel, extra="forbid"):
@@ -187,6 +195,7 @@ class Workbench(SpaceSummary):
     sprint_started_at: datetime | None = None
     sprint_done: list[str] = []
     recommendations: list[SprintItem] = []
+    pending_retests: list[str] = []
     candidate_topics: list[str] = []
     conflict: ConventionConflict | None = None
 
@@ -279,6 +288,8 @@ def create_app(
     sandbox: VerificationSandbox | None = None,
     verification_timeout_ms: int = 5000,
     llm=None,
+    access_token: str = "",
+    web_origin: str = "",
 ) -> FastAPI:
     engine = create_async_engine(
         make_url(database_url).set(drivername="postgresql+psycopg"), hide_parameters=True
@@ -328,8 +339,38 @@ def create_app(
         finally:
             await engine.dispose()
 
-    app = FastAPI(title="OpenMind", lifespan=lifespan)
+    async def require_access(auth: Annotated[HTTPAuthorizationCredentials, Depends(HTTPBearer())]):
+        if not compare_digest(auth.credentials.encode(), access_token.encode()):
+            raise HTTPException(401, "访问令牌无效", headers={"WWW-Authenticate": "Bearer"})
+
+    app = FastAPI(
+        title="OpenMind",
+        lifespan=lifespan,
+        dependencies=[Depends(require_access)] if access_token else [],
+    )
+    origins = [
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        "tauri://localhost",
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+    ]
+    if web_origin.startswith(("https://", "http://")):
+        origins.append(web_origin.rstrip("/"))
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
     app.state.vault = vault
+
+    @app.get("/api/health")
+    async def health(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        async with engine.connect() as db:
+            await db.execute(select(1))
+        return {"status": "ok"}
 
     @app.get("/api/spaces")
     async def list_spaces() -> list[SpaceSummary]:
@@ -354,6 +395,16 @@ def create_app(
             current = select(spaces).where(spaces.c.id == space_id).with_for_update(read=True)
             space = (await db.execute(current)).mappings().first()
             return await workbench(db, space)
+
+    @app.delete("/api/spaces/{space_id}/history", status_code=204)
+    async def clear_history(space_id: UUID, action: DeleteHistory):
+        if not action.confirm:
+            raise HTTPException(422, "请确认删除当前空间的学习记录")
+        async with engine.begin() as db:
+            current = select(spaces.c.id).where(spaces.c.id == space_id).with_for_update()
+            if not await db.scalar(current):
+                raise HTTPException(404, "学习空间不存在")
+            await delete_history(db, space_id)
 
     async def current_step(space_id: UUID, position: int):
         state = await read_space(space_id)

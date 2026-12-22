@@ -1,20 +1,15 @@
 import { BookMarked, Lightbulb } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import type { Citation } from './api'
+import { readStep, type Citation } from './api'
 
 function Step({ url }: { url: string }) {
   const [text, setText] = useState('')
   useEffect(() => {
-    const stream = new EventSource(url)
-    stream.addEventListener('step', (event) => {
-      stream.close()
-      setText(JSON.parse(event.data))
+    const controller = new AbortController()
+    readStep(url, controller.signal).then(setText).catch(() => {
+      if (!controller.signal.aborted) setText('暂时无法读取讲解。请收起后重试。')
     })
-    stream.onerror = () => {
-      stream.close()
-      setText('暂时无法读取讲解。请收起后重试。')
-    }
-    return () => stream.close()
+    return () => controller.abort()
   }, [url])
   return <p role="status">{text || '正在展开这一步…'}</p>
 }
