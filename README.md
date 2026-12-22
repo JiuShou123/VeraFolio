@@ -21,7 +21,7 @@ OpenMind 是一个学科无关的自适应学习工作台，面向个人讲义�
 | 离线补弱变式与 10 分钟冲刺（工单 03） | 已合入 | 两步提示与原文查证、首次复测区分独立通过与辅助完成、缺题提示、冲刺覆盖预览与草稿恢复 |
 | 无网 Docker 验算沙箱（工单 06） | 已合入 | 题池耗尽后按需核验 AI 变式，首次独立答对已核验新题可计入掌握证据，待核验题仅供练习，不影响复测统计 |
 | LangGraph 流式编排与评测集（工单 07） | 已合入 | PostgreSQL 测验中断与恢复、单题疑问、逐次预览与撤销、SSE 追问与按需出题、T01–T08 黄金评测 |
-| Tauri v2 跨端封装（工单 08） | 进行中 | 服务地址配置、连接自检与双视口验收，Windows 和 Android 打包待验证 |
+| Tauri v2 跨端封装（工单 08） | 已验证构建 | 服务地址配置、连接自检、草稿恢复和双视口验收，生成 Windows x64 安装包及 Android 四架构调试 APK |
 
 ## 环境准备
 
@@ -66,6 +66,22 @@ $env:ACCESS_TOKEN = Read-Host 'OpenMind 单用户访问令牌' -MaskInput
 连接自检通过 `GET /api/health` 检查访问权限和数据库连接，成功返回 `{"status":"ok"}`。设置非空 `ACCESS_TOKEN` 后，健康检查、学习数据和两类事件流都需要 `Authorization: Bearer <令牌>`。缺失或错误时返回 401。该令牌仅用于登录本人的工作台，向模型发送资料仍需在对应空间单独确认。
 
 自动验收在 Chrome 两个视口中连接两台本机测试服务，每个服务使用独立数据库。接口测试还模拟 Tauri 来源进行跨源预检。这些检查未覆盖原生安装包、真机网络或 Android 明文 HTTP 策略。
+
+## Windows 与 Android 打包
+
+两个原生客户端都通过 Tauri v2 运行同一份 `web/dist`。打包会自动执行 `pnpm build`。首次打开时，填写 Server URL 和可选令牌，点击「检查并连接」。Windows 可连接同机的 `http://127.0.0.1:8000`，手机请使用设备能访问且证书受信任的 HTTPS 地址。安装包只包含客户端，FastAPI 和 PostgreSQL 仍在服务器上运行。
+
+按 [Tauri 前置条件](https://v2.tauri.app/start/prerequisites/) 准备 Windows x64 的 MSVC、Windows SDK、WebView2 和稳定版 Rust MSVC。Android 构建还需要 JDK、Android SDK Platform 36、Build-Tools 36.0.0、Platform-Tools、Command-line Tools 和 NDK。在新终端确认 `JAVA_HOME`、`ANDROID_HOME` 和 `NDK_HOME` 分别指向 JDK、SDK 和带版本号的 NDK 目录。新增 Android 目标时可按 [Rust Android 平台说明](https://doc.rust-lang.org/rustc/platform-support/android.html) 准备 `aarch64-linux-android`、`armv7-linux-androideabi`、`i686-linux-android` 和 `x86_64-linux-android`。
+
+以下命令从仓库根目录执行。Android 工程已纳入版本控制，首次构建会下载 Cargo、Gradle 和 Maven 依赖。已在 Windows x64 上使用 Rust 1.100.1、JDK 25、NDK 29.0.14206865 和项目内的 Gradle 9.9.2 验证构建。
+
+```powershell
+pnpm --dir web install --frozen-lockfile
+pnpm --dir web tauri build --bundles nsis
+pnpm --dir web tauri android build --apk --debug
+```
+
+Windows x64 安装包位于 `web/src-tauri/target/release/bundle/nsis/`。默认没有代码签名，也可直接启动同一构建的 `web/src-tauri/target/release/openmind.exe`。Android 调试包位于 `web/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk`。调试包供本地验证，正式分发前需另行配置[应用签名](https://developer.android.com/studio/publish/app-signing)。
 
 ## 删除学习记录
 
