@@ -150,7 +150,7 @@ class Card(TypedDict):
     body: str
     formula: str
     comparison: NotRequired[list[tuple[str, str, str]]]
-    citation: Citation
+    citation: NotRequired[Citation]
 
 
 class Question(TypedDict):
@@ -220,6 +220,17 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates) -> Workbe
     assessment = {}
     if curated and quiz and (not single or review.current_round):
         assessment = await current_quiz(db, space["id"], review)
+    pending = curated and await pending_quiz(db, space["id"])
+    if pending and cards:
+        cards = [
+            {
+                "topic": card["topic"],
+                "title": card["title"],
+                "body": "本章统测尚未交卷。请返回测验标记疑问，交卷后再看讲解。",
+                "formula": "",
+            }
+            for card in cards
+        ]
     diagram = None
     if cards and cards[space["position"]].get("diagram_type") == "circular_queue":
         diagram = TAIL_DIAGRAM if conflict and conflict.active == "tail" else DIAGRAM
@@ -228,7 +239,7 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates) -> Workbe
         reading_only=not curated,
         available_chapters=available_chapters,
         review=review,
-        quiz_pending=curated and await pending_quiz(db, space["id"]),
+        quiz_pending=pending,
         cards=cards,
         diagram=diagram,
         conflict=None if curated and quiz else conflict,
