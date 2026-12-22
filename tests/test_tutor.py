@@ -189,3 +189,35 @@ async def test_invalidating_the_source_stops_delivery_and_revokes_the_token(data
             assert "隐私" not in response.text
             assert cancelled.is_set()
         assert (await client.post(url + "/tutor/stream", json=body)).status_code in (404, 409)
+
+
+async def test_entering_a_quiz_stops_in_flight_tutoring_even_when_the_draft_is_hidden(database_url):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM(delay=0.5)) as client:
+        url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        await client.post(url + "/documents", json={"name": "样例", "text": "栈与队列\n回绕时要加 N"})
+        preview = await client.post(url + "/tutor/preview", json={"query": "回绕"})
+        body = {"token": preview.json()["token"], "confirm": True}
+        task = asyncio.create_task(client.post(url + "/tutor/stream", json=body))
+        async with asyncio.timeout(2):
+            while not (await client.get(url)).json()["outbound_consent"]:
+                await asyncio.sleep(0.01)
+        await client.patch(url, json={"study_mode": "direct_test"})
+        await client.patch(url, json={"study_mode": "learn_then_test"})
+        assert [e for e, _ in events(await task)] == ["error"]
+
+
+async def test_sample_can_tutor_from_its_own_handout_but_empty_spaces_cannot(database_url):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
+        sample = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        question = {"query": "为什么 rear 会回绕？"}
+        preview = await client.post(sample + "/tutor/preview", json=question)
+        assert preview.status_code == 200
+        passage = preview.json()["passages"][0]
+        assert passage["document"] == "OpenMind 数据结构讲义"
+        assert passage["page"] == 2 and "rear" in passage["passage"]
+        other = await client.post("/api/spaces", json={"subject": "408", "chapter": "栈与队列"})
+        path = "/api/spaces/" + other.json()["id"] + "/tutor/preview"
+        missing = await client.post(path, json=question)
+        assert missing.status_code == 409 and "当前资料无法确认" in missing.text
+        unknown = await client.post(sample + "/tutor/preview", json={"query": "photons"})
+        assert unknown.status_code == 409 and "当前资料无法确认" in unknown.text

@@ -13,9 +13,10 @@ from pydantic import BaseModel, StrictBool
 from sqlalchemy import Column, ForeignKey, Table, Text, Uuid, delete, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
-from .curated import Citation
+from .curated import PAGES, Citation, citation
 from .materials import FollowUp
 from .quiz import metadata
+from .vault import search_terms
 from .workflow import generation
 
 requests = Table(
@@ -124,6 +125,17 @@ def register_tutor(app, vault, spaces, workbench, llm):
         chapters = [chapter for unit in state.coverage.values() for chapter in unit]
         found = await vault.search(space_id, question.query, chapters=chapters, connection=db)
         passages = [p.model_dump(mode="json") for p in found]
+        if not passages and not state.reading_only:
+            terms = set(search_terms(question.query))
+            matches = [
+                (len(terms.intersection(search_terms(line))), citation(page, index))
+                for page, paragraphs in PAGES.items()
+                for index, line in enumerate(paragraphs, 1)
+                if page not in (2, 3) or not state.review.conflict
+                or state.review.conflict.active == "next_slot"
+            ]
+            matches.sort(key=lambda item: item[0], reverse=True)
+            passages = [item for score, item in matches if score][:3]
         if not passages:
             raise HTTPException(409, "当前资料无法确认，请换资料或补充原文。")
         payload = [llm.provider, llm.model, question.model_dump(), passages]
