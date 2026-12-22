@@ -178,7 +178,9 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
     async def readings(db, state, question):
         space_id = state.id
         chapters = [chapter for unit in state.coverage.values() for chapter in unit]
-        found = await vault.search(space_id, question.query, chapters=chapters, connection=db)
+        found = await vault.search(
+            space_id, question.query, chapters=chapters, connection=db, local_only=True
+        )
         if conflict := state.review.conflict:
             if conflict.active is None and "rear" in question.query.lower():
                 raise HTTPException(409, "请先核对教材约定。")

@@ -1,10 +1,10 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Response, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, Json, StrictInt
 
 from .vault import (
     Citation,
@@ -12,6 +12,7 @@ from .vault import (
     InvalidMaterial,
     KnowledgeVault,
     MissingMaterial,
+    OutboundConsent,
     SourceDocument,
 )
 
@@ -20,6 +21,7 @@ Heading = Annotated[str, Field(pattern=r"^[^\x00-\x1f\x7f]+$", max_length=80)]
 
 class Supplement(BaseModel, extra="forbid"):
     text: str
+    embedding_consent: OutboundConsent | None = None
 
 
 class Paste(Supplement):
@@ -35,6 +37,10 @@ class Draft(BaseModel):
 
 class FollowUp(BaseModel, extra="forbid", str_strip_whitespace=True):
     query: str = Field(min_length=1, max_length=500, pattern=r"^[^\x00]+$")
+
+
+class Search(FollowUp):
+    embedding_consent: OutboundConsent | None = None
 
 
 def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
@@ -81,16 +87,26 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
 
     @router.post("/documents", status_code=201)
     async def paste(space_id: UUID, material: Paste, state: State) -> SourceDocument:
-        return visible_document(await vault.ingest(space_id, material.name, material.text), state)
+        document = await vault.ingest(
+            space_id, material.name, material.text, consent=material.embedding_consent
+        )
+        return visible_document(document, state)
 
     @router.post("/documents/pdf", status_code=201)
-    async def upload(space_id: UUID, file: UploadFile, state: State) -> SourceDocument:
-        document = await vault.ingest(space_id, file.filename or "讲义.pdf", await file.read())
+    async def upload(
+        space_id: UUID, file: UploadFile, state: State,
+        embedding_consent: Annotated[Json[OutboundConsent] | None, Form()] = None,
+    ) -> SourceDocument:
+        document = await vault.ingest(
+            space_id, file.filename or "讲义.pdf", await file.read(), consent=embedding_consent
+        )
         return visible_document(document, state)
 
     @router.put("/documents/{document_id}/pages/{page}", status_code=204)
     async def supplement(space_id: UUID, document_id: UUID, page: int, material: Supplement):
-        await vault.supplement(space_id, document_id, page, material.text)
+        await vault.supplement(
+            space_id, document_id, page, material.text, consent=material.embedding_consent
+        )
 
     @router.patch("/documents/{document_id}", status_code=204)
     async def save_draft(space_id: UUID, document_id: UUID, draft: Draft):
@@ -99,13 +115,13 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
     @router.post("/search")
     async def search(
         space_id: UUID,
-        question: FollowUp,
+        question: Search,
         response: Response,
         state: State,
     ) -> list[Citation]:
         if state.quiz_pending:
             raise HTTPException(409, "请先交卷，再追问资料")
         response.headers["Cache-Control"] = "no-store"
-        return await vault.search(space_id, question.query)
+        return await vault.search(space_id, question.query, consent=question.embedding_consent)
 
     app.include_router(router)

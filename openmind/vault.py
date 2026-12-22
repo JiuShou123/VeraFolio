@@ -404,13 +404,15 @@ class KnowledgeVault:
         *,
         consent: OutboundConsent | None = None,
         chapters: list[str] | None = None,
+        local_only: bool = False,
         connection: AsyncConnection | None = None,
     ) -> list[Citation]:
         terms = search_terms(query)
         if not terms:
             return []
         async with self.engine.connect() if connection is None else nullcontext(connection) as db:
-            if isinstance(self.embedder, OpenAICompatibleEmbedder):
+            remote = isinstance(self.embedder, OpenAICompatibleEmbedder)
+            if remote and not local_only:
                 live = await db.scalar(
                     text("""
                     SELECT 1 FROM source_documents WHERE space_id = :space LIMIT 1 FOR KEY SHARE
@@ -419,13 +421,15 @@ class KnowledgeVault:
                 )
                 if not live:
                     return []
-            (vector,) = await self.embedder.embed(space_id, [query], consent)
+            vector = None
+            if not (local_only and remote):
+                (vector,) = await self.embedder.embed(space_id, [query], consent)
             rows = await db.execute(
                 _SEARCH,
                 {
                     "space": space_id,
                     "terms": " | ".join(terms),
-                    "vector": str(vector),
+                    "vector": str(vector) if vector is not None else None,
                     "chapters": chapters,
                 },
             )

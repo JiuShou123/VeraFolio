@@ -1,8 +1,13 @@
+import json
+from uuid import uuid4
+
 import pymupdf
 import pytest
-from httpx import ASGITransport, AsyncClient, MockTransport
+from conftest import workbench_client
+from httpx import ASGITransport, AsyncClient, MockTransport, Response
 
 from openmind.main import create_app
+from openmind.tutor import DeterministicFakeLLM
 from openmind.vault import OpenAICompatibleEmbedder
 
 
@@ -197,3 +202,42 @@ async def test_remote_import_is_blocked_before_sending_and_returns_the_exact_pre
             }
             assert "PRIVATE" not in response.text
             assert (await http.get(url)).json() == []
+
+
+async def test_embedding_consent_is_scoped_to_the_exact_operation_and_separate_from_tutoring(
+    database_url,
+):
+    sent = []
+
+    def provider(request):
+        payload = json.loads(request.content)
+        sent.append(payload["input"])
+        return Response(200, json={"data": [
+            {"index": i, "embedding": [1.0] * 1024} for i in range(len(payload["input"]))
+        ]})
+
+    async with (
+        AsyncClient(base_url="https://provider.test/v1/", transport=MockTransport(provider)) as api,
+        workbench_client(database_url, llm=DeterministicFakeLLM(),
+                         embedder=OpenAICompatibleEmbedder(api, "embed")) as client,
+    ):
+        sample = (await client.get("/api/spaces")).json()[0]["id"]
+        url = f"/api/spaces/{sample}"
+        paste = {"name": "讲义", "text": "栈与队列\n循环队列"}
+        dry = await client.post(url + "/documents", json=paste)
+        preview = dry.json()["preview"]
+        for mutation in ({"space_id": str(uuid4())}, {"passages": ["栈与队列"]},
+                         {"model": "other"}, {"provider": "https://other.test/"}):
+            bad = {**paste, "embedding_consent": {**preview, **mutation}}
+            assert (await client.post(url + "/documents", json=bad)).status_code == 403
+        assert sent == []
+        approved = {**paste, "embedding_consent": preview}
+        assert (await client.post(url + "/documents", json=approved)).status_code == 201
+        query = {"query": "循环队列"}
+        assert (await client.post(url + "/tutor/preview", json=query)).status_code == 200
+        assert not (await client.get(url)).json()["outbound_consent"]
+        search = await client.post(url + "/search", json=query)
+        assert search.status_code == 403 and sent == [["栈与队列", "循环队列"]]
+        confirmed = {**query, "embedding_consent": search.json()["preview"]}
+        assert (await client.post(url + "/search", json=confirmed)).json()[0]["page"] == 1
+        assert sent == [["栈与队列", "循环队列"], ["循环队列"]]

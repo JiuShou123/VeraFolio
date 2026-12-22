@@ -93,6 +93,8 @@ Windows x64 安装包位于 `web/src-tauri/target/release/bundle/nsis/`。默认
 
 默认只使用本地检索、讲义与离线题池。按下文准备开发数据库后，在启动后端的终端选择一种模式。
 
+如需使用外部向量服务，单独配置 `OPENMIND_EMBEDDING_BASE_URL`、`OPENMIND_EMBEDDING_MODEL` 和可选的 `OPENMIND_EMBEDDING_API_KEY`。服务须支持兼容 OpenAI 的 `embeddings` 接口与 1024 维向量。导入、补录和查原文时，每次均需核对提供方、模型及完整片段，确认只对这次请求生效。辅导预览在本机检索，启用外部向量服务时仅用关键词，向辅导模型发送内容需另行授权。
+
 - 使用本机演示时设置 `$env:OPENMIND_FAKE_LLM = '1'`。改成 `fail_once` 可在首次追问中模拟断流，再点「重试生成」。演示每次等待约 2.3 秒，便于验证进度与取消。
 - 接入兼容 Chat Completions 的服务时，先清除 `OPENMIND_FAKE_LLM`，再设置 `OPENMIND_LLM_BASE_URL` 与 `OPENMIND_LLM_MODEL`。地址填写服务根路径，例如 `http://127.0.0.1:8080/v1/`，服务端会追加 `chat/completions`。非本机地址须使用 HTTPS。需要密钥时仅在服务端设置 `OPENMIND_LLM_API_KEY`，请勿把密钥写入地址、页面或仓库。上游需支持 SSE 增量响应和 `[DONE]` 结束标记。
 

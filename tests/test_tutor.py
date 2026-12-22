@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from secrets import token_urlsafe
 
 import pytest
+import pymupdf
 import uvicorn
 from conftest import events, workbench_client
 from fastapi import FastAPI
@@ -249,6 +250,39 @@ async def loopback(app):
         finally:
             server.should_exit = True
             await serving
+
+
+async def test_configured_embeddings_request_separate_approval_for_pdf_and_supplement(database_url):
+    provider = FastAPI()
+    sent = []
+
+    @provider.post("/embeddings")
+    async def embed(payload: dict):
+        sent.append(payload["input"])
+        return {"data": [{"index": 0, "embedding": [1.0] * 1024}]}
+
+    async with (
+        loopback(provider) as upstream,
+        restarted_server(database_url, OPENMIND_EMBEDDING_BASE_URL=str(upstream.base_url),
+                         OPENMIND_EMBEDDING_MODEL="embed") as client,
+    ):
+        url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"] + "/documents"
+        with pymupdf.open() as pdf:
+            pdf.new_page().insert_text((40, 50), "Chapter")
+            pdf.new_page()
+            files = {"file": ("notes.pdf", pdf.tobytes(), "application/pdf")}
+        preview = await client.post(url + "/pdf", files=files)
+        assert preview.status_code == 403 and not sent
+        consent = {"embedding_consent": json.dumps(preview.json()["preview"])}
+        upload = await client.post(url + "/pdf", files=files, data=consent)
+        assert upload.status_code == 201 and sent == [["Chapter"]]
+        path = url + "/" + upload.json()["id"] + "/pages/2"
+        supplement = {"text": "Example"}
+        check = await client.put(path, json=supplement)
+        assert check.status_code == 403 and sent == [["Chapter"]]
+        supplement["embedding_consent"] = check.json()["preview"]
+        assert (await client.put(path, json=supplement)).status_code == 204
+        assert sent == [["Chapter"], ["Example"]]
 
 
 async def test_slow_model_streams_progress_and_disconnect_closes_the_upstream(database_url):
