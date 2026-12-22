@@ -82,6 +82,7 @@ async def preview_sprint(db, state, request):
     if state.reading_only:
         return replace(
             plan,
+            page_keys=[page_key(card) for card in state.cards],
             covered=[
                 replace(item, reason=item.reason.replace("尚未验证", "回看资料 · 待补题"))
                 for item in plan.covered

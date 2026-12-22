@@ -1789,6 +1789,20 @@ async def test_excluding_a_prior_page_during_sprint_retains_reading_page_identit
     assert "现在时" not in json.dumps(restored, ensure_ascii=False)
 
 
+async def test_sprint_rejects_a_replacement_document_with_the_same_name_chapter_and_page(client):
+    space = (await client.post("/api/spaces", json={"subject": "英语", "chapter": "时态"})).json()
+    url = "/api/spaces/" + space["id"]
+    notes = {"name": "语法", "text": "时态\n过去时"}
+    original = (await client.post(url + "/documents", json=notes)).json()
+    options = {"minutes": 10}
+    plan = (await client.post(url + "/sprint", json=options)).json()
+    await client.delete(url + "/documents/" + original["id"])
+    await client.post(url + "/documents", json={**notes, "text": "时态\n将来时"})
+    rejected = await client.patch(url, json={"start_sprint": options, "confirmed_plan": plan})
+    assert rejected.status_code == 409 and "重新预览" in rejected.text
+    assert not (await client.get(url)).json()["sprint"]
+
+
 async def test_confirming_stale_sprint_cannot_replace_an_excluded_page_with_an_unapproved_one(
     client,
 ):

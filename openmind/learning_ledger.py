@@ -232,6 +232,7 @@ class SprintOverlay:
     review_minutes: int
     minutes: int | None
     brief: bool
+    page_keys: list[str] | None = None
 
 
 def plan_sprint(
