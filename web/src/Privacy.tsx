@@ -5,6 +5,7 @@ export const Privacy = createContext<{
   preview: HTMLElement | null
   sync: HTMLElement | null
   offline: boolean
+  staleSources: boolean
   jumpToCenter: (id: string) => void
 } | null>(null)
 

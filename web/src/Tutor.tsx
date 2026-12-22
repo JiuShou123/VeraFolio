@@ -41,13 +41,14 @@ type TutorProps = { space: Workbench; doubt?: string; topic?: string }
 
 export function Tutor(props: TutorProps) {
   const { space } = props
+  const draft = useRef('')
   const documents = useDocuments(space.id, false)
-  if (!documents.isSuccess) return null
+  if (useContext(Privacy)?.staleSources || !documents.isSuccess) return null
   const version = JSON.stringify([space.coverage, space.position, space.conflict?.active, documents.data])
-  return <TutorSession key={version} {...props} />
+  return <TutorSession key={version} {...props} draft={draft} />
 }
 
-function TutorSession({ space, doubt, topic }: TutorProps) {
+function TutorSession({ space, doubt, topic, draft }: TutorProps & { draft: React.RefObject<string> }) {
   const previewHost = useContext(Privacy)?.preview
   const input = useRef<HTMLInputElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -125,7 +126,11 @@ function TutorSession({ space, doubt, topic }: TutorProps) {
               pattern=".*\S.*"
               placeholder="输入问题"
               readOnly={pending}
-              onChange={() => preview.reset()}
+              defaultValue={draft.current}
+              onChange={(event) => {
+                draft.current = event.target.value
+                preview.reset()
+              }}
             />
           </label>
         )}

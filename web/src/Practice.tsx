@@ -1,9 +1,9 @@
 import { useIsMutating } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { AttemptGrade } from './AttemptGrade'
 import type { Action, Attempt, Workbench, PracticeCard, VariantOrigin } from './api'
 import { Reading } from './Reading'
-import { SyncStatus } from './Privacy'
+import { Privacy, SyncStatus } from './Privacy'
 import { practiceSelection } from './storage'
 import { Tutor } from './Tutor'
 
@@ -54,6 +54,7 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
     article.current?.focus({ preventScroll: true })
     article.current?.scrollIntoView({ block: 'start' })
   }, [attempt?.batch_token])
+  if (useContext(Privacy)?.staleSources) return null
   function pick(selection: string) {
     setSheet(selection)
     study({ practice_token, selection })

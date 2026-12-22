@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { ChevronDown, Files, Search, Text, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { request, type Citation, type Workbench } from './api'
@@ -84,13 +84,10 @@ export function useDocuments(space: string, enabled = true) {
   })
 }
 
-export function Materials({ workbench }: { workbench: Workbench }) {
+export function Materials({ workbench, refresh }: { workbench: Workbench; refresh: () => Promise<void> }) {
   const { id: space, quiz_pending: quizPending } = workbench
-  const client = useQueryClient()
   const path = '/' + space + '/documents'
   const documents = useDocuments(space)
-  const refresh = () =>
-    Promise.all([documents.refetch(), client.invalidateQueries({ queryKey: ['space', space] })])
   const [importing, setImporting] = useState<'pdf' | 'text' | null>(null)
   const [editing, setEditing] = useState('')
   const [saving, setSaving] = useState(false)

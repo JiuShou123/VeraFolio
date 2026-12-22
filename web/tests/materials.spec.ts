@@ -124,6 +124,68 @@ test('follow up inline and withdraw the citation as soon as its page is excluded
   expect(await page.getByRole('main').evaluate((main) => main.scrollWidth <= main.clientWidth)).toBe(true)
 })
 
+for (const action of ['delete', 'exclude']) {
+  test(`withdraw stale sources on ${action} before a failed refresh and retry without losing drafts`, async ({
+    page, request, space,
+  }) => {
+    const url = '/api/spaces/' + space
+    const passage = '取模运算保证下标不越界。'
+    await request.post(url + '/documents', { data: { name: 'A 笔记', text: '循环队列\n下标\n' + passage } })
+    await request.post(url + '/documents', { data: { name: 'B 笔记', text: '循环队列\n队列先进先出。' } })
+    await page.goto('/?space=' + space)
+    const card = page.getByRole('article', { name: '学习区' })
+    await expect(card).toContainText(passage)
+    const question = page.getByLabel('向 AI 追问')
+    await question.fill('取模运算')
+    await question.press('Enter')
+    await expect(page.getByRole('region', { name: '外发预览' })).toContainText(passage)
+    await openRightTab(page, '证据与图示')
+    const evidence = page.getByRole('tabpanel', { name: '证据与图示' })
+    await expect(evidence).toContainText(passage)
+    await openPane(page, '资料与目录')
+    const materials = page.getByRole('region', { name: '学习资料' })
+    await materials.getByRole('button', { name: /A 笔记/ }).click()
+    await materials.getByRole('button', { name: '粘贴文字' }).click()
+    const draft = materials.getByLabel('资料正文')
+    await draft.fill('未导入的笔记')
+
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => { release = resolve })
+    await page.route(url, async (route) => {
+      await blocked
+      await route.fulfill({ status: 503 })
+    }, { times: 1 })
+    const refresh = page.waitForRequest(url)
+    if (action === 'delete') {
+      await materials.getByRole('button', { name: '删除资料', exact: true }).click()
+      await materials.getByRole('button', { name: '永久删除资料' }).click()
+    } else {
+      await materials.getByLabel('排除第 1 页').check()
+      await materials.getByRole('button', { name: '保存范围' }).click()
+    }
+    await refresh
+    try {
+      await expect(page.getByText(passage, { exact: false })).toHaveCount(0)
+    } finally {
+      release()
+    }
+    const retry = page.getByRole('button', { name: '重试刷新' })
+    await expect(retry).toBeVisible()
+    await expect(draft).toHaveValue('未导入的笔记')
+    await openRightTab(page, '模型与隐私')
+    await expect(page.getByRole('region', { name: '待外发片段' })).toHaveCount(0)
+    await openRightTab(page, '证据与图示')
+    await expect(page.getByText(passage, { exact: false })).toHaveCount(0)
+    await retry.click()
+    await expect(evidence).toContainText('队列先进先出。')
+    await openPane(page, '学习主区')
+    await expect(card).toContainText('队列先进先出。')
+    await expect(question).toHaveValue('取模运算')
+    await expect(page.getByRole('region', { name: '外发预览' })).toHaveCount(0)
+    await expect(page.getByText(passage, { exact: false })).toHaveCount(0)
+  })
+}
+
 test('cancel or confirm permanent removal of the selected document and space', async ({
   page,
   request,
