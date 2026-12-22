@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
 import { createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import {
   ArrowLeft,
@@ -179,15 +179,17 @@ function ScopeEditor({
   )
 }
 
-function SpaceCreateForm({ onCreated, onCancel }: { onCreated?: () => void; onCancel?: () => void }) {
+const createSpaceKey = ['create-space']
+
+function SpaceCreateForm({ onCancel }: { onCancel?: () => void }) {
   const navigate = route.useNavigate()
   const create = useMutation({
+    mutationKey: createSpaceKey,
+    networkMode: 'always',
     mutationFn: (scope: FormData) => request<Workbench>('', 'POST', Object.fromEntries(scope)),
     onSuccess: async (space) => {
       client.setQueryData(['space', space.id], space)
       await client.invalidateQueries({ queryKey: ['spaces'] })
-      onCreated?.()
-      await navigate({ search: { space: space.id } })
     },
   })
   return (
@@ -195,7 +197,11 @@ function SpaceCreateForm({ onCreated, onCancel }: { onCreated?: () => void; onCa
       className="om-new-space-form"
       onSubmit={(e) => {
         e.preventDefault()
-        create.mutate(new FormData(e.currentTarget))
+        if (client.isMutating({ mutationKey: createSpaceKey })) return
+        create.mutate(new FormData(e.currentTarget), {
+          // Navigate only while this form is still mounted.
+          onSuccess: (space) => void navigate({ search: { space: space.id } }),
+        })
       }}
     >
       <label>
@@ -275,6 +281,7 @@ function Chapter({
   const prevStage = useRef(stageKey)
 
   const creatingSpace = activeTopPanel === 'create'
+  const creating = useIsMutating({ mutationKey: createSpaceKey }) > 0
   const scopeOpen = activeTopPanel === 'scope'
   const sprintOpen = activeTopPanel === 'sprint'
   const toggleTopPanel = (panel: 'scope' | 'create' | 'sprint') =>
@@ -838,6 +845,7 @@ function Chapter({
               <select
                 className="om-space-select"
                 aria-label="切换学习空间"
+                disabled={creating}
                 value={space.id}
                 onChange={(e) => void navigate({ search: { space: e.target.value } })}
               >
@@ -851,6 +859,7 @@ function Chapter({
                 type="button"
                 className="om-space-add"
                 aria-label={creatingSpace ? '取消新建' : '新建空间'}
+                disabled={creating}
                 aria-expanded={creatingSpace}
                 onClick={() => toggleTopPanel('create')}
               >
@@ -877,6 +886,7 @@ function Chapter({
                 <button
                   type="button"
                   className="om-scope-trigger"
+                  disabled={creating}
                   aria-expanded={scopeOpen}
                   onClick={() => toggleTopPanel('scope')}
                 >
@@ -921,7 +931,7 @@ function Chapter({
                   type="button"
                   className="om-sprint-btn"
                   aria-pressed={!!space.sprint || sprintOpen}
-                  disabled={isPending || (space.reading_only && !card && !space.sprint)}
+                  disabled={creating || isPending || (space.reading_only && !card && !space.sprint)}
                   onClick={() => {
                     if (space.sprint) {
                       setActiveTopPanel(null)
@@ -994,10 +1004,7 @@ function Chapter({
         {creatingSpace && (
           <div className="om-inline-bar" role="region" aria-label="新建学习空间">
             <div className="om-inline-bar-inner">
-              <SpaceCreateForm
-                onCreated={() => setActiveTopPanel(null)}
-                onCancel={() => setActiveTopPanel(null)}
-              />
+              <SpaceCreateForm onCancel={() => setActiveTopPanel(null)} />
             </div>
           </div>
         )}

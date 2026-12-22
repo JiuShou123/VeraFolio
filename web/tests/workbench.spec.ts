@@ -28,9 +28,33 @@ test('each space keeps its scope, reading card and mode after switching or reloa
   await create.click()
   await page.getByLabel('学科名称').fill('数学一')
   await page.getByLabel('当前章节').fill('极限')
-  await page.getByRole('button', { name: '创建并进入' }).click()
+  const submit = page.getByRole('button', { name: '创建并进入' })
+  const switcher = page.getByLabel('切换学习空间')
+  let release!: () => void
+  const hold = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/api/spaces', async (route) => {
+    const response = await route.fetch()
+    await hold
+    await route.fulfill({ response })
+  }, { times: 1 })
+  try {
+    await submit.press('Enter')
+    await expect(submit).toBeDisabled()
+    const cancel = page.getByRole('button', { name: '取消新建' })
+    await expect(cancel).toHaveCount(2)
+    await expect(cancel.first()).toBeDisabled()
+    await expect(cancel.last()).toBeDisabled()
+    await expect(switcher).toBeDisabled()
+    await expect(page.getByRole('button', { name: /当前范围/ })).toBeDisabled()
+    await expect(page.getByRole('button', { name: '10 分钟冲刺' })).toBeDisabled()
+    await page.getByLabel('当前章节').press('Enter')
+  } finally {
+    release()
+  }
   const scope = page.getByRole('banner')
   await expect(scope).toContainText('数学一')
+  await expect(switcher).toBeEnabled()
+  await expect(switcher.locator('option').filter({ hasText: '数学一 · 极限' })).toHaveCount(1)
   await expect(scope).not.toContainText('数据结构')
   await expect(title).toHaveText('极限')
   await expect(page.getByText('队尾走到尽头', { exact: false })).toHaveCount(0)
