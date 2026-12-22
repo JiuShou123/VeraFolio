@@ -43,7 +43,7 @@ def _tokenizer():
     return tokenizer
 
 
-def _terms(body: str) -> list[str]:
+def search_terms(body: str) -> list[str]:
     normalized = (
         unicodedata.normalize("NFKC", body)
         .lower()
@@ -118,7 +118,7 @@ class HashFakeEmbedder:
         vectors = []
         for passage in passages:
             vector = [0.0] * 1024
-            for token in _terms(passage):
+            for token in search_terms(passage):
                 digest = hashlib.blake2s(token.encode(), digest_size=2).digest()
                 vector[int.from_bytes(digest) % 1024] += 1
             vectors.append(vector)
@@ -381,7 +381,7 @@ class KnowledgeVault:
                     "page": page,
                     "start": start,
                     "end": end,
-                    "terms": " ".join(_terms(passage)),
+                    "terms": " ".join(search_terms(passage)),
                     "vector": str(vector),
                 }
                 for (page, start, end, passage), vector in zip(chunks, vectors, strict=True)
@@ -397,7 +397,7 @@ class KnowledgeVault:
         chapters: list[str] | None = None,
         connection: AsyncConnection | None = None,
     ) -> list[Citation]:
-        terms = _terms(query)
+        terms = search_terms(query)
         if not terms:
             return []
         async with self.engine.connect() if connection is None else nullcontext(connection) as db:

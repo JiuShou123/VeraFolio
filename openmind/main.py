@@ -74,7 +74,7 @@ from .quiz import (
     submit_batch,
 )
 from .sandbox import DockerSandboxAdapter, VerificationSandbox
-from .tutor import consent_active, register_tutor
+from .tutor import consent_active, register_tutor, requests
 from .vault import (
     ConventionConflict,
     HashFakeEmbedder,
@@ -414,6 +414,10 @@ def create_app(
             current = select(spaces).where(spaces.c.id == space_id).with_for_update()
             space = (await db.execute(current)).mappings().first()
             state = await workbench(db, space)
+            if isinstance(action, ChooseMode | ConfigureScope | ConfirmWalkthrough | RestartBatch | ChooseConvention | ReadCard):
+                await db.execute(
+                    update(requests).where(requests.c.space_id == space_id).values(token=uuid4())
+                )
             if isinstance(action, PracticeAction):
                 await practice(db, state, action, verify_variant)
                 return await workbench(db, space)
