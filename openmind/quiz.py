@@ -156,31 +156,34 @@ Content = Annotated[
 ]
 
 
-class VariantQuestion(BaseModel, extra="forbid"):
-    space_id: UUID
-    parent_id: Content
-    topic: Content
+class VariantContent(BaseModel, extra="forbid"):
     prompt: Content
     options: tuple[Content, Content, Content, Content]
     answer: Literal["A", "B", "C", "D"]
     hints: tuple[Content, Content]
     explanation: Content
-    sample: bool = False
     script: str | None = None
+
+
+class VariantQuestion(VariantContent):
+    space_id: UUID
+    parent_id: Content
+    topic: Content
+    sample: bool = False
 
 
 def _stem(prompt):
     return re.sub(r"[\s。.,?!、]+", "", unicodedata.normalize("NFKC", prompt).casefold())
 
 
-def candidate_variants(candidates, space_id, review, session):
+def candidate_variants(candidates, space_id, review, session, *, parents=QUESTIONS):
     for card in session["cards"].values():
         if (
             not card["attempt"]
             and card.get("question", {}).get("verification_status") == "unverified"
         ):
             yield card["question"]
-    parents = {(q["id"], q["topic"]): q for q in QUESTIONS}
+    parents = {(q["id"], q["topic"]): q for q in parents}
     seen = {
         (q["topic"], _stem(q[part]))
         for q in chain(QUESTIONS, VARIANTS, review.snapshots.values())

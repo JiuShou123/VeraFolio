@@ -221,3 +221,28 @@ async def test_sample_can_tutor_from_its_own_handout_but_empty_spaces_cannot(dat
         assert missing.status_code == 409 and "当前资料无法确认" in missing.text
         unknown = await client.post(sample + "/tutor/preview", json={"query": "photons"})
         assert unknown.status_code == 409 and "当前资料无法确认" in unknown.text
+
+
+async def test_personal_page_generates_private_practice_with_hints_and_its_own_citation(database_url):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
+        url, _ = await notes(client)
+        topic = (await client.get(url)).json()["cards"][0]["topic"]
+        preview = await client.post(url + "/tutor/preview", json={"topic": topic})
+        assert preview.status_code == 200
+        assert [p["passage"] for p in preview.json()["passages"]] == ["数列\n指数极限趋于零"]
+        body = {"token": preview.json()["token"], "confirm": True}
+        stream = events(await client.post(url + "/tutor/stream", json=body))
+        assert [e for e, _ in stream] == ["done"]
+        assert stream[-1][1]["kind"] == "variant"
+        card = (await client.get(url)).json()["practice"]
+        assert card["topic"] == topic and card["verification_status"] == "unverified"
+        assert card["provenance"] == "ai_generated" and card["hints"] == []
+        token = {"practice_token": card["batch_token"]}
+        hint = await client.patch(url, json={**token, "hint": 1})
+        assert len(hint.json()["practice"]["hints"]) == 1
+        graded = await client.patch(url, json={**token, "response": "A"})
+        result = graded.json()["practice"]
+        assert result["attempt"]["correct"] is None and result["attempt"]["hints_used"] == 1
+        assert result["feedback"]["citation"] == preview.json()["passages"][0]
+        assert result["feedback"]["answer"] == "A"
+        assert (await client.get(url)).json()["practice"] == result

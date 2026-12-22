@@ -95,15 +95,16 @@ def page_key(card):
     return f"{citation['document_id']}:{citation['page']}"
 
 
-async def reading_overlay(db, space_id, cards):
+async def reading_overlay(db, space_id, cards, review):
     session = await read_session(db, space_id, space_id)
     plan = session.get("sprint")
     if not plan:
-        return {
-            "position": next(
-                (i for i, card in enumerate(cards) if page_key(card) == session["topic"]), 0
-            )
-        }
+        position = next((i for i, card in enumerate(cards) if page_key(card) == session["topic"]), 0)
+        saved = session["cards"].get(page_key(cards[position])) if cards else None
+        state = {"position": position}
+        if saved:
+            state["practice"] = PracticeCard.restore(saved, review, cards[position]["topic"])
+        return state
     available = {page_key(card): card for card in cards}
     current = [available[i["topic"]] for i in plan["covered"] if i["topic"] in available]
     cards[:] = current
@@ -243,11 +244,26 @@ async def save_session(db, space_id, data):
     await db.execute(query.on_conflict_do_update(index_elements=["space_id"], set_={"state": data}))
 
 
+async def save_practice(db, state, data, card, raw):
+    cards = data["sprint_cards" if data.get("sprint") else "cards"]
+    key = page_key(state.cards[state.position]) if state.reading_only else card.topic
+    cards[key] = {
+        "question": raw,
+        **card.model_dump(
+            mode="json", include={"id", "batch_token", "round_token", "sheet", "attempt"}
+        ),
+        "hints_used": len(card.hints),
+    }
+    data["topic"] = key
+    await save_session(db, state.id, data)
+
+
 async def practice(db, state, action, verify_variant):
-    if state.reading_only and not isinstance(action, (StartSprint, EndSprint)):
+    if state.reading_only and not state.practice and not isinstance(action, (StartSprint, EndSprint)):
         raise HTTPException(409, "当前空间没有练习题")
     if not (
         state.result
+        or state.reading_only
         or state.sprint
         or state.study_mode == "practice_one_by_one"
         or isinstance(action, StartSprint)
@@ -265,6 +281,8 @@ async def practice(db, state, action, verify_variant):
         token = state.review.current_round or state.id
         eligible = {item.topic for item in state.recommendations} | set(state.candidate_topics)
     card = state.practice
+    if state.reading_only and card:
+        eligible.add(card.topic)
     data = await read_session(db, state.id, token)
     if isinstance(action, PausePractice):
         if state.sprint or not card or action.pause_practice != card.batch_token:
@@ -359,7 +377,8 @@ async def practice(db, state, action, verify_variant):
             raise HTTPException(409, "这道练习已经结束")
         if card.topic not in eligible:
             raise HTTPException(409, "该考点不在本轮补弱队列中")
-        raw = original_question(cards[card.topic], card.topic)
+        key = page_key(state.cards[state.position]) if state.reading_only else card.topic
+        raw = original_question(cards[key], card.topic)
         question = state.review.question(raw)
         if isinstance(action, SelectPractice):
             card.sheet = action.selection
@@ -385,12 +404,4 @@ async def practice(db, state, action, verify_variant):
             card.attempt = facts[0]
             if state.sprint:
                 data["sprint_done"].append(card.topic)
-    cards[card.topic] = {
-        "question": raw,
-        **card.model_dump(
-            mode="json", include={"id", "batch_token", "round_token", "sheet", "attempt"}
-        ),
-        "hints_used": len(card.hints),
-    }
-    data["topic"] = card.topic
-    await save_session(db, state.id, data)
+    await save_practice(db, state, data, card, raw)

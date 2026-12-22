@@ -33,7 +33,7 @@ workflow = StateGraph(TutorState)
 workflow.add_node(await_submission)
 workflow.add_node(generate)
 workflow.add_conditional_edges(
-    START, lambda state: state["operation"], {"quiz": "await_submission", "answer": "generate"}
+    START, lambda state: state["operation"], {"quiz": "await_submission", "answer": "generate", "variant": "generate"}
 )
 workflow.add_edge("await_submission", END)
 workflow.add_edge("generate", END)
@@ -63,11 +63,11 @@ async def checkpoint_quiz(db, space_id, batch_token, *, confirm=False):
                 raise HTTPException(409, "交卷未完成，请重试")
 
 
-async def generation(db, space_id, stream):
+async def generation(db, space_id, stream, variant):
     config = {"configurable": {"thread_id": "tutor/" + str(space_id)}}
     with tracing_context(enabled=False):
         graph = workflow.compile(checkpointer=await checkpointer(db))
         async for chunk in graph.astream(
-            {"operation": "answer"}, config, context=stream, stream_mode="custom", durability="sync"
+            {"operation": "variant" if variant else "answer"}, config, context=stream, stream_mode="custom", durability="sync"
         ):
             yield chunk

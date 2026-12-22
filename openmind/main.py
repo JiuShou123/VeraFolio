@@ -198,6 +198,7 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
     single = space["study_mode"] == "practice_one_by_one"
     quiz = single or space["study_mode"] == "direct_test" or space["walkthrough_confirmed"]
     conflict = await vault.convention_conflict(space["id"], connection=db)
+    review = await read_review(db, space["id"], conflict)
     cards = CARDS if curated and not quiz else []
     available_chapters = [space["chapter"]]
     if cards and conflict and conflict.active == "tail":
@@ -224,8 +225,7 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
                 }
             )
         available_chapters = list(dict.fromkeys(card["title"] for card in cards))
-        space = {**space, **await reading_overlay(db, space["id"], cards)}
-    review = await read_review(db, space["id"], conflict) if curated else Review(conflict)
+        space = {**space, **await reading_overlay(db, space["id"], cards, review)}
     assessment = {}
     if curated and quiz and (not single or review.current_round):
         assessment = await current_quiz(db, space["id"], review)
@@ -484,5 +484,5 @@ def create_app(
             return state
 
     register_materials(app, vault, read_space)
-    register_tutor(app, vault, spaces, workbench, llm)
+    register_tutor(app, vault, spaces, workbench, llm, verify_variant)
     return app

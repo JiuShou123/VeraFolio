@@ -9,13 +9,16 @@ from fastapi import Depends, HTTPException, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from httpx import AsyncClient, HTTPError, ReadError
-from pydantic import BaseModel, StrictBool
+from pydantic import BaseModel, StrictBool, TypeAdapter, ValidationError
 from sqlalchemy import Column, ForeignKey, Table, Text, Uuid, delete, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
 from .curated import PAGES, Citation, citation
 from .materials import FollowUp
-from .quiz import metadata
+from .practice import PracticeCard, page_key, save_practice
+from .quiz import (
+    Content, VariantContent, VariantQuestion, candidate_variants, metadata, read_session,
+)
 from .vault import search_terms
 from .workflow import generation
 
@@ -30,6 +33,10 @@ requests = Table(
 )
 
 
+class NewVariant(BaseModel, extra="forbid"):
+    topic: Content
+
+
 @dataclass
 class DeterministicFakeLLM:
     fail_once: bool = False
@@ -39,6 +46,15 @@ class DeterministicFakeLLM:
 
     async def stream(self, question, passages):
         await asyncio.sleep(self.delay)
+        if isinstance(question, NewVariant):
+            yield json.dumps({
+                "prompt": "根据原文，以下哪项与资料一致？",
+                "options": [passages[0], "以上内容已被原文否定", "本页只列出例题", "无法从本页判断"],
+                "answer": "A",
+                "hints": ["回到本页的原文。", "留意条件与结论的对应关系。"],
+                "explanation": "第一项与原文一致。",
+            })
+            return
         yield "根据原文，"
         if self.fail_once:
             self.fail_once = False
@@ -112,16 +128,20 @@ async def consent_active(db, space_id):
     return bool(await db.scalar(select(requests.c.consent).where(requests.c.space_id == space_id)))
 
 
-def register_tutor(app, vault, spaces, workbench, llm):
+def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
     prefix = "/api/spaces/{space_id}/tutor"
 
-    async def evidence(db, space_id, question):
+    async def current_state(db, space_id):
         row = select(spaces).where(spaces.c.id == space_id).with_for_update()
         state = await workbench(db, (await db.execute(row)).mappings().first())
         if state.quiz_pending:
             raise HTTPException(409, "请在题目下标记疑问，交卷后再追问。")
         if llm is None:
             raise HTTPException(503, "尚未配置模型，仍可查原文或离线练习。")
+        return state
+
+    async def readings(db, state, question):
+        space_id = state.id
         chapters = [chapter for unit in state.coverage.values() for chapter in unit]
         found = await vault.search(space_id, question.query, chapters=chapters, connection=db)
         passages = [p.model_dump(mode="json") for p in found]
@@ -136,13 +156,29 @@ def register_tutor(app, vault, spaces, workbench, llm):
             ]
             matches.sort(key=lambda item: item[0], reverse=True)
             passages = [item for score, item in matches if score][:3]
+        return passages
+
+    async def variant_parent(db, state, question):
+        if state.reading_only and state.cards and not state.sprint:
+            card = state.cards[state.position]
+            if card["topic"] == question.topic and not (state.practice and not state.practice.attempt):
+                return dict(id=page_key(card), topic=card["topic"], citation=jsonable_encoder(card["citation"]))
+        raise HTTPException(409, "请先完成当前练习或选择范围内的资料。")
+
+    async def evidence(db, space_id, question):
+        state = await current_state(db, space_id)
+        if isinstance(question, NewVariant):
+            parent = await variant_parent(db, state, question)
+            passages = [parent["citation"]]
+        else:
+            passages = await readings(db, state, question)
         if not passages:
             raise HTTPException(409, "当前资料无法确认，请换资料或补充原文。")
         payload = [llm.provider, llm.model, question.model_dump(), passages]
         return passages, hashlib.sha256(json.dumps(jsonable_encoder(payload)).encode()).hexdigest()
 
     @app.post(prefix + "/preview")
-    async def preview(space_id: UUID, question: FollowUp, response: Response) -> Preview:
+    async def preview(space_id: UUID, question: FollowUp | NewVariant, response: Response) -> Preview:
         response.headers["Cache-Control"] = "no-store"
         async with vault.engine.begin() as db:
             passages, fingerprint = await evidence(db, space_id, question)
@@ -169,7 +205,7 @@ def register_tutor(app, vault, spaces, workbench, llm):
             saved = (await db.execute(select(requests).where(current))).mappings().first()
             if not saved:
                 raise HTTPException(409, "请重新预览。")
-            question = FollowUp(**saved.request)
+            question = TypeAdapter(FollowUp | NewVariant).validate_python(saved.request)
             passages, fingerprint = await evidence(db, space_id, question)
             grant = update(requests).where(current).values(consent=fingerprint)
             if fingerprint != saved.fingerprint or not (await db.execute(grant)).rowcount:
@@ -203,8 +239,39 @@ def register_tutor(app, vault, spaces, workbench, llm):
                 async for chunk in llm.stream(question, [p["passage"] for p in passages]):
                     yield chunk
 
-            async for chunk in generation(db, space_id, upstream()):
-                output.put_nowait(chunk)
+            variant = isinstance(question, NewVariant)
+            parts = []
+            async for chunk in generation(db, space_id, upstream(), variant):
+                if variant:
+                    parts.append(chunk)
+                else:
+                    output.put_nowait(chunk)
+            if variant:
+                try:
+                    content = VariantContent.model_validate_json("".join(parts))
+                except ValidationError:
+                    raise HTTPException(409, "待补题，模型未返回有效题目。") from None
+                expected = content.options["ABCD".index(content.answer)]
+                status = await asyncio.to_thread(verify_variant, content.script, expected)
+                state = await current_state(db, space_id)
+                parent = await variant_parent(db, state, question)
+                candidate = VariantQuestion(
+                    **content.model_dump(), space_id=space_id,
+                    parent_id=parent["id"], topic=question.topic,
+                )
+                token_round = state.review.current_round or space_id
+                session = await read_session(db, space_id, token_round)
+                candidates = candidate_variants(
+                    [candidate], space_id, state.review, session, parents=[parent]
+                )
+                raw = next((q for q in candidates if q["topic"] == question.topic), None)
+                if not raw:
+                    raise HTTPException(409, "待补题，题目重复或选项无效。")
+                raw["verification_status"] = status
+                if status == "unverified":
+                    raw.pop("script", None)
+                card = PracticeCard(**{**raw, "hints": []}, batch_token=uuid4(), round_token=token_round)
+                await save_practice(db, state, session, card, raw)
             await ensure_active(db, space_id, token, final=True)
 
     @app.post(prefix + "/stream", response_class=EventSourceResponse)
@@ -237,4 +304,5 @@ def register_tutor(app, vault, spaces, workbench, llm):
             task.cancel()
             with CancelScope(shield=True):
                 await asyncio.gather(task, return_exceptions=True)
-        yield ServerSentEvent(event="done", data={"kind": "answer", "citations": authorized[1]})
+        kind = "variant" if isinstance(authorized[0], NewVariant) else "answer"
+        yield ServerSentEvent(event="done", data={"kind": kind, "citations": authorized[1]})
