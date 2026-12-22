@@ -1,3 +1,5 @@
+import { server, tokenForServer } from './storage'
+
 export type Space = { id: string; subject: string; chapter: string }
 export type Citation = {
   document_id?: string
@@ -147,14 +149,20 @@ export type Workbench = Space & {
   sprint_done: string[]
 }
 
-async function send(path: string, method: string, body?: object, signal?: AbortSignal) {
-  const response = await fetch('/api/spaces' + path, {
-    method,
-    signal,
-    headers: body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined,
-    body: body instanceof FormData ? body : JSON.stringify(body),
+export class AccessDenied extends Error {}
+
+async function send(path: string, init: RequestInit, address = server, token = tokenForServer()) {
+  const headers = new Headers(init.headers)
+  if (token) headers.set('Authorization', 'Bearer ' + token)
+  const response = await fetch(address + '/api' + path, {
+    ...init,
+    headers,
+    redirect: 'error',
+    cache: 'no-store',
   })
+  if (response.status === 401) throw new AccessDenied('访问令牌无效，请检查 ACCESS_TOKEN。')
   if (!response.ok) {
+    if (response.status >= 500 && path.endsWith('/draft')) throw new Error('服务暂时不可用，请稍后重试。')
     const detail = (await response.json().catch(() => null))?.detail
     if (typeof detail === 'string') throw new Error(detail)
     throw new Error(response.status === 422 ? '请检查填写内容。' : '无法打开学习空间，请检查连接后重试。')
@@ -162,10 +170,55 @@ async function send(path: string, method: string, body?: object, signal?: AbortS
   return response
 }
 
+export async function checkServer(address: string, token: string) {
+  const response = await send('/health', { signal: AbortSignal.timeout(8000) }, address, token)
+  if ((await response.json())?.status !== 'ok') throw new Error()
+}
+
+function spaces(path: string, method: string, body?: object, signal?: AbortSignal) {
+  return send('/spaces' + path, {
+    method,
+    signal,
+    headers: body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined,
+    body: body instanceof FormData ? body : JSON.stringify(body),
+  })
+}
+
 export async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
-  const response = await send(path, method, body)
+  const response = await spaces(path, method, body)
   if (response.status === 204) return undefined as T
   return response.json()
+}
+
+async function* events(response: Response) {
+  const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader()
+  const interrupted = new Error('模型服务中断，请重试。')
+  if (!reader || !response.headers.get('Content-Type')?.startsWith('text/event-stream')) throw interrupted
+  let pending = ''
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) return
+      const frames = (pending + value).split(/\r?\n\r?\n/)
+      pending = frames.pop()!
+      for (const frame of frames) {
+        const event = /^event: *(.+)$/m.exec(frame)?.[1]
+        if (!event) continue
+        const data = JSON.parse(/^data: *(.+)$/m.exec(frame)?.[1] ?? 'null')
+        yield { event, data }
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+export async function readStep(path: string, signal: AbortSignal) {
+  const response = await spaces(path, 'GET', undefined, signal)
+  for await (const { event, data } of events(response)) {
+    if (event === 'step' && typeof data === 'string') return data
+  }
+  throw new Error('未收到讲解。')
 }
 
 export async function tutorStream(
@@ -175,30 +228,14 @@ export async function tutorStream(
   progress: (text: string) => void,
   answer: (text: string) => void,
 ): Promise<{ kind: 'answer' | 'variant'; citations: Citation[] }> {
-  const response = await send('/' + space + '/tutor/stream', 'POST', { token, confirm: true }, signal)
-  const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader()
-  const interrupted = new Error('模型服务中断，请重试。')
-  if (!reader || !response.headers.get('Content-Type')?.startsWith('text/event-stream')) throw interrupted
-  let pending = ''
-  try {
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) throw interrupted
-      const frames = (pending + value).split(/\r?\n\r?\n/)
-      pending = frames.pop()!
-      for (const frame of frames) {
-        const event = /^event: *(.+)$/m.exec(frame)?.[1]
-        if (!event) continue
-        const data = JSON.parse(/^data: *(.+)$/m.exec(frame)?.[1] ?? 'null')
-        if (event === 'done' && ['answer', 'variant'].includes(data?.kind) && Array.isArray(data.citations))
-          return data
-        if (typeof data?.text !== 'string') throw interrupted
-        if (event === 'error') throw new Error(data.text)
-        if (event === 'progress') progress(data.text)
-        if (event === 'delta') answer(data.text)
-      }
-    }
-  } finally {
-    reader.releaseLock()
+  const response = await spaces('/' + space + '/tutor/stream', 'POST', { token, confirm: true }, signal)
+  for await (const { event, data } of events(response)) {
+    if (event === 'done' && ['answer', 'variant'].includes(data?.kind) && Array.isArray(data.citations))
+      return data
+    if (typeof data?.text !== 'string') break
+    if (event === 'error') throw new Error(data.text)
+    if (event === 'progress') progress(data.text)
+    if (event === 'delta') answer(data.text)
   }
+  throw new Error('模型服务中断，请重试。')
 }
