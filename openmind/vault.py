@@ -14,6 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from .workflow import checkpointer
+
 
 class InvalidMaterial(ValueError):
     pass
@@ -452,6 +454,7 @@ class KnowledgeVault:
 
     async def delete_document(self, space_id: UUID, document_id: UUID):
         async with self.engine.begin() as db:
+            await self._changing_materials(db, space_id)
             removed = await db.execute(
                 text("""
                 DELETE FROM source_documents WHERE space_id = :space AND id = :id RETURNING id
@@ -468,6 +471,15 @@ class KnowledgeVault:
             )
             if removed.first() is None:
                 raise MissingMaterial("学习空间不存在")
+            saver = await checkpointer(db)
+            await saver.adelete_thread(str(space_id))
+            await saver.adelete_thread("tutor/" + str(space_id))
+
+    @staticmethod
+    async def _changing_materials(db, space_id):
+        # Serialize source changes with review, dispatch and final generated-card writes.
+        await db.execute(text("SELECT id FROM spaces WHERE id = :id FOR UPDATE"), {"id": space_id})
+        await db.execute(text("DELETE FROM tutor_requests WHERE space_id = :id"), {"id": space_id})
 
     async def ingest(
         self,
@@ -504,6 +516,7 @@ class KnowledgeVault:
             scan_pages=[i for i, page in enumerate(pages, 1) if not page],
         )
         async with self.engine.begin() as db:
+            await self._changing_materials(db, space_id)
             added = await db.execute(
                 text("""
                 INSERT INTO source_documents (space_id, id, name, chapter, topics, page_count)
@@ -539,6 +552,7 @@ class KnowledgeVault:
         if not body.strip() or "\x00" in body:
             raise InvalidMaterial("请提供非空的有效正文")
         async with self.engine.begin() as db:
+            await self._changing_materials(db, space_id)
             changed = await db.execute(
                 text("""
                 UPDATE source_pages SET page_text = :body WHERE space_id = :space
@@ -562,6 +576,7 @@ class KnowledgeVault:
         if any(type(page) is not int or not 1 <= page <= 2**31 - 1 for page in excluded_pages):
             raise InvalidMaterial("排除页必须是资料中的有效页码")
         async with self.engine.begin() as db:
+            await self._changing_materials(db, space_id)
             changed = await db.execute(
                 text("""
                 UPDATE source_documents SET chapter = :chapter, topics = :topics,

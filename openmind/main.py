@@ -349,9 +349,8 @@ def create_app(
     @app.get("/api/spaces/{space_id}")
     async def read_space(space_id: UUID) -> Workbench:
         async with engine.begin() as db:
-            space = (
-                (await db.execute(select(spaces).where(spaces.c.id == space_id))).mappings().first()
-            )
+            current = select(spaces).where(spaces.c.id == space_id).with_for_update(read=True)
+            space = (await db.execute(current)).mappings().first()
             return await workbench(db, space)
 
     async def current_step(space_id: UUID, position: int):
@@ -392,9 +391,8 @@ def create_app(
     @app.post("/api/spaces/{space_id}/sprint")
     async def sprint(space_id: UUID, request: SprintRequest) -> SprintOverlay:
         async with engine.begin() as db:
-            space = (
-                (await db.execute(select(spaces).where(spaces.c.id == space_id))).mappings().first()
-            )
+            current = select(spaces).where(spaces.c.id == space_id).with_for_update(read=True)
+            space = (await db.execute(current)).mappings().first()
             state = await workbench(db, space)
             return await preview_sprint(db, state, request)
 
