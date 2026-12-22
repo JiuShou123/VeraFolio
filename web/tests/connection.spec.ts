@@ -53,6 +53,30 @@ test('connection settings recover from a failed start and check credentials befo
   await expect(address).toHaveValue(server)
 })
 
+test('desktop distinguishes a local server from a remote one without opening settings', async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  test.skip(page.viewportSize()!.width < 1100, 'Desktop server indicator')
+  await page.goto('/')
+  const top = page.locator('.om-topbar')
+  const remote = 'https://study.test'
+  await page.route(remote + '/api/**', async (route) => {
+    const response = await request.get(new URL(route.request().url()).pathname)
+    await route.fulfill({ response, headers: { 'Access-Control-Allow-Origin': baseURL! } })
+  })
+  for (const [address, label] of [[server, '本地服务'], [remote, '远端服务']]) {
+    await switchServer(page, address)
+    await expect(top.getByText(label)).toBeInViewport()
+    await expect(page.getByLabel('Server URL')).not.toBeVisible()
+    expect((await top.boundingBox())!.height).toBe(52)
+    await openConnection(page)
+    await expect(page.getByRole('region', { name: '后端连接与同步' })).toContainText(label)
+    await openRightTab(page, '证据与图示')
+  }
+})
+
 test('reject unsafe addresses and require trust for each plaintext token destination', async ({
   page,
   baseURL,

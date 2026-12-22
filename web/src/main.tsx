@@ -961,6 +961,9 @@ function Chapter({
                       : '10 分钟冲刺'}
                   </span>
                 </button>
+                {server !== webOrigin && (
+                  <span className={'om-desktop-only ' + backendBadge.tone}>{backendBadge.label}</span>
+                )}
                 <button
                   type="button"
                   className="om-icon-btn om-desktop-only"
