@@ -70,17 +70,22 @@ def main():
         if args.suite != "web":
             subprocess.run([sys.executable, "-m", "pytest", "-q"], check=True)
         if args.suite != "backend":
+            os.environ.pop("ACCESS_TOKEN", None)
             os.environ["OPENMIND_FAKE_LLM"] = "fail_once"
-            with socket.socket() as api, socket.socket() as web:
+            with socket.socket() as api, socket.socket() as web, socket.socket() as auth:
                 api.bind(("127.0.0.1", 0))
                 web.bind(("127.0.0.1", 0))
+                auth.bind(("127.0.0.1", 0))
                 os.environ["OPENMIND_API_PORT"] = str(api.getsockname()[1])
                 os.environ["OPENMIND_WEB_PORT"] = str(web.getsockname()[1])
+                os.environ["OPENMIND_AUTH_PORT"] = str(auth.getsockname()[1])
             pnpm = shutil.which("pnpm") or "pnpm"
             subprocess.run([pnpm, "--dir", "web", "build"], check=True)
             # A first attempt on desktop must not turn the same mobile quiz into a repeat.
             with psycopg.connect(url, autocommit=True) as db:
                 db.execute("CREATE DATABASE openmind_test_mobile")
+                db.execute("CREATE DATABASE openmind_test_auth")
+                db.execute("CREATE DATABASE openmind_test_mobile_auth")
             for project, database in (("desktop", url), ("mobile", url + "_mobile")):
                 subprocess.run(
                     [
@@ -93,7 +98,11 @@ def main():
                         "--output",
                         f"test-results/{project}",
                     ],
-                    env={**os.environ, "OPENMIND_TEST_DATABASE_URL": database},
+                    env={
+                        **os.environ,
+                        "OPENMIND_TEST_DATABASE_URL": database,
+                        "OPENMIND_AUTH_DATABASE_URL": database + "_auth",
+                    },
                     check=True,
                 )
     finally:
