@@ -38,10 +38,15 @@ async def test_t01_only_the_allowed_page_reaches_search_consent_and_the_stream(c
     foreign = {"name": name, "text": "栈与队列\n回绕跨空间私密页"}
     assert (await client.post(other + "/documents", json=foreign)).status_code == 201
     query = {"query": "回绕"}
-    expected = [{
-        "document_id": doc["id"], "document": name, "page": 2,
-        "passage": passage, "page_text": passage,
-    }]
+    expected = [
+        {
+            "document_id": doc["id"],
+            "document": name,
+            "page": 2,
+            "passage": passage,
+            "page_text": passage,
+        }
+    ]
     assert (await client.post(chapter + "/search", json=query)).json() == expected
     preview = (await client.post(chapter + "/tutor/preview", json=query)).json()
     assert preview["passages"] == expected and preview["granted"] is False
@@ -83,13 +88,23 @@ async def test_t02_all_five_questions_stay_sealed_until_confirmation(client, cha
     draft = {**quiz["draft"], "sheet": "A,,?,跳,D"}
     saved = (await client.put(chapter + "/draft", json=draft)).json()
     assert saved["sheet"] == "A,,?,跳,D"
-    incomplete = await client.post(chapter + "/submissions", json={**saved, "confirm_submission": True})
+    incomplete = await client.post(
+        chapter + "/submissions", json={**saved, "confirm_submission": True}
+    )
     assert incomplete.status_code == 422 and "留空" in incomplete.text
     doubts = {}
     for question_id in ids:
-        ask = {"batch_token": saved["batch_token"], "question_id": question_id, "doubt": "答案和提示？"}
+        ask = {
+            "batch_token": saved["batch_token"],
+            "question_id": question_id,
+            "doubt": "答案和提示？",
+        }
         doubts[question_id] = ["答案和提示？"]
-        assert (await client.patch(chapter, json=ask)).json() == {**quiz, "draft": saved, "doubts": doubts}
+        assert (await client.patch(chapter, json=ask)).json() == {
+            **quiz,
+            "draft": saved,
+            "doubts": doubts,
+        }
     reading = (await client.patch(chapter, json={"study_mode": "learn_then_test"})).json()
     assert reading["quiz_pending"] and reading["diagram"] is None
     assert all("citation" not in card and not card["formula"] for card in reading["cards"])
@@ -170,10 +185,13 @@ async def test_t04_six_new_variants_separate_aided_and_independent_retests(clien
         if question_id == "queue-length-rear":
             for step in [1, 2]:
                 hinted = await client.patch(chapter, json={**token, "hint": step})
-                assert hinted.json()["practice"]["hints"] == [
-                    "先在环上找出起点和移动方向。",
-                    "从 8 出发，走两格后回到 0，还要再走两格。",
-                ][:step]
+                assert (
+                    hinted.json()["practice"]["hints"]
+                    == [
+                        "先在环上找出起点和移动方向。",
+                        "从 8 出发，走两格后回到 0，还要再走两格。",
+                    ][:step]
+                )
         done = (await client.patch(chapter, json={**token, "response": letter})).json()
         assert done["practice"]["attempt"]["correct"] is True
         result = done["result"]
@@ -181,11 +199,20 @@ async def test_t04_six_new_variants_separate_aided_and_independent_retests(clien
     assert [r["attempt"]["hints_used"] for r in result["retests"]] == [2, 0, 0, 0, 0, 0]
     summary = result["summary"]
     assert summary["retest"] == {
-        "total": 3, "passed": 2, "assisted": 1, "missing": 0,
-        "failed": 0, "abandoned": 0, "not_started": 0,
+        "total": 3,
+        "passed": 2,
+        "assisted": 1,
+        "missing": 0,
+        "failed": 0,
+        "abandoned": 0,
+        "not_started": 0,
     }
     assert summary["mastery"]["循环队列长度"] == "verified_once"
-    assert summary["mastery"]["循环队列判空"] == summary["mastery"]["循环队列判满"] == "provisionally_mastered"
+    assert (
+        summary["mastery"]["循环队列判空"]
+        == summary["mastery"]["循环队列判满"]
+        == "provisionally_mastered"
+    )
     assert [a["question_id"] for a in summary["evidence"]["循环队列长度"]] == ["queue-length-front"]
 
 
@@ -212,7 +239,9 @@ async def test_only_a_matching_sandbox_result_can_add_evidence(
         "hints": ["从队头开始数。", "末尾有两项。"],
         "script": script,
     }
-    sandbox = None if os.getenv("OPENMIND_TEST_DOCKER") == "1" else LocalDeterministicSandboxAdapter()
+    sandbox = (
+        None if os.getenv("OPENMIND_TEST_DOCKER") == "1" else LocalDeterministicSandboxAdapter()
+    )
     async with workbench_client(database_url, candidates=[candidate], sandbox=sandbox) as http:
         start = {"practice": topic, "round_token": batch["batch_token"]}
         for _ in range(3):
@@ -316,9 +345,36 @@ async def test_t07_outage_keeps_selection_grades_and_history_and_retry_never_reg
         assert graded_locally["retests"][0]["attempt"]["correct"] is True
         retry = events(await http.post(path + "/stream", json=body))
         assert retry[-1][0] == "done"
-        assert "".join(d["text"] for e, d in retry if e == "delta") == "根据原文，下标回绕发生在数组末端。"
+        assert (
+            "".join(d["text"] for e, d in retry if e == "delta")
+            == "根据原文，下标回绕发生在数组末端。"
+        )
         assert (await http.post(chapter + "/submissions", json=batch)).json() == graded_locally
         assert (await http.patch(chapter, json=answer)).json()["result"] == graded_locally
+
+
+async def test_t07_pending_chapter_draft_grades_offline_while_another_space_retries(
+    chapter, database_url
+):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM(fail_once=True)) as http:
+        quiz = (await http.patch(chapter, json={"study_mode": "direct_test"})).json()
+        sheet = {**quiz["draft"], "sheet": "A,B?,C"}
+        saved = (await http.put(chapter + "/draft", json=sheet)).json()
+        space = await http.post("/api/spaces", json={"subject": "数学", "chapter": "函数"})
+        other = "/api/spaces/" + space.json()["id"]
+        note = {"name": "样例", "text": "函数\n常数函数的导数为零。"}
+        assert (await http.post(other + "/documents", json=note)).status_code == 201
+        preview = await http.post(other + "/tutor/preview", json={"query": "导数"})
+        body = {"token": preview.json()["token"], "confirm": True}
+        stream = other + "/tutor/stream"
+        assert events(await http.post(stream, json=body))[-1][0] == "error"
+        assert (await http.get(chapter)).json() == {**quiz, "draft": saved}
+        batch = {**saved, "sheet": "A,B?,C,跳,D", "confirm_submission": True}
+        result = (await http.post(chapter + "/submissions", json=batch)).json()
+        assert result["summary"]["counts"] == {"right": 2, "wrong": 2, "self_skipped": 1}
+        assert events(await http.post(stream, json=body))[-1][0] == "done"
+        assert (await http.post(chapter + "/submissions", json=batch)).json() == result
+        assert (await http.get(chapter)).json()["result"] == result
 
 
 async def test_t08_deleting_the_graded_space_purges_only_its_own_copy_and_history(
