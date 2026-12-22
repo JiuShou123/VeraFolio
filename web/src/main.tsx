@@ -513,6 +513,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
           {!space.practice && !space.sprint && (
             space.candidate_topics.includes(card.topic) ? (
               <button
+                autoFocus
                 disabled={isPending}
                 onClick={() => mutate({ practice: card.topic, round_token: space.id })}
               >
