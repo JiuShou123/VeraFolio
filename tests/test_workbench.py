@@ -838,10 +838,10 @@ async def test_two_step_hints_are_ordered_idempotent_and_restored_without_a_solu
     assert (await client.patch(url, json={**step, "hint": 2})).status_code == 409
     assert (await client.patch(url, json={**step, "hint": True})).status_code == 422
     first = (await client.patch(url, json=step)).json()
-    assert first["practice"]["hints"] == ["先在环上找出起点和移动方向。"]
+    assert first["practice"]["hints"] == ["从队头下标沿出队方向计算下一写入位。"]
     assert (await client.patch(url, json=step)).json() == first
     two = (await client.patch(url, json={**step, "hint": 2})).json()
-    assert two["practice"]["hints"][-1] == "从 8 出发，走两格后回到 0，还要再走两格。"
+    assert two["practice"]["hints"][-1] == "从下标 8 前进两步至下标 0，尚需前进两步。"
     assert two["practice"]["feedback"] is None
     assert two["result"] == original
     await client.patch(url, json={"study_mode": "learn_then_test"})
@@ -1023,6 +1023,7 @@ async def test_a_verified_candidate_is_supplied_once_and_can_earn_first_retest_e
     done = (await client.patch(url, json=answer)).json()
     assert done["practice"]["feedback"]["correct"]
     assert done["practice"]["feedback"]["citation"]["page"] == 1
+    assert "第 3 个出栈元素为 8" in done["practice"]["feedback"]["explanation"]
     assert done["result"]["summary"]["evidence"][topic] == [done["practice"]["attempt"]]
     assert done["result"]["summary"]["retest"]["passed"] == 1
     assert done["result"]["summary"]["mastery"][topic] == "verified_once"
@@ -1503,6 +1504,8 @@ async def test_all_queue_variants_use_tail_pointers_in_questions_hints_and_feedb
             done = (await client.patch(url, json={**select, "response": key})).json()
             assert done["practice"]["attempt"]["correct"]
             assert done["practice"]["feedback"]["citation"]["document"] == "教材"
+    assert "队尾下标的后继" in step["practice"]["hints"][0]
+    assert "(rear + 1) mod 3 = front" in done["practice"]["feedback"]["explanation"]
     assert done["result"]["summary"]["retest"]["assisted"] == 3
 
 
