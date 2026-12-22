@@ -88,7 +88,9 @@ export function Tutor({ space, doubt, topic }: { space: Workbench; doubt?: strin
           </label>
         )}
         <button disabled={pending} ref={trigger}>
-          {topic ? '生成本页变式' : doubt ? '预览这条追问' : '预览外发'}
+          {topic
+            ? space.reading_only ? '生成本页变式' : '生成新变式 · ' + topic
+            : doubt ? '预览这条追问' : '预览外发'}
         </button>
       </form>
       {preview.error && (
