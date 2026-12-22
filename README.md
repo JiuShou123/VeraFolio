@@ -51,6 +51,8 @@ uv run --locked scripts/check.py
 
 Web 默认向当前站点的 `/api/` 发送请求。开发时 Vite 已转发到本机 FastAPI。其他设备上的客户端需填写可从设备访问的 Server URL，例如 `https://study.example.org`，不带 `/api`、用户名、口令或查询参数。手机上的 `localhost` 指向手机本身。
 
+打开「连接设置」，输入地址和可选访问令牌，点击「检查并连接」。只有自检成功才会切换服务。地址和各服务的独立草稿保存在本机 IndexedDB，令牌只在当前标签页会话中使用。更换地址需重新填写令牌。看到「尚未保存」时，请按提示保留页面，待网络或存储恢复后点击「重试保存」。
+
 FastAPI 默认只监听 `127.0.0.1:8000`。本机试用可不设令牌。跨设备使用时，请先在后端终端设置独立的随机访问令牌，再按下方「本地开发」启动。使用可信的 HTTPS 反向代理转发 `/api/`，保留 `Authorization` 请求头，关闭 SSE 响应缓冲。请勿在 URL、构建变量、日志或仓库中保存令牌。
 
 ```powershell
@@ -60,6 +62,12 @@ $env:ACCESS_TOKEN = Read-Host 'OpenMind 单用户访问令牌' -MaskInput
 若 Web 页面与后端分属两个站点，在启动后端前将 `OPENMIND_WEB_ORIGIN` 设为页面的精确来源（协议、主机和可选端口），例如 `https://workbench.example.org`。默认允许本机 Vite 的 `http://127.0.0.1:5173`、`http://localhost:5173` 及 Tauri 的 `http://tauri.localhost`、`https://tauri.localhost`、`tauri://localhost`，不接受通配符。
 
 连接自检通过 `GET /api/health` 检查访问权限和数据库连接，成功返回 `{"status":"ok"}`。设置非空 `ACCESS_TOKEN` 后，健康检查、学习数据和两类事件流都需要 `Authorization: Bearer <令牌>`。缺失或错误时返回 401。该令牌仅用于登录本人的工作台，向模型发送资料仍需在对应空间单独确认。
+
+自动验收在 Chrome 两个视口中连接两台本机测试服务，每个服务使用独立数据库。接口测试还模拟 Tauri 来源进行跨源预检。这些检查未覆盖原生安装包、真机网络或 Android 明文 HTTP 策略。
+
+## 删除学习记录
+
+在当前空间选择「删除学习记录」并再次确认，会永久删除本空间已交卷的测验、已完成的练习和相关异议。已导入的资料、未交卷的答题卡和其他空间保持不变。若冲刺仍在进行或有未完成的复测依赖本轮成绩，系统会提示先退出冲刺或完成对应练习。
 
 ## 模型配置与外发控制
 
