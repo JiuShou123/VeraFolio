@@ -223,3 +223,81 @@ async def test_t05_suspend_exactly_the_three_rear_topics_then_replay_and_dispute
     assert held["attempts"] == raw["attempts"]
     restored = await client.patch(chapter, json={**item, "disputed": False})
     assert restored.json()["result"] == resolved
+
+
+async def test_t06_refresh_and_ten_minute_sprint_retain_the_unsubmitted_three_answers(
+    client, chapter
+):
+    quiz = (await client.patch(chapter, json={"study_mode": "direct_test"})).json()
+    draft = {**quiz["draft"], "sheet": "A,B?,C"}
+    assert (await client.put(chapter + "/draft", json=draft)).status_code == 200
+    refreshed = (await client.get(chapter)).json()
+    assert refreshed["draft"] == {**draft, "revision": 1}
+    assert refreshed["result"] is None
+    plan = (await client.post(chapter + "/sprint", json={"minutes": 10})).json()
+    assert [item["topic"] for item in plan["covered"]] == ["循环队列长度", "循环队列判满"]
+    command = {"start_sprint": {"minutes": 10}, "confirmed_plan": plan}
+    sprint = (await client.patch(chapter, json=command)).json()
+    assert sprint["sprint"] == plan and sprint["result"] is None
+    assert sprint["draft"] == refreshed["draft"] and sprint["quiz_pending"]
+    assert (await client.get(chapter)).json()["questions"] == quiz["questions"]
+    restored = (await client.patch(chapter, json={"end_sprint": True})).json()
+    assert restored == refreshed
+
+
+async def test_t07_outage_keeps_selection_grades_and_history_and_retry_never_regrades(
+    chapter, graded, database_url
+):
+    batch, original = graded
+    async with workbench_client(database_url, llm=DeterministicFakeLLM(fail_once=True)) as http:
+        doc = {"name": "回绕样例", "text": "栈与队列\n下标回绕发生在数组末端。"}
+        assert (await http.post(chapter + "/documents", json=doc)).status_code == 201
+        start = {"round_token": batch["batch_token"], "practice": "循环队列长度"}
+        card = (await http.patch(chapter, json=start)).json()["practice"]
+        select = {"practice_token": card["batch_token"], "selection": "C"}
+        before = (await http.patch(chapter, json=select)).json()
+        assert before["practice"]["sheet"] == "C"
+        path = chapter + "/tutor"
+        preview = (await http.post(path + "/preview", json={"query": "下标回绕"})).json()
+        body = {"token": preview["token"], "confirm": True}
+        failure = events(await http.post(path + "/stream", json=body))
+        assert any(event == "delta" for event, _ in failure)
+        assert failure[-1][0] == "error"
+        interrupted = (await http.get(chapter)).json()
+        assert interrupted["practice"] == before["practice"]
+        assert interrupted["result"]["attempts"] == original["attempts"]
+        answer = {"practice_token": card["batch_token"], "response": "C"}
+        graded_locally = (await http.patch(chapter, json=answer)).json()["result"]
+        assert len(graded_locally["retests"]) == 1
+        assert graded_locally["retests"][0]["attempt"]["correct"] is True
+        retry = events(await http.post(path + "/stream", json=body))
+        assert retry[-1][0] == "done"
+        assert "".join(d["text"] for e, d in retry if e == "delta") == "根据原文，下标回绕发生在数组末端。"
+        assert (await http.post(chapter + "/submissions", json=batch)).json() == graded_locally
+        assert (await http.patch(chapter, json=answer)).json()["result"] == graded_locally
+
+
+async def test_t08_deleting_the_graded_space_purges_only_its_own_copy_and_history(
+    client, chapter, graded
+):
+    batch, _ = graded
+    space = await client.post("/api/spaces", json={"subject": "算法", "chapter": "栈与队列"})
+    other = "/api/spaces/" + space.json()["id"]
+    name = "同名自编讲义"
+    for url, marker in [(chapter, "删除空间"), (other, "保留空间")]:
+        source = {"name": name, "text": f"栈与队列\n{marker}的循环队列资料"}
+        assert (await client.post(url + "/documents", json=source)).status_code == 201
+        hits = (await client.post(url + "/search", json={"query": "循环队列"})).json()
+        assert [h["passage"] for h in hits] == [f"{marker}的循环队列资料"]
+    saved = (await client.get(other)).json()
+    preview = (await client.post(chapter + "/tutor/preview", json={"query": "循环队列"})).json()
+    assert (await client.delete(chapter)).status_code == 204
+    assert (await client.get(chapter)).status_code == 404
+    assert (await client.get(chapter + "/documents")).status_code == 404
+    assert (await client.post(chapter + "/search", json={"query": "循环队列"})).status_code == 404
+    assert (await client.post(chapter + "/submissions", json=batch)).status_code == 404
+    old = {"token": preview["token"], "confirm": True}
+    assert (await client.post(chapter + "/tutor/stream", json=old)).status_code == 409
+    assert (await client.get(other)).json() == saved
+    remaining = await client.post(other + "/search", json={"query": "循环队列"})
+    assert [h["passage"] for h in remaining.json()] == ["保留空间的循环队列资料"]
