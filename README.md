@@ -58,7 +58,7 @@ OpenMind 面向个人讲义、教材、论文与技术文档，将**确定性学
 |---|---|---|---|
 | **Windows x64（安装版）** | `OpenMind_0.1.0_x64-setup.exe` | NSIS 安装包（约 `1.9 MiB`，未签名） | [下载安装包](https://github.com/Koala-No/openmind/releases/download/v0.1.0/OpenMind_0.1.0_x64-setup.exe) |
 | **Windows x64（便携版）** | `openmind.exe` | 免安装单文件可执行程序（约 `8.0 MiB`） | [下载便携版](https://github.com/Koala-No/openmind/releases/download/v0.1.0/openmind.exe) |
-| **Android（调试版）** | `app-universal-debug.apk` | 四架构通用 Debug APK（未签名，供本机/局域网验证） | [下载 APK](https://github.com/Koala-No/openmind/releases/download/v0.1.0/app-universal-debug.apk) |
+| **Android（arm64 正式版）** | `OpenMind_0.1.0_android-arm64.apk` | `arm64-v8a` Release 签名版（约 `10.8 MiB`，可直接安装） | [下载 APK](https://github.com/Koala-No/openmind/releases/download/v0.1.0/OpenMind_0.1.0_android-arm64.apk) |
 
 ## 系统架构
 
