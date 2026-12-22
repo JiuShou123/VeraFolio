@@ -55,7 +55,7 @@ function QuizHelp({ space, pending, study, id }: QuizProps & { id: string }) {
         </button>
         {!aid && (
           <button ref={help} aria-expanded={confirm} onClick={() => setConfirm(!confirm)}>
-            立即求助
+            请求解答
           </button>
         )}
       </div>
@@ -77,17 +77,17 @@ function QuizHelp({ space, pending, study, id }: QuizProps & { id: string }) {
             )
           }}
         >
-          <p>仅在本空间记录，交卷后随本题一起回顾。</p>
+          <p>疑问仅保存在当前学习空间，交卷后可随题查看。</p>
           <textarea
             name="doubt"
-            aria-label="我的疑问"
+            aria-label="本题疑问"
             className="mt-2 w-full rounded-lg border bg-white p-3"
             autoFocus
             required
             maxLength={500}
             disabled={pending}
           />
-          <button disabled={pending}>留到交卷后</button>
+          <button disabled={pending}>保存疑问</button>
         </form>
       )}
       {(aid || confirm) && (
@@ -100,13 +100,13 @@ function QuizHelp({ space, pending, study, id }: QuizProps & { id: string }) {
         >
           {aid ? (
             <>
-              <strong>已转为辅助练习 · 本题不计独立正确</strong>
+              <strong>已转为辅助练习 · 本题不计入掌握证据</strong>
               <p>标准答案 {aid.answer}</p>
               <p>{aid.explanation}</p>
             </>
           ) : (
             <>
-              <p>确认后将显示答案与解法。本题不计独立正确，其他题仍可独立作答。此操作无法撤销。</p>
+              <p>确认后将显示答案与解法，操作不可撤销。本题不计入掌握证据，其他题仍可独立作答。</p>
               <div className="flex flex-wrap gap-x-2">
                 <button
                   autoFocus
@@ -264,7 +264,7 @@ export function Quiz({
       <div className="flex justify-between items-center">
         <h2>
           <List aria-hidden />
-          答题卡
+          批量答题卡
         </h2>
         <button disabled={submit.isPending || previous === undefined} onClick={() => edit(previous!, true)}>
           撤销
@@ -291,7 +291,7 @@ export function Quiz({
       {conflict ? (
         <>
           <p role="alert" className="whitespace-pre-wrap wrap-anywhere">
-            另一设备已更新，已同步答案为 {saved.current.sheet || '全空'}。请核对后选择。
+            另一设备已更新答案。已同步的作答为 {saved.current.sheet || '全部未答'}。请核对后选择保留的版本。
           </p>
           <button id="sync-action" onClick={() => edit(saved.current.sheet)}>采用已同步答案</button>
           <button onClick={() => edit(sheet)}>保留本机答案并同步</button>
@@ -299,8 +299,8 @@ export function Quiz({
       ) : (
         status.startsWith('尚未保存') && <button id="sync-action" onClick={() => edit(sheet)}>重试保存</button>
       )}
-      <p>用逗号或换行分隔。选项后加 ? 表示不确定，单写 ? 表示不会，跳表示跳过。</p>
-      <h3>作答预览 · 点击题号定位</h3>
+      <p>答案用逗号或换行分隔。选项后加 ? 表示不确定，单独输入 ? 表示不会，输入「跳」表示自评跳过。</p>
+      <h3>作答预览 · 选择题号定位</h3>
       {questions.map(({ id }, i) => (
         <a
           key={id}

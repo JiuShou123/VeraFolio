@@ -367,7 +367,7 @@ test('a practice selection survives server storage failure and retries without s
   await expect(panel.getByRole('button', { name: '返回练习重试' })).toHaveCount(0)
   await page.reload()
   await expect(option).toBeChecked()
-  await expect(card.getByRole('button', { name: '提交这题' })).toBeEnabled()
+  await expect(card.getByRole('button', { name: '提交本题' })).toBeEnabled()
   await expect(card.getByText(/标准答案/)).toHaveCount(0)
 })
 

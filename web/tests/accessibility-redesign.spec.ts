@@ -351,8 +351,8 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     const activeSprintBtn = page.getByRole('button', { name: /冲刺中/ })
     await activeSprintBtn.click()
     await expect(sprintStatus).toBeFocused()
-    await page.getByRole('button', { name: '看答案' }).click()
-    await expect(page.getByRole('region', { name: '变式练习' })).toContainText('已看解析')
+    await page.getByRole('button', { name: '查看答案' }).click()
+    await expect(page.getByRole('region', { name: '变式练习' })).toContainText('已查看解析')
     await page.getByRole('button', { name: '退出冲刺' }).click()
     await restoreWalkthrough(page)
 
@@ -520,8 +520,8 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
       practiceBtn.locator('span').first().boundingBox(),
     ])
     expect(labelBox!.x - btnBox0!.x).toBeLessThanOrEqual(20)
-    await page.getByRole('button', { name: '看答案' }).click()
-    await expect(page.getByRole('region', { name: '变式练习' })).toContainText('已看解析')
+    await page.getByRole('button', { name: '查看答案' }).click()
+    await expect(page.getByRole('region', { name: '变式练习' })).toContainText('已查看解析')
     await restoreWalkthrough(page)
 
     const created = await request.post('/api/spaces', { data: { subject: '级联验证', chapter: '样章' } })
