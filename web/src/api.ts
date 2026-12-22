@@ -174,7 +174,7 @@ export async function tutorStream(
   signal: AbortSignal,
   progress: (text: string) => void,
   answer: (text: string) => void,
-): Promise<Citation[]> {
+): Promise<{ kind: 'answer' | 'variant'; citations: Citation[] }> {
   const response = await send('/' + space + '/tutor/stream', 'POST', { token, confirm: true }, signal)
   const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader()
   const interrupted = new Error('模型服务中断，请重试。')
@@ -190,7 +190,8 @@ export async function tutorStream(
         const event = /^event: *(.+)$/m.exec(frame)?.[1]
         if (!event) continue
         const data = JSON.parse(/^data: *(.+)$/m.exec(frame)?.[1] ?? 'null')
-        if (event === 'done' && data?.kind === 'answer' && Array.isArray(data.citations)) return data.citations
+        if (event === 'done' && ['answer', 'variant'].includes(data?.kind) && Array.isArray(data.citations))
+          return data
         if (typeof data?.text !== 'string') throw interrupted
         if (event === 'error') throw new Error(data.text)
         if (event === 'progress') progress(data.text)

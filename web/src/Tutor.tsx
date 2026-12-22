@@ -21,7 +21,7 @@ export function Consent({ space }: { space: Workbench }) {
   )
 }
 
-export function Tutor({ space, doubt }: { space: Workbench; doubt?: string }) {
+export function Tutor({ space, doubt, topic }: { space: Workbench; doubt?: string; topic?: string }) {
   const input = useRef<HTMLInputElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const refocus = () => (input.current ?? trigger.current)?.focus()
@@ -50,8 +50,8 @@ export function Tutor({ space, doubt }: { space: Workbench; doubt?: string }) {
     networkMode: 'always',
     gcTime: 0,
     onMutate: () => generate.reset(),
-    mutationFn: (query: string) =>
-      request<TutorPreview>('/' + space.id + '/tutor/preview', 'POST', { query }),
+    mutationFn: (subject: string) =>
+      request<TutorPreview>('/' + space.id + '/tutor/preview', 'POST', topic ? { topic } : { query: subject }),
   })
   const data = preview.data
   const pending = preview.isPending || generate.isPending
@@ -65,15 +65,15 @@ export function Tutor({ space, doubt }: { space: Workbench; doubt?: string }) {
     if (data) review.current?.focus()
   }, [data])
   return (
-    <section className="tutor" aria-label="AI 辅导">
+    <section className="tutor" aria-label={topic ? 'AI 出题' : 'AI 辅导'}>
       <form
         className="follow-up"
         onSubmit={(event) => {
           event.preventDefault()
-          preview.mutate(doubt ?? input.current!.value.trim())
+          preview.mutate(topic ?? doubt ?? input.current!.value.trim())
         }}
       >
-        {!doubt && (
+        {!doubt && !topic && (
           <label>
             向 AI 追问
             <input
@@ -87,7 +87,9 @@ export function Tutor({ space, doubt }: { space: Workbench; doubt?: string }) {
             />
           </label>
         )}
-        <button disabled={pending} ref={trigger}>{doubt ? '预览这条追问' : '预览外发'}</button>
+        <button disabled={pending} ref={trigger}>
+          {topic ? '生成本页变式' : doubt ? '预览这条追问' : '预览外发'}
+        </button>
       </form>
       {preview.error && (
         <p role="alert">{preview.error instanceof TypeError ? '连接失败，请重新预览。' : preview.error.message}</p>
@@ -97,14 +99,14 @@ export function Tutor({ space, doubt }: { space: Workbench; doubt?: string }) {
           <h2>外发预览</h2>
           <p>服务提供方 · {data.provider}</p>
           <p>模型 · {data.model}</p>
-          <p className="whitespace-pre-wrap">问题 · {preview.variables}</p>
+          <p className="whitespace-pre-wrap">{topic ? '生成变式' : '问题'} · {preview.variables}</p>
           {data.passages.map((source, index) => (
             <div key={index}>
               <h3>{source.document} · 第 {source.page} 页</h3>
               <blockquote className="whitespace-pre-wrap">{source.passage}</blockquote>
             </div>
           ))}
-          <p>确认后将发送以上问题和原文片段。撤销授权可阻止后续外发，已发送的内容无法收回。</p>
+          <p>确认后将发送以上{topic ? '出题要求' : '问题'}和原文片段。撤销授权可阻止后续外发，已发送的内容无法收回。</p>
           <div className="flex flex-wrap gap-x-2">
             <button
               onClick={() => {
@@ -121,9 +123,9 @@ export function Tutor({ space, doubt }: { space: Workbench; doubt?: string }) {
         </section>
       )}
       {data && generate.isError && controller.current?.signal.aborted ? (
-        <p role="status">已取消生成。问题已保留。</p>
+        <p role="status">已取消生成。{!topic && '问题已保留。'}</p>
       ) : data && !generate.isIdle && (
-        <section className="detail" aria-label="AI 回答">
+        <section className="detail" aria-label={topic ? '变式生成' : 'AI 回答'}>
           {generate.isPending && (
             <>
               <p role="status">{progress}</p>
@@ -147,10 +149,12 @@ export function Tutor({ space, doubt }: { space: Workbench; doubt?: string }) {
               </p>
               <button onClick={() => generate.mutate(data.token)}>重试生成</button>
             </>
+          ) : topic ? (
+            generate.isSuccess && <p role="status">生成完成，正在打开练习…</p>
           ) : (
             <>
               <p className="whitespace-pre-wrap">{answer}</p>
-              {generate.data?.map((source, index) => (
+              {generate.data?.citations.map((source, index) => (
                 <div key={index}>
                   <h3>{source.document} · 第 {source.page} 页</h3>
                   <Reading citation={source} />
