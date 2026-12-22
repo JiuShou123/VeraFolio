@@ -84,10 +84,8 @@ export function Materials({ workbench }: { workbench: Workbench }) {
     queryFn: () => request<SourceDocument[]>(path),
     gcTime: 0,
   })
-  const refresh = async () => {
-    await client.invalidateQueries({ queryKey: ['space', space] })
-    await documents.refetch()
-  }
+  const refresh = () =>
+    Promise.all([documents.refetch(), client.invalidateQueries({ queryKey: ['space', space] })])
   const [importing, setImporting] = useState<'pdf' | 'text' | null>(null)
   const [editing, setEditing] = useState('')
   const [saving, setSaving] = useState(false)

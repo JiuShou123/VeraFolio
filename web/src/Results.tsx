@@ -1,3 +1,4 @@
+import type React from 'react'
 import { useEffect, useRef } from 'react'
 import type { Action, BatchResult, Workbench } from './api'
 import { AttemptGrade } from './AttemptGrade'
@@ -8,7 +9,7 @@ import { Reading } from './Reading'
 import { MissingVariant, Practice, variantLabel } from './Practice'
 import { Tutor } from './Tutor'
 
-const states: Record<string, string> = {
+export const masteryLabels: Record<string, string> = {
   unverified: '未验证',
   needs_remediation: '待补',
   needs_verification: '待独立验证',
@@ -17,7 +18,7 @@ const states: Record<string, string> = {
   conflict_suspended: '暂停计分',
 }
 
-function stateBadgeClass(state: string) {
+export function masteryBadgeClass(state: string) {
   if (state === 'provisionally_mastered') return 'om-badge om-badge-ok'
   if (state === 'needs_remediation' || state === 'conflict_suspended') return 'om-badge om-badge-err'
   if (state === 'needs_verification') return 'om-badge om-badge-warn'
@@ -30,13 +31,17 @@ export function ResultsLedger({
   result,
   pending,
   study,
+  autoFocusSummary = false,
+  onSummaryFocused,
   onJumpToCenter,
 }: {
   space: Workbench
   result: BatchResult
   pending: boolean
   study: (action: Action) => void
-  onJumpToCenter?: () => void
+  autoFocusSummary?: boolean
+  onSummaryFocused?: () => void
+  onJumpToCenter?: (targetId?: string, event?: React.MouseEvent) => void
 }) {
   const { attempts, summary, feedback } = result
   const card = space.practice
@@ -47,9 +52,10 @@ export function ResultsLedger({
   const paused = result.conflict?.active ? '原题选项与当前约定不匹配' : '待确认教材约定'
   const disputed = feedback.filter((item) => item?.disputed).length
   useEffect(() => {
-    void localDraft(space.id, null).catch(() => {})
-    if (!card) summaryRef.current?.focus()
-  }, [space.id, attempts[0]?.batch_token])
+    if (!autoFocusSummary || card) return
+    summaryRef.current?.focus()
+    onSummaryFocused?.()
+  }, [autoFocusSummary, card, onSummaryFocused])
 
   return (
     <section
@@ -99,18 +105,45 @@ export function ResultsLedger({
                 onJumpToCenter?.()
               }}
             >
-              {topic} · {result.missing_topics.includes(topic) ? '待补题' : states[mastery[topic]]}
+              {topic} · {result.missing_topics.includes(topic) ? '待补题' : masteryLabels[mastery[topic]]}
             </button>
           )
         return (
-          <a key={topic} href={'#' + attempts[index].question_id} onClick={() => onJumpToCenter?.()}>
+          <a
+            key={topic}
+            href={'#' + attempts[index].question_id}
+            onClick={(event) => onJumpToCenter?.(attempts[index].question_id, event)}
+          >
             <span>
               第 {index + 1} 题 · {topic}
             </span>
-            <strong className={stateBadgeClass(mastery[topic])}>{states[mastery[topic]]}</strong>
+            <strong className={masteryBadgeClass(mastery[topic])}>{masteryLabels[mastery[topic]]}</strong>
           </a>
         )
       })}
+      {Object.keys(mastery).length > 0 && (
+        <>
+          <h3>考点掌握状态</h3>
+          <table className="om-mastery-table" aria-label="考点掌握状态">
+            <thead>
+              <tr>
+                <th scope="col">考点</th>
+                <th scope="col">状态</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Object.entries(mastery).map(([topic, state]) => (
+                <tr key={topic}>
+                  <td>{topic}</td>
+                  <td>
+                    <span className={masteryBadgeClass(state)}>{masteryLabels[state] ?? state}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
       <h3>新题独立通过率</h3>
       {retest.total ? (
         <>
@@ -161,7 +194,7 @@ export function ResultsReview({
   const paused = result.conflict?.active ? '原题选项与当前约定不匹配' : '待确认教材约定'
   useEffect(() => {
     void localDraft(space.id, null).catch(() => {})
-  }, [space.id])
+  }, [space.id, round])
 
   if (card) {
     return <Practice key={card.batch_token} card={card} space={space} study={study} pending={pending} />
@@ -227,7 +260,7 @@ export function ResultsReview({
           <section className="review" key={attempt.question_id} id={attempt.question_id}>
             <h2>
               第 {i + 1} 题 · {attempt.topic}
-              <span className={stateBadgeClass(mastery[attempt.topic])}>{states[mastery[attempt.topic]]}</span>
+              <span className={masteryBadgeClass(mastery[attempt.topic])}>{masteryLabels[mastery[attempt.topic]]}</span>
             </h2>
             <p>{question.prompt}</p>
             {result.doubts?.[question.id]?.map((note) => (

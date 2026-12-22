@@ -2,8 +2,8 @@ import type { Page } from '@playwright/test'
 
 export async function openPane(page: Page, pane: '资料与目录' | '学习主区' | '证据与账本') {
   if (page.viewportSize()!.width < 1100) {
-    const tab = page.getByRole('tablist', { name: '工作区切换' }).getByRole('tab', { name: pane })
-    if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click()
+    const btn = page.getByRole('group', { name: '工作区切换' }).getByRole('button', { name: pane })
+    if ((await btn.getAttribute('aria-pressed')) !== 'true') await btn.click()
   }
 }
 

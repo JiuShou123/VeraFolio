@@ -408,7 +408,7 @@ test('personal notes sprint stays inside this subject with a citation and no inv
     await materials.getByLabel('资料正文').fill('导数\n变化率\nf′(x) = 2x\n\n单调性\n\n极值')
     await materials.getByRole('button', { name: '导入文字' }).click()
     await openRightTab(page, '掌握账本')
-    const ledger = page.getByRole('complementary', { name: '学习记录' })
+    const ledger = page.getByRole('region', { name: '学习记录' })
     await expect(ledger).toContainText('待补题')
     await expect(page.getByRole('figure')).toHaveCount(0)
     await openPane(page, '学习主区')
@@ -577,6 +577,7 @@ test('a configured unit without readable sources remains uncovered in scope and 
     await button(page, '还剩 10 分钟').click()
     await expect(page.getByRole('region', { name: '冲刺预览' })).toContainText('词汇 · 短语待补资料')
     await button(page, '开始冲刺').click()
+    await openScope(page)
     await expect(units.filter({ hasText: '词汇' })).toContainText('未覆盖')
   } finally {
     await request.delete('/api/spaces/' + id)

@@ -31,7 +31,7 @@ import {
 import { Materials, Remove, type SourceDocument } from './Materials'
 import { Reading } from './Reading'
 import { Quiz } from './Quiz'
-import { ResultsLedger, ResultsReview } from './Results'
+import { masteryBadgeClass, masteryLabels, ResultsLedger, ResultsReview } from './Results'
 import { Practice } from './Practice'
 import { Sprint, SprintClock } from './Sprint'
 import { Queue } from './Queue'
@@ -225,6 +225,15 @@ function SpaceCreateForm({ onCreated, onCancel }: { onCreated?: () => void; onCa
   )
 }
 
+function isLocalServer(address: string) {
+  try {
+    const { hostname } = new URL(address)
+    return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]' || hostname === '::1'
+  } catch {
+    return false
+  }
+}
+
 function defaultRightTab(space: Workbench): RightTab {
   if (space.sprint) return 'ledger'
   if (space.draft) return 'evidence'
@@ -261,15 +270,21 @@ function Chapter({
 
   const [leftCollapsed, setLeftCollapsed] = useState(false)
   const [rightCollapsed, setRightCollapsed] = useState(false)
-  const [creatingSpace, setCreatingSpace] = useState(false)
-  const [scopeOpen, setScopeOpen] = useState(false)
-  const [sprintOpen, setSprintOpen] = useState(false)
+  const [activeTopPanel, setActiveTopPanel] = useState<'scope' | 'create' | 'sprint' | null>(null)
   const [rightTab, setRightTab] = useState<RightTab>(() => defaultRightTab(space))
   const [mobilePane, setMobilePane] = useState<MobilePane>('center')
   const [sheetHost, setSheetHost] = useState<HTMLDivElement | null>(null)
+  const [focusSummary, setFocusSummary] = useState(false)
+  const [scrollTarget, setScrollTarget] = useState<string | null>(null)
   const rightTabRefs = useRef<(HTMLButtonElement | null)[]>([])
-  const mobileTabRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const sprintBarRef = useRef<HTMLElement>(null)
   const prevStage = useRef(stageKey)
+
+  const creatingSpace = activeTopPanel === 'create'
+  const scopeOpen = activeTopPanel === 'scope'
+  const sprintOpen = activeTopPanel === 'sprint'
+  const toggleTopPanel = (panel: 'scope' | 'create' | 'sprint') =>
+    setActiveTopPanel((current) => (current === panel ? null : panel))
 
   useEffect(() => {
     if (prevStage.current === stageKey) return
@@ -278,8 +293,27 @@ function Chapter({
   }, [stageKey])
 
   useEffect(() => {
+    if (!scrollTarget || (!isDesktop && mobilePane !== 'center')) return
+    const id = scrollTarget
+    setScrollTarget(null)
+    requestAnimationFrame(() => {
+      document.getElementById(id)?.scrollIntoView({ block: 'start' })
+    })
+  }, [scrollTarget, mobilePane, isDesktop])
+
+  function jumpToCenter(targetId?: string, event?: React.MouseEvent) {
+    setMobilePane('center')
+    if (targetId && !isDesktop) {
+      event?.preventDefault()
+      setScrollTarget(targetId)
+    }
+  }
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!isDesktop || !(event.ctrlKey || event.metaKey)) return
+      if (!isDesktop || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
+      const target = event.target as HTMLElement | null
+      if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return
       const key = event.key.toLowerCase()
       if (key === 'b') {
         event.preventDefault()
@@ -308,7 +342,7 @@ function Chapter({
     },
     onSuccess: (updated, action) => {
       client.setQueryData(['space', updated.id], updated)
-      if ('start_sprint' in action || 'end_sprint' in action) setSprintOpen(false)
+      if ('start_sprint' in action || 'end_sprint' in action) setActiveTopPanel(null)
     },
     onError: (_, action) => {
       if ('start_sprint' in action) void client.invalidateQueries({ queryKey: ['space', space.id] })
@@ -316,10 +350,17 @@ function Chapter({
   })
 
   const sources = cards.map(({ citation }) => [citation?.document_id, citation?.page])
+  const showTutor =
+    !space.quiz_pending &&
+    !space.sprint &&
+    !space.draft &&
+    !space.result &&
+    !space.practice &&
+    space.tutor_available
   const documents = useQuery({
     queryKey: ['documents', space.id],
     queryFn: () => request<SourceDocument[]>('/' + space.id + '/documents'),
-    enabled: !space.sprint && !space.draft,
+    enabled: showTutor,
     gcTime: 0,
   })
   const coverageEntries = Object.entries(space.coverage)
@@ -351,6 +392,445 @@ function Chapter({
     (!!space.practice || !!space.candidate_topics?.length)
 
   const citationParts = card?.citation ? card.citation.page_text.split(card.citation.passage) : null
+  const quizDock = isDesktop && !!space.draft && !space.sprint
+  const backendBadge = offlineError
+    ? { label: '连接异常', tone: 'om-badge om-badge-err' }
+    : storageUnavailable
+      ? { label: '临时连接', tone: 'om-badge om-badge-warn' }
+      : webOrigin && server === webOrigin
+        ? { label: '已连接本站', tone: 'om-badge om-badge-ok' }
+        : isLocalServer(server)
+          ? { label: '本地服务', tone: 'om-badge om-badge-ok' }
+          : { label: '远端服务', tone: 'om-badge om-badge-ok' }
+
+  const hasEvidenceCitation = !!(card?.citation && !space.result && !space.practice && !space.sprint)
+  const hasEvidenceDiagram = !!(
+    card?.diagram_type === 'circular_queue' &&
+    space.diagram &&
+    !space.sprint &&
+    !space.result &&
+    !space.practice
+  )
+
+  const rightPane = (
+    <aside key="right" id="om-pane-right" className="om-pane-right" aria-label="证据与账本">
+      {quizDock && <div ref={setSheetHost} className="om-quiz-sheet-host" />}
+      <div className="om-right-tabs" role="tablist" aria-label="右栏功能切换">
+        {rightTabs.map((tab, idx) => (
+          <button
+            key={tab.id}
+            ref={(el) => {
+              rightTabRefs.current[idx] = el
+            }}
+            id={'om-rtab-' + tab.id}
+            type="button"
+            role="tab"
+            className="om-right-tab"
+            tabIndex={rightTab === tab.id ? 0 : -1}
+            aria-selected={rightTab === tab.id}
+            aria-controls={'om-rpanel-' + tab.id}
+            onClick={() => setRightTab(tab.id)}
+            onKeyDown={(e) => onTabKeyDown(e, rightTabs, idx, setRightTab, rightTabRefs)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      <div
+        role="tabpanel"
+        id="om-rpanel-evidence"
+        aria-labelledby="om-rtab-evidence"
+        hidden={rightTab !== 'evidence'}
+        tabIndex={0}
+        className="om-right-body"
+      >
+        {space.draft && !space.sprint ? (
+          <div className="om-panel-card">
+            <span className="om-section-title">测验作答中</span>
+            <p className="om-muted-note">
+              {isDesktop
+                ? '测验进行中已隐藏原文证据与交互图示，请在上方答题卡核对并确认交卷。'
+                : '测验进行中已隐藏原文证据与交互图示。请切回「学习主区」完成批量答题卡。'}
+            </p>
+          </div>
+        ) : space.quiz_pending ? (
+          <div className="om-panel-card">
+            <span className="om-section-title">统测尚未交卷</span>
+            <p className="om-muted-note">交卷前暂不展示原文证据与交互图示。</p>
+          </div>
+        ) : (
+          <>
+            {hasEvidenceCitation && card?.citation && (
+              <div className="om-panel-card">
+                <div className="om-section-header">
+                  <span className="om-section-title">原文引用证据</span>
+                  <span className="om-badge om-badge-accent">第 {card.citation.page} 页</span>
+                </div>
+                <p className="om-muted-note">{card.citation.document}</p>
+                <blockquote className="om-cite-quote">
+                  {citationParts && citationParts.length > 1 ? (
+                    <>
+                      {citationParts[0]}
+                      <mark>{card.citation.passage}</mark>
+                      {citationParts.slice(1).join(card.citation.passage)}
+                    </>
+                  ) : (
+                    <mark>{card.citation.passage}</mark>
+                  )}
+                </blockquote>
+              </div>
+            )}
+            {rightTab === 'evidence' && hasEvidenceDiagram && space.diagram && (
+              <Queue key={space.conflict?.active} {...space.diagram} />
+            )}
+            {!hasEvidenceCitation && !hasEvidenceDiagram && (
+              <div className="om-panel-card">
+                <span className="om-section-title">原文证据</span>
+                <p className="om-muted-note">
+                  {space.result
+                    ? '可在逐题回顾中点击「回到原文」查看各题出处。'
+                    : space.practice || space.sprint
+                      ? '提交本题后可在练习卡内查看原文证据。'
+                      : '当前章节暂无可展示的原文证据，可在左侧导入学习资料。'}
+                </p>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      <div
+        role="tabpanel"
+        id="om-rpanel-ledger"
+        aria-labelledby="om-rtab-ledger"
+        hidden={rightTab !== 'ledger'}
+        tabIndex={0}
+        className="om-right-body"
+      >
+        {space.conflict && !space.draft && !space.result && !space.sprint && (
+          <div className="om-panel-card om-conflict-notice" role={space.conflict.active ? undefined : 'alert'}>
+            <div className="om-section-header">
+              <span className="om-section-title">约定冲突提醒</span>
+              <span className={space.conflict.active ? 'om-badge om-badge-ok' : 'om-badge om-badge-err'}>
+                {space.conflict.active ? '已锁定约定' : '相关考点暂停计分'}
+              </span>
+            </div>
+            <p className="om-muted-note">
+              {space.conflict.active
+                ? '已按当前生效约定判定涉及 rear 的考点。'
+                : '资料中存在 rear 定义冲突，确认生效约定前相关考点暂不自动计分。'}
+            </p>
+          </div>
+        )}
+        {space.draft && !space.sprint ? (
+          <div className="om-panel-card">
+            <span className="om-section-title">掌握账本</span>
+            <p className="om-muted-note">
+              当前测验尚未交卷，确认交卷后将通过事件重放更新考点掌握状态与补弱队列。
+            </p>
+          </div>
+        ) : space.result && !space.sprint ? (
+          <ResultsLedger
+            space={space}
+            result={space.result}
+            pending={isPending}
+            study={mutate}
+            autoFocusSummary={focusSummary}
+            onSummaryFocused={() => setFocusSummary(false)}
+            onJumpToCenter={jumpToCenter}
+          />
+        ) : showPracticeQueue ? (
+          <nav className="om-panel-card om-practice-queue" aria-label="单题练习">
+            <h2>{space.sprint ? '冲刺队列' : '本章练习'}</h2>
+            {(space.sprint?.covered ?? space.recommendations).map(({ topic, minutes, reason }) => (
+              <button
+                className="flex-col items-start text-left"
+                key={topic}
+                disabled={isPending || space.sprint_done.includes(topic)}
+                aria-label={'练习 · ' + topic}
+                onClick={() => {
+                  setMobilePane('center')
+                  mutate({ practice: topic, round_token: space.practice?.round_token ?? space.id })
+                }}
+              >
+                <span>
+                  {topic} · {minutes} 分钟
+                </span>
+                <small className="text-[var(--ink-muted)]">
+                  {space.sprint_done.includes(topic) ? '已记录' : reason}
+                </small>
+              </button>
+            ))}
+            {space.candidate_topics.map((topic) => (
+              <button
+                key={topic}
+                disabled={isPending}
+                onClick={() => {
+                  setMobilePane('center')
+                  mutate({ practice: topic, round_token: space.id })
+                }}
+              >
+                AI 变式 · {topic}
+              </button>
+            ))}
+            {space.sprint && (
+              <>
+                {space.sprint.review_minutes > 0 && (
+                  <p className="om-muted-note">留 {space.sprint.review_minutes} 分钟复盘。</p>
+                )}
+                <h3>本轮未覆盖</h3>
+                {space.sprint.deferred.map(({ topic, reason }) => (
+                  <p key={topic} className="om-muted-note">
+                    {topic} · {reason}
+                  </p>
+                ))}
+              </>
+            )}
+          </nav>
+        ) : card?.citation && space.reading_only ? (
+          <section className="om-panel-card" aria-label="学习记录">
+            <h2>学习记录</h2>
+            <strong>
+              {card.citation.document} · 第 {card.citation.page} 页
+            </strong>
+            <p className="om-muted-note">
+              阅读位置 · 第 {position + 1} / {cards.length} 张
+            </p>
+            {!space.practice && <p className="om-muted-note">待补题 · 回看原文不计独立复测。</p>}
+            {space.sprint && (
+              <>
+                <h3 className="text-xs font-semibold text-[var(--ink-muted)] mt-2">本轮未覆盖</h3>
+                {space.sprint.deferred.map(({ topic, reason }) => (
+                  <p key={topic} className="om-muted-note">
+                    {topic} · {reason}
+                  </p>
+                ))}
+              </>
+            )}
+          </section>
+        ) : (
+          <div className="om-panel-card">
+            <div className="om-section-header">
+              <span className="om-section-title">掌握账本</span>
+              <span className="om-badge">待测验</span>
+            </div>
+            <p className="om-muted-note">
+              完成本轮测验后，系统将根据有效作答、提示记录与异议状态重放推导各考点掌握状态。
+            </p>
+            {!space.reading_only && (
+              <button
+                className="primary self-start"
+                disabled={isPending}
+                onClick={() => {
+                  setMobilePane('center')
+                  mutate({ study_mode: 'direct_test' })
+                }}
+              >
+                直接开始本章测验
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div
+        role="tabpanel"
+        id="om-rpanel-privacy"
+        aria-labelledby="om-rtab-privacy"
+        hidden={rightTab !== 'privacy'}
+        tabIndex={0}
+        className="om-right-body"
+      >
+        <Consent space={space} />
+        <section className="om-panel-card" aria-label="后端连接与同步">
+          <div className="om-section-header">
+            <span className="om-section-title">后端连接与同步</span>
+            <span className={backendBadge.tone}>{backendBadge.label}</span>
+          </div>
+          <Connection open />
+        </section>
+      </div>
+    </aside>
+  )
+
+  const centerPane = (
+    <section key="center" className="om-pane-center om-scroll-pane" aria-label="学习主区">
+      <div className="om-focus-inner">
+        {space.draft && (
+          <Quiz
+            key={space.draft.batch_token}
+            space={space}
+            pending={isPending}
+            study={mutate}
+            sheetHost={quizDock && !rightCollapsed ? sheetHost : null}
+            onSubmitted={() => {
+              setFocusSummary(true)
+              setRightTab('ledger')
+              if (isDesktop) setRightCollapsed(false)
+              else setMobilePane('right')
+            }}
+          />
+        )}
+        {space.result && !space.sprint ? (
+          <ResultsReview space={space} result={space.result} pending={isPending} study={mutate} />
+        ) : space.practice || (!space.reading_only && space.candidate_topics?.length) ? (
+          space.practice ? (
+            <Practice
+              key={space.practice.batch_token}
+              card={space.practice}
+              space={space}
+              pending={isPending}
+              study={mutate}
+            />
+          ) : (
+            <article className="om-card" aria-label="学习区">
+              <div className="om-card-header">
+                <div>
+                  <div className="eyebrow">逐题练 · 待选题</div>
+                  <h1>{space.chapter}</h1>
+                </div>
+              </div>
+              <p>当前考点已核验题池已完成，可选择以下 AI 变式继续练习。</p>
+              <div className="flex flex-wrap gap-2">
+                {space.candidate_topics.map((topic) => (
+                  <button
+                    key={topic}
+                    className="primary"
+                    disabled={isPending}
+                    onClick={() => mutate({ practice: topic, round_token: space.id })}
+                  >
+                    开始 AI 变式 · {topic}
+                  </button>
+                ))}
+              </div>
+            </article>
+          )
+        ) : space.draft ? null : (
+          <article className="om-card" aria-label="学习区">
+            {space.conflict && <Conventions conflict={space.conflict} pending={isPending} study={mutate} />}
+            {!card && !questions.length && (
+              <>
+                <h1>{space.chapter}</h1>
+                <p>{space.study_mode === 'learn_then_test' ? '本章暂无讲解卡' : '本章暂无题目'}</p>
+              </>
+            )}
+            {card && (
+              <>
+                <div className="om-card-header">
+                  <div>
+                    <div className="eyebrow">
+                      {space.reading_only ? '资料回看' : '本章精读'} · 第 {position + 1} / {cards.length} 张
+                    </div>
+                    <h1 aria-live="polite">{card.title}</h1>
+                  </div>
+                </div>
+                <p className="whitespace-pre-line">{card.body}</p>
+                {card.comparison ? (
+                  <table className="comparison">
+                    <caption>{card.formula}</caption>
+                    <thead>
+                      <tr>
+                        <th>结构</th>
+                        <th>规则</th>
+                        <th>取出顺序</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {card.comparison.map(([name, rule, order]) => (
+                        <tr key={name}>
+                          <th scope="row">{name}</th>
+                          <td>{rule}</td>
+                          <td>
+                            {[...order].map((letter) => (
+                              <span key={letter}>{letter}</span>
+                            ))}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  card.formula && (
+                    <section className="formula" aria-label="公式" tabIndex={0}>
+                      {card.formula}
+                    </section>
+                  )
+                )}
+                {card.citation && (
+                  <Reading
+                    key={card.topic + '-' + space.conflict?.active}
+                    citation={card.citation}
+                    url={space.reading_only ? undefined : `/${space.id}/steps/${position}`}
+                  />
+                )}
+                {space.quiz_pending && (
+                  <button
+                    className="primary self-start"
+                    disabled={isPending}
+                    onClick={() => mutate({ study_mode: 'direct_test' })}
+                  >
+                    继续本章测验
+                  </button>
+                )}
+                {space.reading_only && !space.practice && !space.sprint && (
+                  space.candidate_topics.includes(card.topic) ? (
+                    <button
+                      autoFocus
+                      className="self-start"
+                      disabled={isPending}
+                      onClick={() => mutate({ practice: card.topic, round_token: space.id })}
+                    >
+                      继续本页练习
+                    </button>
+                  ) : (
+                    space.tutor_available && <Tutor key={card.topic} space={space} topic={card.topic} />
+                  )
+                )}
+                <nav className="om-card-footer" aria-label="讲解卡">
+                  <button
+                    disabled={isPending || position === 0}
+                    onClick={() => mutate({ position: position - 1 })}
+                  >
+                    <ArrowLeft aria-hidden />
+                    上一张
+                  </button>
+                  {position < cards.length - 1 ? (
+                    <button
+                      disabled={isPending}
+                      className="primary"
+                      onClick={() => mutate({ position: position + 1 })}
+                    >
+                      下一张
+                      <ArrowRight aria-hidden />
+                    </button>
+                  ) : space.reading_only || space.quiz_pending ? (
+                    <span className="eyebrow">已到最后一张</span>
+                  ) : (
+                    <button
+                      disabled={isPending}
+                      className="primary"
+                      onClick={() => mutate({ confirm_walkthrough: true })}
+                    >
+                      学完本章，开始测验
+                    </button>
+                  )}
+                </nav>
+              </>
+            )}
+          </article>
+        )}
+        {showTutor && documents.data && (
+          <div className="om-card">
+            <Tutor
+              key={JSON.stringify([space.coverage, space.position, space.conflict?.active, documents.data])}
+              space={space}
+            />
+          </div>
+        )}
+      </div>
+    </section>
+  )
 
   return (
     <>
@@ -361,7 +841,8 @@ function Chapter({
               type="button"
               className="om-icon-btn om-desktop-only"
               aria-label="折叠左栏"
-              aria-pressed={!leftCollapsed}
+              aria-expanded={!leftCollapsed}
+              aria-controls="om-pane-left"
               title="折叠/展开左栏 (Ctrl+B)"
               onClick={() => setLeftCollapsed((v) => !v)}
             >
@@ -389,7 +870,7 @@ function Chapter({
                 className="om-space-add"
                 aria-label={creatingSpace ? '取消新建' : '新建空间'}
                 aria-expanded={creatingSpace}
-                onClick={() => setCreatingSpace((v) => !v)}
+                onClick={() => toggleTopPanel('create')}
               >
                 {creatingSpace ? <X aria-hidden /> : <Plus aria-hidden />}
                 <span className="om-space-add-text">{creatingSpace ? '取消' : '新建空间'}</span>
@@ -415,7 +896,7 @@ function Chapter({
                   type="button"
                   className="om-scope-trigger"
                   aria-expanded={scopeOpen}
-                  onClick={() => setScopeOpen((v) => !v)}
+                  onClick={() => toggleTopPanel('scope')}
                 >
                   <span className="om-scope-label">当前范围</span>
                   <span className="om-scope-value">
@@ -460,7 +941,14 @@ function Chapter({
                   aria-pressed={!!space.sprint || sprintOpen}
                   disabled={isPending || (space.reading_only && !card && !space.sprint)}
                   onClick={() => {
-                    if (!space.sprint) setSprintOpen((v) => !v)
+                    if (space.sprint) {
+                      setActiveTopPanel(null)
+                      setMobilePane('center')
+                      sprintBarRef.current?.focus()
+                      sprintBarRef.current?.scrollIntoView({ block: 'nearest' })
+                    } else {
+                      toggleTopPanel('sprint')
+                    }
                   }}
                 >
                   <Zap aria-hidden />
@@ -478,7 +966,8 @@ function Chapter({
                   type="button"
                   className="om-icon-btn om-desktop-only"
                   aria-label="折叠右栏"
-                  aria-pressed={!rightCollapsed}
+                  aria-expanded={!rightCollapsed}
+                  aria-controls="om-pane-right"
                   title="折叠/展开右栏 (Ctrl+J)"
                   onClick={() => setRightCollapsed((v) => !v)}
                 >
@@ -524,15 +1013,15 @@ function Chapter({
           <div className="om-inline-bar" role="region" aria-label="新建学习空间">
             <div className="om-inline-bar-inner">
               <SpaceCreateForm
-                onCreated={() => setCreatingSpace(false)}
-                onCancel={() => setCreatingSpace(false)}
+                onCreated={() => setActiveTopPanel(null)}
+                onCancel={() => setActiveTopPanel(null)}
               />
             </div>
           </div>
         )}
 
         {space.sprint ? (
-          <section className="om-sprint-active" aria-label="冲刺状态">
+          <section className="om-sprint-active" aria-label="冲刺状态" ref={sprintBarRef} tabIndex={-1}>
             <div className="om-sprint-active-meta">
               <strong>
                 {space.sprint.brief
@@ -574,25 +1063,19 @@ function Chapter({
         )}
       </div>
 
-      <nav className="om-mobile-switcher" role="tablist" aria-label="工作区切换">
-        {mobilePanes.map((pane, idx) => (
+      <div className="om-mobile-switcher" role="group" aria-label="工作区切换">
+        {mobilePanes.map((pane) => (
           <button
             key={pane.id}
-            ref={(el) => {
-              mobileTabRefs.current[idx] = el
-            }}
             type="button"
-            role="tab"
             className="om-mobile-pane-btn"
-            tabIndex={mobilePane === pane.id ? 0 : -1}
-            aria-selected={mobilePane === pane.id}
+            aria-pressed={mobilePane === pane.id}
             onClick={() => setMobilePane(pane.id)}
-            onKeyDown={(e) => onTabKeyDown(e, mobilePanes, idx, setMobilePane, mobileTabRefs)}
           >
             {pane.label}
           </button>
         ))}
-      </nav>
+      </div>
 
       <main
         className="om-workspace"
@@ -600,18 +1083,22 @@ function Chapter({
         data-right-collapsed={rightCollapsed}
         data-mobile-pane={mobilePane}
       >
-        {offlineError && (
-          <p role="alert" className="om-offline-alert">
-            离线作答中，连接恢复后可重试保存。
-          </p>
-        )}
-        {error && (
-          <p role="alert" className="om-offline-alert">
-            {error.message}
-          </p>
+        {(offlineError || error) && (
+          <div className="om-workspace-alerts">
+            {offlineError && (
+              <p role="alert" className="om-offline-alert">
+                离线作答中，连接恢复后可重试保存。
+              </p>
+            )}
+            {error && (
+              <p role="alert" className="om-offline-alert om-error-alert">
+                {error.message}
+              </p>
+            )}
+          </div>
         )}
 
-        <aside className="om-pane-left" aria-label="资料与目录">
+        <aside id="om-pane-left" className="om-pane-left" aria-label="资料与目录">
           {!space.sprint && !space.draft ? (
             <section className="om-pane-section">
               <Materials workbench={space} />
@@ -633,23 +1120,71 @@ function Chapter({
                 <span className="om-muted-note">{cards.length} 个考点</span>
               </div>
               <nav className="om-outline" aria-label="本章目录">
-                {cards.map(({ topic }, index) => (
-                  <button
-                    key={topic}
-                    className="om-topic-btn"
-                    disabled={isPending}
-                    aria-current={position === index ? 'step' : undefined}
-                    onClick={() => {
-                      setMobilePane('center')
-                      mutate({ position: index })
-                    }}
-                  >
-                    <span className="om-topic-idx" aria-hidden>
-                      {index + 1}
-                    </span>
-                    <span className="truncate">{topic}</span>
-                  </button>
-                ))}
+                {cards.map(({ topic }, index) => {
+                  const masteryState = space.result?.summary.mastery[topic]
+                  const badge = masteryState
+                    ? { label: masteryLabels[masteryState] ?? masteryState, tone: masteryBadgeClass(masteryState) }
+                    : space.reading_only && space.candidate_topics.includes(topic)
+                      ? { label: '待练习', tone: 'om-badge om-badge-accent' }
+                      : null
+                  return (
+                    <button
+                      key={topic}
+                      className="om-topic-btn"
+                      disabled={isPending}
+                      aria-current={position === index ? 'step' : undefined}
+                      onClick={() => {
+                        setMobilePane('center')
+                        mutate({ position: index })
+                      }}
+                    >
+                      <span className="om-topic-idx" aria-hidden>
+                        {index + 1}
+                      </span>
+                      <span className="truncate flex-1">{topic}</span>
+                      {badge && <span className={badge.tone + ' om-topic-badge'}>{badge.label}</span>}
+                    </button>
+                  )
+                })}
+              </nav>
+            </section>
+          )}
+          {!space.sprint && !space.draft && !card && space.result && (
+            <section className="om-pane-section">
+              <div className="om-section-header">
+                <h2 className="om-section-title">
+                  <List aria-hidden />
+                  本章考点
+                </h2>
+                <span className="om-muted-note">{space.result.attempts.length} 个考点</span>
+              </div>
+              <nav className="om-outline" aria-label="本章考点">
+                {space.result.attempts.map(({ topic, question_id }, index) => {
+                  const state = space.result!.summary.mastery[topic]
+                  const badgeLabel = masteryLabels[state] ?? state
+                  return space.practice ? (
+                    <div key={question_id} className="om-topic-row">
+                      <span className="om-topic-idx" aria-hidden>
+                        {index + 1}
+                      </span>
+                      <span className="truncate flex-1">{topic}</span>
+                      {state && <span className={masteryBadgeClass(state) + ' om-topic-badge'}>{badgeLabel}</span>}
+                    </div>
+                  ) : (
+                    <a
+                      key={question_id}
+                      href={'#' + question_id}
+                      className="om-topic-btn"
+                      onClick={(event) => jumpToCenter(question_id, event)}
+                    >
+                      <span className="om-topic-idx" aria-hidden>
+                        {index + 1}
+                      </span>
+                      <span className="truncate flex-1">{topic}</span>
+                      {state && <span className={masteryBadgeClass(state) + ' om-topic-badge'}>{badgeLabel}</span>}
+                    </a>
+                  )
+                })}
               </nav>
             </section>
           )}
@@ -672,390 +1207,19 @@ function Chapter({
           </section>
         </aside>
 
-        {/* DOM order places Right Pane before Center Pane so keyboard Tab / Shift+Tab
-            walks BatchAnswerSheet (#sheet -> confirm blanks) directly into Question 1,
-            while Desktop CSS Grid places Left (col 1) | Center (col 2) | Right (col 3). */}
-        <aside className="om-pane-right" aria-label="证据与账本">
-          <div className="om-right-tabs" role="tablist" aria-label="右栏功能切换">
-            {rightTabs.map((tab, idx) => (
-              <button
-                key={tab.id}
-                ref={(el) => {
-                  rightTabRefs.current[idx] = el
-                }}
-                id={'om-rtab-' + tab.id}
-                type="button"
-                role="tab"
-                className="om-right-tab"
-                tabIndex={rightTab === tab.id ? 0 : -1}
-                aria-selected={rightTab === tab.id}
-                aria-controls={'om-rpanel-' + tab.id}
-                onClick={() => setRightTab(tab.id)}
-                onKeyDown={(e) => onTabKeyDown(e, rightTabs, idx, setRightTab, rightTabRefs)}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          <div
-            role="tabpanel"
-            id={'om-rpanel-' + rightTab}
-            aria-labelledby={'om-rtab-' + rightTab}
-            className="om-right-body"
-          >
-            {rightTab === 'evidence' && (
-              <>
-                {space.draft && !space.sprint ? (
-                  isDesktop ? (
-                    <div ref={setSheetHost} />
-                  ) : (
-                    <div className="om-panel-card">
-                      <span className="om-section-title">测验作答中</span>
-                      <p className="om-muted-note">
-                        测验进行中已隐藏原文证据与交互图示。请切回「学习主区」完成批量答题卡。
-                      </p>
-                    </div>
-                  )
-                ) : space.quiz_pending ? (
-                  <div className="om-panel-card">
-                    <span className="om-section-title">统测尚未交卷</span>
-                    <p className="om-muted-note">交卷前暂不展示原文证据与交互图示。</p>
-                  </div>
-                ) : (
-                  <>
-                    {card?.citation && !space.result && !space.practice && !space.sprint && (
-                      <div className="om-panel-card">
-                        <div className="om-section-header">
-                          <span className="om-section-title">原文引用证据</span>
-                          <span className="om-badge om-badge-accent">第 {card.citation.page} 页</span>
-                        </div>
-                        <p className="om-muted-note">{card.citation.document}</p>
-                        <blockquote className="om-cite-quote">
-                          {citationParts && citationParts.length > 1 ? (
-                            <>
-                              {citationParts[0]}
-                              <mark>{card.citation.passage}</mark>
-                              {citationParts.slice(1).join(card.citation.passage)}
-                            </>
-                          ) : (
-                            <mark>{card.citation.passage}</mark>
-                          )}
-                        </blockquote>
-                      </div>
-                    )}
-                    {card?.diagram_type === 'circular_queue' &&
-                    space.diagram &&
-                    !space.sprint &&
-                    !space.result &&
-                    !space.practice ? (
-                      <Queue key={space.conflict?.active} {...space.diagram} />
-                    ) : (
-                      <div className="om-panel-card">
-                        <div className="om-section-header">
-                          <span className="om-section-title">按需图示挂载状态</span>
-                          <span className="om-badge">仅文本证据</span>
-                        </div>
-                        <p className="om-muted-note">
-                          当前考点未声明交互图示，系统仅保留原文引用，避免无关视觉干扰。
-                        </p>
-                      </div>
-                    )}
-                  </>
-                )}
-              </>
-            )}
-
-            {rightTab === 'ledger' && (
-              <>
-                {space.draft && !space.sprint ? (
-                  <div className="om-panel-card">
-                    <span className="om-section-title">掌握账本</span>
-                    <p className="om-muted-note">
-                      当前测验尚未交卷，确认交卷后将通过事件重放更新考点掌握状态与补弱队列。
-                    </p>
-                  </div>
-                ) : space.result && !space.sprint ? (
-                  <ResultsLedger
-                    space={space}
-                    result={space.result}
-                    pending={isPending}
-                    study={mutate}
-                    onJumpToCenter={() => setMobilePane('center')}
-                  />
-                ) : showPracticeQueue ? (
-                  <nav className="om-panel-card om-practice-queue" aria-label="单题练习">
-                    <h2>{space.sprint ? '冲刺队列' : '本章练习'}</h2>
-                    {(space.sprint?.covered ?? space.recommendations).map(({ topic, minutes, reason }) => (
-                      <button
-                        className="flex-col items-start text-left"
-                        key={topic}
-                        disabled={isPending || space.sprint_done.includes(topic)}
-                        aria-label={'练习 · ' + topic}
-                        onClick={() => {
-                          setMobilePane('center')
-                          mutate({ practice: topic, round_token: space.practice?.round_token ?? space.id })
-                        }}
-                      >
-                        <span>
-                          {topic} · {minutes} 分钟
-                        </span>
-                        <small className="text-[var(--ink-muted)]">
-                          {space.sprint_done.includes(topic) ? '已记录' : reason}
-                        </small>
-                      </button>
-                    ))}
-                    {space.candidate_topics.map((topic) => (
-                      <button
-                        key={topic}
-                        disabled={isPending}
-                        onClick={() => {
-                          setMobilePane('center')
-                          mutate({ practice: topic, round_token: space.id })
-                        }}
-                      >
-                        AI 变式 · {topic}
-                      </button>
-                    ))}
-                    {space.sprint && (
-                      <>
-                        {space.sprint.review_minutes > 0 && (
-                          <p className="om-muted-note">留 {space.sprint.review_minutes} 分钟复盘。</p>
-                        )}
-                        <h3>本轮未覆盖</h3>
-                        {space.sprint.deferred.map(({ topic, reason }) => (
-                          <p key={topic} className="om-muted-note">
-                            {topic} · {reason}
-                          </p>
-                        ))}
-                      </>
-                    )}
-                  </nav>
-                ) : card?.citation && space.reading_only ? (
-                  <aside className="om-panel-card" aria-label="学习记录">
-                    <h2>学习记录</h2>
-                    <strong>
-                      {card.citation.document} · 第 {card.citation.page} 页
-                    </strong>
-                    <p className="om-muted-note">
-                      阅读位置 · 第 {position + 1} / {cards.length} 张
-                    </p>
-                    {!space.practice && <p className="om-muted-note">待补题 · 回看原文不计独立复测。</p>}
-                    {space.sprint && (
-                      <>
-                        <h3 className="text-xs font-semibold text-[var(--ink-muted)] mt-2">本轮未覆盖</h3>
-                        {space.sprint.deferred.map(({ topic, reason }) => (
-                          <p key={topic} className="om-muted-note">
-                            {topic} · {reason}
-                          </p>
-                        ))}
-                      </>
-                    )}
-                  </aside>
-                ) : (
-                  <div className="om-panel-card">
-                    <div className="om-section-header">
-                      <span className="om-section-title">掌握账本</span>
-                      <span className="om-badge">待测验</span>
-                    </div>
-                    <p className="om-muted-note">
-                      完成本轮测验后，系统将根据有效作答、提示记录与异议状态重放推导各考点掌握状态。
-                    </p>
-                    {!space.reading_only && (
-                      <button
-                        className="primary self-start"
-                        disabled={isPending}
-                        onClick={() => mutate({ study_mode: 'direct_test' })}
-                      >
-                        直接开始本章测验
-                      </button>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
-
-            {rightTab === 'privacy' && (
-              <>
-                <Consent space={space} />
-                <div className="om-panel-card" aria-label="后端连接与同步">
-                  <div className="om-section-header">
-                    <span className="om-section-title">后端连接与同步</span>
-                    <span className={storageUnavailable ? 'om-badge om-badge-warn' : 'om-badge om-badge-ok'}>
-                      {storageUnavailable
-                        ? '临时连接'
-                        : server === webOrigin
-                          ? '已连接本站'
-                          : '远端服务'}
-                    </span>
-                  </div>
-                  <Connection open />
-                </div>
-              </>
-            )}
-          </div>
-        </aside>
-
-        <section className="om-pane-center om-scroll-pane" aria-label="学习主区">
-          <div className="om-focus-inner">
-            {space.draft && (
-              <Quiz
-                key={space.draft.batch_token}
-                space={space}
-                pending={isPending}
-                study={mutate}
-                inlineSheet={!isDesktop}
-                sheetHost={isDesktop && rightTab === 'evidence' ? sheetHost : null}
-                onSubmitted={() => {
-                  setRightTab('ledger')
-                  if (!isDesktop) setMobilePane('right')
-                }}
-              />
-            )}
-            {space.result && !space.sprint ? (
-              <ResultsReview space={space} result={space.result} pending={isPending} study={mutate} />
-            ) : space.practice || (!space.reading_only && space.candidate_topics?.length) ? (
-              <>
-                {space.practice && (
-                  <Practice
-                    key={space.practice.batch_token}
-                    card={space.practice}
-                    space={space}
-                    pending={isPending}
-                    study={mutate}
-                  />
-                )}
-              </>
-            ) : space.draft ? null : (
-              <article className="om-card" aria-label="学习区">
-                {space.conflict && <Conventions conflict={space.conflict} pending={isPending} study={mutate} />}
-                {!card && !questions.length && (
-                  <>
-                    <h1>{space.chapter}</h1>
-                    <p>{space.study_mode === 'learn_then_test' ? '本章暂无讲解卡' : '本章暂无题目'}</p>
-                  </>
-                )}
-                {card && (
-                  <>
-                    <div className="om-card-header">
-                      <div>
-                        <div className="eyebrow">
-                          {space.reading_only ? '资料回看' : '本章精读'} · 第 {position + 1} / {cards.length} 张
-                        </div>
-                        <h1 aria-live="polite">{card.title}</h1>
-                      </div>
-                    </div>
-                    <p className="whitespace-pre-line">{card.body}</p>
-                    {card.comparison ? (
-                      <table className="comparison">
-                        <caption>{card.formula}</caption>
-                        <thead>
-                          <tr>
-                            <th>结构</th>
-                            <th>规则</th>
-                            <th>取出顺序</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {card.comparison.map(([name, rule, order]) => (
-                            <tr key={name}>
-                              <th scope="row">{name}</th>
-                              <td>{rule}</td>
-                              <td>
-                                {[...order].map((letter) => (
-                                  <span key={letter}>{letter}</span>
-                                ))}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    ) : (
-                      card.formula && (
-                        <section className="formula" aria-label="公式" tabIndex={0}>
-                          {card.formula}
-                        </section>
-                      )
-                    )}
-                    {card.citation && (
-                      <Reading
-                        key={card.topic + '-' + space.conflict?.active}
-                        citation={card.citation}
-                        url={space.reading_only ? undefined : `/${space.id}/steps/${position}`}
-                      />
-                    )}
-                    {space.quiz_pending && (
-                      <button
-                        className="primary self-start"
-                        disabled={isPending}
-                        onClick={() => mutate({ study_mode: 'direct_test' })}
-                      >
-                        继续本章测验
-                      </button>
-                    )}
-                    {space.reading_only && !space.practice && !space.sprint && (
-                      space.candidate_topics.includes(card.topic) ? (
-                        <button
-                          autoFocus
-                          className="self-start"
-                          disabled={isPending}
-                          onClick={() => mutate({ practice: card.topic, round_token: space.id })}
-                        >
-                          继续本页练习
-                        </button>
-                      ) : (
-                        space.tutor_available && <Tutor key={card.topic} space={space} topic={card.topic} />
-                      )
-                    )}
-                    <nav className="om-card-footer" aria-label="讲解卡">
-                      <button
-                        disabled={isPending || position === 0}
-                        onClick={() => mutate({ position: position - 1 })}
-                      >
-                        <ArrowLeft aria-hidden />
-                        上一张
-                      </button>
-                      {position < cards.length - 1 ? (
-                        <button
-                          disabled={isPending}
-                          className="primary"
-                          onClick={() => mutate({ position: position + 1 })}
-                        >
-                          下一张
-                          <ArrowRight aria-hidden />
-                        </button>
-                      ) : space.reading_only || space.quiz_pending ? (
-                        <span className="eyebrow">已到最后一张</span>
-                      ) : (
-                        <button
-                          disabled={isPending}
-                          className="primary"
-                          onClick={() => mutate({ confirm_walkthrough: true })}
-                        >
-                          学完本章，开始测验
-                        </button>
-                      )}
-                    </nav>
-                  </>
-                )}
-              </article>
-            )}
-            {!space.quiz_pending &&
-              !space.sprint &&
-              !space.draft &&
-              !space.result &&
-              !space.practice &&
-              space.tutor_available &&
-              documents.data && (
-                <div className="om-card">
-                  <Tutor
-                    key={JSON.stringify([space.coverage, space.position, space.conflict?.active, documents.data])}
-                    space={space}
-                  />
-                </div>
-              )}
-          </div>
-        </section>
+        {/* Natural Left -> Center -> Right DOM order off-quiz; during desktop quiz, place Right Pane
+            (which hosts BatchAnswerSheet above the tabs) before Center so Shift+Tab from Q1 walks back to 确认留空. */}
+        {quizDock ? (
+          <>
+            {rightPane}
+            {centerPane}
+          </>
+        ) : (
+          <>
+            {centerPane}
+            {rightPane}
+          </>
+        )}
       </main>
     </>
   )
@@ -1135,7 +1299,7 @@ function Workspace() {
               : '学习空间不存在'}
         </p>
         <Connection open={!!error} />
-        <a className="inline-block underline" href="/">
+        <a className="inline-flex items-center underline" href="/">
           返回学习空间
         </a>
       </main>

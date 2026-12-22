@@ -6,7 +6,7 @@ test('first visit opens the 408 walkthrough with its full scope visible', async 
   const scope = page.getByRole('banner')
   await expect(scope).toContainText('408')
   await expect(scope).toContainText('栈与队列')
-  await expect(scope).toContainText('先学后测')
+  await expect(scope.getByRole('button', { name: '先学后测', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await openScope(page)
   for (const course of ['数据结构', '计算机组成原理', '操作系统', '计算机网络']) {
     await expect(scope).toContainText(course)
@@ -117,7 +117,7 @@ test('responsive panes and inline controls never obscure the chapter or scope', 
     expect(center.x + center.width).toBeLessThan(right.x)
     expect(left.y).toEqual(right.y)
   } else {
-    const switcher = page.getByRole('tablist', { name: '工作区切换' })
+    const switcher = page.getByRole('group', { name: '工作区切换' })
     await expect(switcher).toBeVisible()
     const switcherBox = (await switcher.boundingBox())!
     const centerBox = (await article.boundingBox())!

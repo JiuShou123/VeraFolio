@@ -154,13 +154,13 @@ export function Sprint({
               <p>勾选重要考点，修改预计分钟数。</p>
               {[...plan.covered, ...plan.deferred].map(({ topic, minutes }) => (
                 <div key={topic} className="flex items-center justify-between gap-1">
-                  <label>
+                  <label className="inline-flex items-center gap-2">
                     <input
                       type="checkbox"
                       name="important"
                       value={topic}
                       defaultChecked={preview.variables?.important?.includes(topic)}
-                    />{' '}
+                    />
                     {topic}
                   </label>
                   <input

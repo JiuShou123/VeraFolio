@@ -5,8 +5,8 @@ const server = 'http://127.0.0.1:' + process.env.OPENMIND_AUTH_PORT
 
 async function openConnection(page: Page) {
   const tablist = page.getByRole('tablist', { name: '右栏功能切换' })
-  const mobileSwitcher = page.getByRole('tablist', { name: '工作区切换' })
-  const summary = page.getByText('连接设置', { exact: true })
+  const mobileSwitcher = page.getByRole('group', { name: '工作区切换' })
+  const summary = page.getByText('连接设置', { exact: true }).filter({ visible: true })
   await expect(tablist.or(mobileSwitcher).or(summary)).toBeVisible()
   if ((await tablist.count()) > 0 || (await mobileSwitcher.count()) > 0) {
     await openRightTab(page, '模型与隐私')

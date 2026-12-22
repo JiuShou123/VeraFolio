@@ -145,11 +145,9 @@ export function Quiz({
   space,
   pending,
   study,
-  inlineSheet = true,
   sheetHost = null,
   onSubmitted,
 }: QuizProps & {
-  inlineSheet?: boolean
   sheetHost?: HTMLElement | null
   onSubmitted?: () => void
 }) {
@@ -326,7 +324,7 @@ export function Quiz({
   )
   return (
     <>
-      {inlineSheet ? sheetNav : sheetHost ? createPortal(sheetNav, sheetHost) : null}
+      {sheetHost ? createPortal(sheetNav, sheetHost) : sheetNav}
       <article className="om-card" aria-label="学习区">
         <div className="om-card-header">
           <div>

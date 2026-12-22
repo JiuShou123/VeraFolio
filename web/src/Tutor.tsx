@@ -82,7 +82,7 @@ export function Tutor({ space, doubt, topic }: { space: Workbench; doubt?: strin
   return (
     <section className="tutor" aria-label={topic ? 'AI 出题' : 'AI 辅导'}>
       <form
-        className="follow-up"
+        className={!doubt && !topic ? 'follow-up' : undefined}
         onSubmit={(event) => {
           event.preventDefault()
           preview.mutate(topic ?? doubt ?? input.current!.value.trim())

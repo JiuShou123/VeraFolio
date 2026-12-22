@@ -430,7 +430,7 @@ test('unreachable backend keeps the last local quiz usable across refresh', asyn
   await page.reload()
   await expect(input).toHaveValue('A,B?,C')
   await expect(page.locator('fieldset label')).toHaveText(options)
-  await expect(page.getByText(/离线/)).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: /离线/ })).toBeVisible()
   await input.fill('A,B?,C,跳')
   await expect(page.getByRole('status')).toContainText('尚未保存')
   await page.unroute('**/api/**')

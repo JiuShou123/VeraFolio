@@ -40,8 +40,8 @@ export function Queue({ path, rear, captions, notes }: QueueDiagram) {
         <span>rear = {rear}</span>
       </div>
       <svg className="queue-diagram" viewBox="0 0 320 320" textAnchor="middle">
-        <circle cx="160" cy="160" r="122" fill="none" stroke="#E5E5E0" strokeWidth="3" />
-        <path d="M38 160 A122 122 0 0 1 160 38" fill="none" stroke="#1D4ED8" strokeWidth="4" />
+        <circle cx="160" cy="160" r="122" fill="none" stroke="var(--border)" strokeWidth="3" />
+        <path d="M38 160 A122 122 0 0 1 160 38" fill="none" stroke="var(--accent)" strokeWidth="4" />
         <g role="list" aria-label="八个槽位">
           {captions.map((caption, i) => {
             const angle = (Math.PI * i) / 4
@@ -65,13 +65,13 @@ export function Queue({ path, rear, captions, notes }: QueueDiagram) {
             )
           })}
         </g>
-        <text x="160" y="136" fontSize="15" fill="#57534E">
+        <text x="160" y="136" fontSize="15" fill="var(--ink-muted)">
           有效下标
         </text>
-        <text x="160" y="170" fontSize="23" fontWeight="700" fill="#18181B">
+        <text x="160" y="170" fontSize="23" fontWeight="700" fill="var(--ink-primary)">
           {path.join(' → ')}
         </text>
-        <text x="160" y="197" fontSize="15" fill="#57534E">
+        <text x="160" y="197" fontSize="15" fill="var(--ink-muted)">
           队长 {path.length}
         </text>
       </svg>
