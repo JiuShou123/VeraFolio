@@ -142,6 +142,14 @@ class ConventionConflict(BaseModel):
     next_slot: Citation
     active: Rear | None = None
 
+    def permits(self, passage: str):
+        if "rear" not in passage.lower():
+            return True
+        definitions = {
+            "next_slot" if match["next"] else "tail" for match in _REAR.finditer(passage)
+        }
+        return definitions == {self.active}
+
     def limit_to_definitions(self):
         for source in (self.tail, self.next_slot):
             definition = _REAR.search(source.passage)

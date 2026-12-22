@@ -176,6 +176,10 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
         space_id = state.id
         chapters = [chapter for unit in state.coverage.values() for chapter in unit]
         found = await vault.search(space_id, question.query, chapters=chapters, connection=db)
+        if conflict := state.review.conflict:
+            if conflict.active is None and "rear" in question.query.lower():
+                raise HTTPException(409, "请先核对教材约定。")
+            found = [p for p in found if conflict.permits(p.passage)]
         passages = [p.model_dump(mode="json") for p in found]
         if not passages and not state.reading_only:
             terms = set(search_terms(question.query))
@@ -205,6 +209,8 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
         if state.reading_only and state.cards and not state.sprint:
             card = state.cards[state.position]
             if card["topic"] == question.topic and not state.candidate_topics:
+                if state.review.conflict and not state.review.conflict.permits(card["body"]):
+                    raise HTTPException(409, "请先核对教材约定，选择符合当前约定的资料。")
                 return {
                     "id": page_key(card),
                     "topic": card["topic"],
