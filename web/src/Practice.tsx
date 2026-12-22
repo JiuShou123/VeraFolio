@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AttemptGrade } from './AttemptGrade'
 import type { Action, Attempt, Workbench, PracticeCard, VariantOrigin } from './api'
 import { Reading } from './Reading'
+import { Tutor } from './Tutor'
 
 export function variantLabel(origin: VariantOrigin, status: Attempt['verification_status']) {
   if (origin.provenance === 'curated') return '自编变式 · 已核验'
@@ -25,6 +26,7 @@ export function MissingVariant({ topic, space, pending, study }: PracticeProps &
           AI 变式 · {topic}
         </button>
       )}
+      {round && space.tutor_available && !space.quiz_pending && <Tutor space={space} topic={topic} />}
     </>
   )
 }
