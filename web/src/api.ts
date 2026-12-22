@@ -18,7 +18,7 @@ export type Card = {
   body: string
   formula: string
   comparison?: string[][]
-  citation: Citation
+  citation?: Citation
 }
 export type Question = { id: string; prompt: string; options: string[] }
 export type DraftSubmission = { batch_token: string; sheet: string; revision: number }
@@ -58,6 +58,7 @@ export type Grade = {
   corrections: string[]
 }
 export type BatchResult = {
+  doubts: Record<string, string[]>
   attempts: Attempt[]
   missing_topics: string[]
   retests: (VariantOrigin & { prompt: string; options: string[]; attempt: Attempt; feedback: Feedback | null })[]
@@ -83,6 +84,7 @@ export type BatchResult = {
 }
 export type Action =
   | { coverage: Workbench['coverage'] }
+  | { batch_token: string; question_id: string; doubt: string }
   | { batch_token: string; question_id: string; disputed: boolean; corrected_answer?: string }
   | { active_convention: 'tail' | 'next_slot' }
   | { position: number }
@@ -114,6 +116,8 @@ export type SprintOverlay = {
 }
 export type Workbench = Space & {
   reading_only: boolean
+  quiz_pending: boolean
+  doubts: Record<string, string[]>
   conflict: ConventionConflict | null
   study_mode: 'learn_then_test' | 'direct_test' | 'practice_one_by_one'
   coverage: Record<string, string[]>

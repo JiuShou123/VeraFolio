@@ -1,7 +1,14 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient, type UseMutateFunction } from '@tanstack/react-query'
 import { List } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { request, type BatchResult, type DraftSubmission, type Question, type Workbench } from './api'
+import {
+  request,
+  type Action,
+  type BatchResult,
+  type DraftSubmission,
+  type Question,
+  type Workbench,
+} from './api'
 import { localDraft } from './drafts'
 
 function choices(question: Question) {
@@ -22,7 +29,61 @@ function preview(question: Question, raw = '') {
   return { choice, uncertain: !!flag, label: flag ? choice + ' 不确定' : choice }
 }
 
-export function Quiz({ space, pending, back }: { space: Workbench; pending: boolean; back: () => void }) {
+type QuizProps = {
+  space: Workbench
+  pending: boolean
+  study: UseMutateFunction<Workbench, Error, Action>
+}
+
+function Doubt({ space, pending, study, id }: QuizProps & { id: string }) {
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  return (
+    <div className="mt-1">
+      {space.doubts?.[id]?.map((note) => (
+        <p key={note} className="whitespace-pre-wrap">
+          已记录 · {note}
+        </p>
+      ))}
+      <button ref={trigger} aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? '收起疑问' : '标记疑问'}
+      </button>
+      {open && (
+        <form
+          className="detail"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const doubt = String(new FormData(event.currentTarget).get('doubt')).trim()
+            if (!doubt) return
+            study(
+              { batch_token: space.draft!.batch_token, question_id: id, doubt },
+              {
+                onSuccess: () => {
+                  setOpen(false)
+                  trigger.current?.focus()
+                },
+              },
+            )
+          }}
+        >
+          <p>仅在本空间记录，交卷后随本题一起回顾。</p>
+          <textarea
+            name="doubt"
+            aria-label="我的疑问"
+            className="mt-2 w-full rounded-lg border bg-white p-3"
+            autoFocus
+            required
+            maxLength={500}
+            disabled={pending}
+          />
+          <button disabled={pending}>留到交卷后</button>
+        </form>
+      )}
+    </div>
+  )
+}
+
+export function Quiz({ space, pending, study }: QuizProps) {
   const { questions } = space
   const [sheet, setSheet] = useState(space.draft?.sheet ?? '')
   const saved = useRef(space.draft!)
@@ -45,7 +106,7 @@ export function Quiz({ space, pending, back }: { space: Workbench; pending: bool
       })
     },
     onSuccess: (result) => {
-      client.setQueryData(['space', space.id], { ...space, draft: null, result })
+      client.setQueryData(['space', space.id], { ...space, draft: null, quiz_pending: false, result })
       if (result.missing_topics.length) void client.invalidateQueries({ queryKey: ['space', space.id] })
     },
   })
@@ -189,7 +250,10 @@ export function Quiz({ space, pending, back }: { space: Workbench; pending: bool
       <article className="panel" aria-label="学习区">
         <div className="flex items-center justify-between gap-2">
           <div className="eyebrow">自编样题 · {questions.length} 题</div>
-          <button onClick={back} disabled={pending || submit.isPending}>
+          <button
+            onClick={() => study({ study_mode: 'learn_then_test' })}
+            disabled={pending || submit.isPending}
+          >
             回到讲解
           </button>
         </div>
@@ -238,6 +302,7 @@ export function Quiz({ space, pending, back }: { space: Workbench; pending: bool
                 </button>
               ))}
             </div>
+            <Doubt space={space} pending={pending} study={study} id={question.id} />
           </fieldset>
         ))}
         <a href="#sheet" className="inline-block py-3 mt-4 underline">
