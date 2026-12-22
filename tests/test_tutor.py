@@ -1,6 +1,9 @@
 import asyncio
 import json
+import os
 import socket
+import subprocess
+import sys
 from contextlib import asynccontextmanager
 
 import pytest
@@ -9,27 +12,54 @@ from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
 
 from conftest import events, workbench_client
-from httpx import AsyncClient, MockTransport, Response
+from httpx import AsyncClient, ConnectError, MockTransport, Response
 
 from openmind.main import create_app
 from openmind.sandbox import LocalDeterministicSandboxAdapter
 from openmind.tutor import DeterministicFakeLLM, OpenAICompatibleLLM
 
 
+@asynccontextmanager
+async def restarted_server(database_url):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    env = {**os.environ, "OPENMIND_DATABASE_URL": database_url,
+           "OPENMIND_API_PORT": str(port), "OPENMIND_FAKE_LLM": "1"}
+    with subprocess.Popen([sys.executable, "-m", "openmind"], env=env, stdout=subprocess.DEVNULL) as server:
+        try:
+            async with AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False) as client:
+                async with asyncio.timeout(20):
+                    while server.poll() is None:
+                        try:
+                            (await client.get("/api/spaces")).raise_for_status()
+                            break
+                        except ConnectError:
+                            await asyncio.sleep(0.1)
+                assert server.poll() is None
+                yield client
+        finally:
+            server.terminate()
+            await asyncio.to_thread(server.wait, timeout=10)
+
+
 async def test_interrupted_quiz_resumes_its_own_batch_once_after_restart(database_url):
-    async with workbench_client(database_url) as client:
+    async with restarted_server(database_url) as client:
         url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
         quiz = (await client.patch(url, json={"study_mode": "direct_test"})).json()
         saved = await client.put(url + "/draft", json={**quiz["draft"], "sheet": "A,B?, ?,跳,D"})
         draft = saved.json()
-    async with workbench_client(database_url) as client:
-        state = (await client.get(url)).json()
-        assert state["quiz_pending"] and state["draft"] == draft
+        assert (await client.get(url)).json()["quiz_pending"]
+    async with restarted_server(database_url) as client:
         batch = {**draft, "confirm_submission": True}
         result = (await client.post(url + "/submissions", json=batch)).json()
         assert len(result["attempts"]) == 5
         assert not (await client.get(url)).json()["quiz_pending"]
         assert (await client.post(url + "/submissions", json=batch)).json() == result
+        new = (await client.patch(url, json={"restart_batch": draft["batch_token"]})).json()
+        assert new["quiz_pending"] and new["draft"]["batch_token"] != draft["batch_token"]
+        assert (await client.post(url + "/submissions", json=batch)).status_code == 409
+        assert (await client.get(url)).json()["draft"] == new["draft"]
 
 
 async def notes(client, passage="指数极限趋于零"):
@@ -443,3 +473,23 @@ async def test_equal_titles_within_one_space_never_reuse_another_pages_pending_v
         assert restored["batch_token"] == b_card["batch_token"]
         assert restored["topic"] == a["topic"]
         assert restored["options"][0] == b["body"] and a["body"] not in str(restored)
+
+
+async def test_restart_after_deleting_both_tutor_and_interrupted_quiz_state(database_url):
+    async with restarted_server(database_url) as client:
+        sample = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        other, _ = await notes(client)
+        preview = await client.post(sample + "/tutor/preview", json={"query": "rear"})
+        body = {"token": preview.json()["token"], "confirm": True}
+        assert events(await client.post(sample + "/tutor/stream", json=body))[-1][0] == "done"
+        study = await client.patch(sample, json={"study_mode": "direct_test"})
+        draft = study.json()["draft"]
+        pending = await client.post(other + "/tutor/preview", json={"query": "指数极限"})
+        assert (await client.delete(sample)).status_code == 204
+    async with restarted_server(database_url) as client:
+        assert (await client.get(sample)).status_code == 404
+        assert (await client.post(sample + "/tutor/stream", json=body)).status_code == 409
+        assert (await client.put(sample + "/draft", json=draft)).status_code == 404
+        assert len((await client.get("/api/spaces")).json()) == 1
+        send = {"token": pending.json()["token"], "confirm": True}
+        assert events(await client.post(other + "/tutor/stream", json=send))[-1][0] == "done"
