@@ -506,6 +506,40 @@ async def test_unfinished_generated_variant_is_not_unseen_after_restarting_a_qui
         assert (await client.get(url)).json()["practice"] is None
 
 
+@pytest.mark.parametrize(
+    "prompt, script, answer, status",
+    [
+        ("数组长 13，front = 10，rear = 3，指向下一写入位。队列长度？",
+         "print((3-10+12)%12)", "B", "unverified"),
+        ("任意数列的前三项之和是多少？", "print(2+3)", "B", "unverified"),
+        ("数组长 15，front = 12，rear = 2，指向下一写入位。队列长度？",
+         "print((2-12+15)%15)", "B", "rule_verified"),
+    ],
+)
+async def test_only_a_rule_derived_from_the_prompt_can_verify_generated_answers(
+    database_url, prompt, script, answer, status
+):
+    proposal = {
+        "prompt": prompt, "options": ["3", "5", "6", "7"], "answer": answer, "script": script,
+        "hints": ["核对条件。", "分别计算各段。"], "explanation": "合计五项。",
+    }
+    async with (
+        AsyncClient(base_url="https://example.test/",
+                    transport=MockTransport(lambda _: completion(json.dumps(proposal)))) as http,
+        workbench_client(database_url, llm=OpenAICompatibleLLM(http, "study"),
+                         sandbox=LocalDeterministicSandboxAdapter()) as client,
+    ):
+        url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        topic = "循环队列长度"
+        await exhaust_pool(client, url, topic)
+        assert (await generate(client, url, topic))[-1][0] == "done"
+        card = (await client.get(url)).json()["practice"]
+        assert card["verification_status"] == status
+        response = {"practice_token": card["batch_token"], "response": answer}
+        result = (await client.patch(url, json=response)).json()["result"]
+        assert (topic in result["summary"]["evidence"]) is (status == "rule_verified")
+
+
 async def test_loopback_provider_only_fills_an_exhausted_pool_and_invalid_json_cannot_score(
     database_url,
 ):

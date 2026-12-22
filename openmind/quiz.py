@@ -180,6 +180,49 @@ def _stem(prompt):
     return re.sub(r"[\s。.,?!、]+", "", unicodedata.normalize("NFKC", prompt).casefold())
 
 
+def _template_expression(question):
+    prompt = re.sub(r"\s+", "", unicodedata.normalize("NFKC", question["prompt"]))
+    parent = question["parent_id"]
+    if parent == "queue-length" and question.get("convention") != "tail":
+        match = re.fullmatch(
+            r"(?:循环队列|数组)长度?(?:为|=)?(\d+),front[=为](\d+),rear[=为](\d+),?"
+            r"指向下一写入位[。,.](?:队列长度|队长是多少|队内有几个元素)\?", prompt
+        )
+        if match:
+            size, front, rear = map(int, match.groups())
+            if max(front, rear) < size:
+                return f"({rear}-{front}+{size})%{size}"
+    elif parent == "shared-stack":
+        match = re.fullmatch(r"共享栈总容量(\d+),左栈和右栈各占(\d+)格,还剩几格\?", prompt)
+        if match:
+            size, used = map(int, match.groups())
+            if size >= 2 * used:
+                return f"{size}-2*{used}"
+    elif parent == "stack-order":
+        match = re.fullmatch(
+            r"空栈从小到大压入1到(\d+),弹出(\d+)项,再依次压入(\d+(?:、\d+)*)。"
+            r"接下来连续出栈,第(\d+)项是多少\?", prompt
+        )
+        if match:
+            size, popped, pushed, index = match.groups()
+            if int(popped) < int(size) and int(index) == len(pushed.split("、")) + 1:
+                return f"{int(size)}-{int(popped)}"
+    elif "等差数列" in question["citation"]["passage"]:
+        match = re.fullmatch(r"首项[为=](-?\d+),公差[为=](-?\d+),第二项是多少\?", prompt)
+        if match:
+            first, difference = map(int, match.groups())
+            return f"{first}+{difference}"
+    return None
+
+
+def verify_candidate(question, verify_variant):
+    expression = _template_expression(question)
+    script = question.get("script")
+    if not expression or not script or "".join(script.split()) != f"print({expression})":
+        return "unverified"
+    return verify_variant(script, question["options"]["ABCD".index(question["answer"])])
+
+
 def candidate_variants(candidates, space_id, review, session=None, *, parents=QUESTIONS):
     for card in session["cards"].values() if session else ():
         if (

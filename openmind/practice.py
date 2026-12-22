@@ -21,6 +21,7 @@ from .quiz import (
     record_submission,
     sessions,
     unseen_variants,
+    verify_candidate,
 )
 
 Minutes = Annotated[int, Field(strict=True, ge=1, le=1440)]
@@ -394,9 +395,8 @@ async def practice(db, state, action, verify_variant):
                 raw = state.review.candidates.get(action.practice)
                 if raw is None:
                     raise HTTPException(409, "待补题")
-                expected = raw["options"]["ABCD".index(raw["answer"])]
                 raw["verification_status"] = await asyncio.to_thread(
-                    verify_variant, raw["script"], expected
+                    verify_candidate, raw, verify_variant
                 )
                 # Rejected scripts can include data PostgreSQL JSONB cannot store.
                 if raw["verification_status"] == "unverified":

@@ -36,6 +36,7 @@ from .quiz import (
     read_history,
     read_session,
     unseen_variants,
+    verify_candidate,
 )
 from .vault import search_terms
 from .workflow import generation
@@ -322,8 +323,6 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
                     content = VariantContent.model_validate_json("".join(parts))
                 except ValidationError:
                     raise HTTPException(409, "待补题，模型未返回有效题目。") from None
-                expected = content.options["ABCD".index(content.answer)]
-                status = await asyncio.to_thread(verify_variant, content.script, expected)
                 state = await current_state(db, space_id)
                 parent = await variant_parent(db, state, question)
                 candidate = VariantQuestion(
@@ -341,10 +340,10 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
                 raw = next(unseen_variants(candidates, history, session), None)
                 if not raw:
                     raise HTTPException(409, "待补题，题目重复或选项无效。")
-                raw["verification_status"] = status
                 if question.topic in REAR_TOPICS and state.review.conflict:
                     raw["convention"] = state.review.conflict.active
-                if status == "unverified":
+                raw["verification_status"] = await asyncio.to_thread(verify_candidate, raw, verify_variant)
+                if raw["verification_status"] == "unverified":
                     raw.pop("script", None)
                 card = PracticeCard(
                     **{**raw, "hints": []}, batch_token=uuid4(), round_token=token_round
