@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { AccessDenied, checkServer } from './api'
-import { saveConnection, server, tokenForServer, webOrigin } from './storage'
+import { saveConnection, server, storageUnavailable, tokenForServer, webOrigin } from './storage'
 
 function serverURL(address: string) {
   if (!/^https?:\/\/[^/?#@\\\s]+\/?$/i.test(address)) return null
@@ -11,7 +11,7 @@ function serverURL(address: string) {
   }
 }
 
-export function Connection({ open = false }: { open?: boolean }) {
+export function Connection({ open = false, onReady }: { open?: boolean; onReady?: () => void }) {
   const [address, setAddress] = useState(server)
   const [token, setToken] = useState(tokenForServer)
   const [trusted, setTrusted] = useState(false)
@@ -35,9 +35,16 @@ export function Connection({ open = false }: { open?: boolean }) {
     setPending(true)
     try {
       await checkServer(url.origin, token.trim())
-      await saveConnection(url.origin, token.trim())
     } catch (reason) {
       setError(reason instanceof AccessDenied ? reason.message : '连接失败，请检查服务器地址和网络。')
+      setPending(false)
+      return
+    }
+    try {
+      await saveConnection(url.origin, token.trim())
+      if (storageUnavailable) onReady?.()
+    } catch {
+      setError('连接已通过自检，但设置尚未保存。请检查本机存储后重试。')
       setPending(false)
     }
   }
@@ -70,7 +77,11 @@ export function Connection({ open = false }: { open?: boolean }) {
             访问令牌（ACCESS_TOKEN，可选）
             <input type="password" value={token} onChange={(event) => setToken(event.target.value)} />
           </label>
-          <p>仅连接可信服务器。地址保存在本机，令牌仅在本次会话使用。</p>
+          <p>
+            {storageUnavailable
+              ? '只可临时连接可信服务器。刷新后需重新检查连接。'
+              : '仅连接可信服务器。地址保存在本机，令牌仅在本次会话使用。'}
+          </p>
           {plaintext && (
             <label className="flex items-start gap-2 rounded-lg bg-orange-50 p-2 text-amber-950">
               <input type="checkbox" checked={trusted} onChange={(e) => setTrusted(e.target.checked)} />

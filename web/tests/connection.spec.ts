@@ -82,6 +82,30 @@ test('reject unsafe addresses and require trust for each plaintext token destina
   await expect(page.getByRole('banner')).toContainText('408')
 })
 
+test('a settings read failure never silently sends work to the default server', async ({ page, baseURL }) => {
+  await page.goto('/')
+  await switchServer(page, server)
+  await expect(page.getByRole('banner')).toContainText('408')
+  await page.addInitScript(() => {
+    Object.defineProperty(indexedDB, 'open', {
+      value: () => { throw new DOMException('Storage disabled', 'SecurityError') },
+    })
+  })
+  const requests: string[] = []
+  page.on('request', (request) => {
+    if (request.url().startsWith(baseURL + '/api/')) requests.push(request.url())
+  })
+  await page.reload()
+  await expect(page.getByRole('alert')).toContainText('无法读取本机连接设置')
+  await expect(page.getByRole('banner')).toHaveCount(0)
+  await page.getByLabel('Server URL').fill(server)
+  await page.getByLabel('ACCESS_TOKEN').fill(process.env.OPENMIND_TEST_AUTH_TOKEN!)
+  await page.getByRole('button', { name: '检查并连接' }).click()
+  await expect(page.getByRole('banner')).toContainText('408')
+  await expect(page.getByText(/本次临时连接/)).toBeVisible()
+  expect(requests).toEqual([])
+})
+
 test('step explanations and tutor answers both stream from the private server', async ({ page, request }) => {
   const headers = { Authorization: 'Bearer ' + process.env.OPENMIND_TEST_AUTH_TOKEN }
   const created = await request.post(server + '/api/spaces', {

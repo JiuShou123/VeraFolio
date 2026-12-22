@@ -17,7 +17,7 @@ import { createRoot } from 'react-dom/client'
 import { AccessDenied, request, type Action, type Space, type Workbench } from './api'
 import { Connection } from './Connection'
 import { Conventions } from './Conventions'
-import { localDraft, removeMissingDrafts, server } from './storage'
+import { localDraft, removeMissingDrafts, server, storageUnavailable } from './storage'
 import { Materials, Remove } from './Materials'
 import { Reading } from './Reading'
 import { Quiz } from './Quiz'
@@ -550,8 +550,27 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
 }
 
 function App() {
+  const [ready, setReady] = useState(!!server)
+  if (!ready)
+    return (
+      <main className="panel m-auto w-full max-w-lg">
+        <h1>连接 OpenMind</h1>
+        {storageUnavailable && <p role="alert">无法读取本机连接设置，请确认服务器地址后重试。</p>}
+        <Connection open onReady={() => setReady(true)} />
+      </main>
+    )
+  return (
+    <>
+      {storageUnavailable && (
+        <p className="bg-orange-50 p-2 text-sm wrap-anywhere">本次临时连接 {server}，请在离开前确认作答已保存。</p>
+      )}
+      <Workspace />
+    </>
+  )
+}
+
+function Workspace() {
   const catalog = useQuery({
-    enabled: !!server,
     queryKey: ['spaces'],
     queryFn: async () => {
       const spaces = await request<Space[]>('')
@@ -575,7 +594,6 @@ function App() {
     queryFn: async () =>
       (await localDraft(selected ?? '00000000-0000-4000-8000-000000000408'))?.space ?? null,
   })
-  if (!server) return <main className="panel m-auto w-full max-w-lg"><h1>连接 OpenMind</h1><Connection open /></main>
   if (offline.isLoading) return <p role="status">正在恢复本机草稿…</p>
   const space = study.data ?? (error && offline.data)
   if (!error && !selected && catalog.data?.length === 0)
@@ -589,7 +607,11 @@ function App() {
   if ((error && !space) || (catalog.data && !id))
     return (
       <main className="panel m-auto w-full max-w-lg">
-        <p role="alert">{error instanceof AccessDenied ? error.message : error ? '无法打开学习空间，请检查连接后重试。' : '学习空间不存在'}</p>
+        <p role="alert">
+          {error instanceof AccessDenied
+            ? error.message
+            : error ? '无法打开学习空间，请检查连接后重试。' : '学习空间不存在'}
+        </p>
         <Connection open={!!error} />
         <a className="inline-block mt-4 underline" href="/">
           返回学习空间
