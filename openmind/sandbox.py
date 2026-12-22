@@ -38,10 +38,24 @@ class DockerSandboxAdapter(VerificationSandbox):
     def _run(self, script: str, timeout_ms: int) -> str:
         name = f"openmind-verify-{uuid4().hex}"
         command = [
-            "docker", "run", "--rm", "-i", "--init", "--name", name, "--pull=never",
-            "--network=none", "--read-only", "--user=65534:65534", "--cap-drop=ALL",
-            "--security-opt=no-new-privileges", "--cpus=0.5", "--memory=128m",
-            "--memory-swap=128m", "--pids-limit=32", "openmind-verifier:1",
+            "docker",
+            "run",
+            "--rm",
+            "-i",
+            "--init",
+            "--name",
+            name,
+            "--pull=never",
+            "--network=none",
+            "--read-only",
+            "--user=65534:65534",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--cpus=0.5",
+            "--memory=128m",
+            "--memory-swap=128m",
+            "--pids-limit=32",
+            "openmind-verifier:1",
         ]
         try:
             result = subprocess.run(
@@ -56,6 +70,7 @@ class DockerSandboxAdapter(VerificationSandbox):
             # Killing the CLI leaves the container running until it exits.
             subprocess.run(
                 ["docker", "rm", "--force", name],
+                check=False,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=2,
