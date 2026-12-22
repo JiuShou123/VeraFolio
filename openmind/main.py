@@ -7,7 +7,6 @@ from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import (
     JSON,
@@ -82,6 +81,7 @@ from .vault import (
     OpenAICompatibleEmbedder,
     Rear,
 )
+from .workflow import checkpointer
 
 CURATED_ID = UUID("00000000-0000-4000-8000-000000000408")
 spaces = Table(
@@ -295,7 +295,9 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         try:
-            async with AsyncPostgresSaver.from_conn_string(database_url) as saver:
+            async with engine.connect() as connection:
+                db = await connection.execution_options(isolation_level="AUTOCOMMIT")
+                saver = await checkpointer(db)
                 await saver.setup()
             async with engine.begin() as db:
                 await db.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))

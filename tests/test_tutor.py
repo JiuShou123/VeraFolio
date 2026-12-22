@@ -546,3 +546,13 @@ async def test_restart_after_deleting_both_tutor_and_interrupted_quiz_state(data
         assert len((await client.get("/api/spaces")).json()) == 1
         send = {"token": pending.json()["token"], "confirm": True}
         assert events(await client.post(other + "/tutor/stream", json=send))[-1][0] == "done"
+
+
+async def test_sqlalchemy_database_url_reopens_the_existing_workbench_and_draft(database_url):
+    async with workbench_client(database_url) as client:
+        sample = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        started = await client.patch(sample, json={"study_mode": "direct_test"})
+        draft = started.json()["draft"]
+    driver_url = database_url.replace("postgresql://", "postgresql+psycopg://")
+    async with workbench_client(driver_url) as client:
+        assert (await client.get(sample)).json()["draft"] == draft
