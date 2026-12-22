@@ -179,6 +179,19 @@ def test_only_two_recent_independent_passes_including_a_variant_can_promote_a_to
     assert ledger.replay(history + miss, miss[0].batch_token).mastery[topic] == "needs_remediation"
 
 
+def test_later_round_errors_reopen_mastery_without_changing_the_initial_retest_denominator():
+    token = uuid4()
+    history = ledger.submit(QUESTIONS, "A,B,D,C,B", token)
+    variant = dict(QUESTIONS[-1], variant=True)
+    history += ledger.submit([dict(variant, id="second")], "B", uuid4(), round_token=token)
+    assert ledger.replay(history, token).mastery["循环队列长度"] == "provisionally_mastered"
+    history += ledger.submit([dict(variant, id="third")], "D", uuid4(), round_token=token)
+    summary = ledger.replay(history, token)
+    assert summary.queue == ["循环队列长度"] and summary.retest.total == 0
+    history += ledger.submit([dict(variant, id="later")], "跳", uuid4(), round_token=token)
+    assert ledger.replay(history, token).queue == []
+
+
 def test_first_unseen_verified_variant_counts_once_even_if_later_retests_improve():
     token = uuid4()
     history = ledger.submit(QUESTIONS, "A,B?,?,跳,D", token)
@@ -194,6 +207,22 @@ def test_first_unseen_verified_variant_counts_once_even_if_later_retests_improve
         1,
         0,
     )
+
+
+def test_first_displayed_variant_defines_the_metric_even_if_a_sprint_is_submitted_first():
+    token, first = uuid4(), uuid4()
+    history = ledger.submit(QUESTIONS[-1:], "D", token)
+    variant = dict(QUESTIONS[-1], variant=True)
+    history += ledger.submit([dict(variant, id="sprint")], "B", uuid4(), round_token=token)
+    displayed = {"循环队列长度": first}
+    rate = ledger.replay(history, token, first_retests=displayed).retest
+    assert rate.passed == 0 and rate.not_started == 1
+    history += ledger.submit(
+        [dict(variant, id="first")], "B", first, hints_used=1, round_token=token
+    )
+    summary = ledger.replay(history, token, first_retests=displayed)
+    assert summary.retest.passed == 0 and summary.retest.assisted == 1
+    assert summary.mastery["循环队列长度"] == "needs_verification"
 
 
 def test_ineligible_retests_do_not_displace_wrong_or_abandoned_first_variants():

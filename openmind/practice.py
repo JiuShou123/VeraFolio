@@ -9,8 +9,8 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy.dialects.postgresql import insert
 
-from .curated import ESTIMATES, QUESTIONS, VARIANTS
-from .learning_ledger import Attempt, SprintOverlay, plan_sprint, replay, submit
+from .curated import ESTIMATES, VARIANTS
+from .learning_ledger import Attempt, SprintOverlay, parse_sheet, plan_sprint, replay, submit
 from .quiz import (
     Feedback,
     VariantOrigin,
@@ -21,6 +21,7 @@ from .quiz import (
     record_submission,
     sessions,
     unseen_variants,
+    verify_candidate,
 )
 
 Minutes = Annotated[int, Field(strict=True, ge=1, le=1440)]
@@ -43,8 +44,18 @@ class EndSprint(BaseModel, extra="forbid"):
     end_sprint: StrictBool
 
 
+def practice_estimates(review):
+    return ESTIMATES if review.curated else {q["topic"]: 3 for q in review.bank}
+
+
 async def preview_sprint(db, state, request):
-    estimates = {card["topic"]: 3 for card in state.cards} if state.reading_only else ESTIMATES
+    if state.material_space and state.quiz_pending:
+        raise HTTPException(409, "请先提交本章测验，再练习导入题。")
+    estimates = (
+        {card["topic"]: 3 for card in state.cards}
+        if state.reading_materials
+        else practice_estimates(state.review)
+    )
     if not estimates:
         raise HTTPException(409, "请先添加范围内的可读资料")
     specified = request.important | request.estimates.keys()
@@ -52,7 +63,7 @@ async def preview_sprint(db, state, request):
         specified.add(request.focus)
     if specified - estimates.keys():
         raise HTTPException(422, "请在本章范围内选择考点")
-    if state.reading_only:
+    if state.reading_materials:
         missing = set()
         summary = replay([], state.id)
     else:
@@ -68,7 +79,9 @@ async def preview_sprint(db, state, request):
         )
     if state.draft:
         entries = re.split(r"\r\n|[,，\r\n]", state.draft.sheet)
-        skipped = {q["topic"] for q, item in zip(QUESTIONS, entries) if item.strip() == "跳"}
+        skipped = {
+            q["topic"] for q, item in zip(state.review.bank, entries) if item.strip() == "跳"
+        }
         summary = replace(summary, skipped=summary.skipped | skipped)
     plan = plan_sprint(
         estimates | request.estimates,
@@ -79,9 +92,10 @@ async def preview_sprint(db, state, request):
         important=request.important,
         missing=missing,
     )
-    if state.reading_only:
+    if state.reading_materials:
         return replace(
             plan,
+            page_keys=[page_key(card) for card in state.cards],
             covered=[
                 replace(item, reason=item.reason.replace("尚未验证", "回看资料 · 待补题"))
                 for item in plan.covered
@@ -96,7 +110,7 @@ def page_key(card):
 
 
 async def reading_overlay(db, space_id, cards, review):
-    session = await read_session(db, space_id, space_id)
+    session = await read_session(db, space_id, review.current_round or space_id)
     plan = session.get("sprint")
     if not plan:
         position = next(
@@ -104,7 +118,9 @@ async def reading_overlay(db, space_id, cards, review):
         )
         saved = session["cards"].get(page_key(cards[position])) if cards else None
         state = {"position": position}
-        if saved and (not review.conflict or review.conflict.permits(cards[position]["body"])):
+        if saved and (
+            not review.conflict or review.conflict.permits(cards[position]["citation"]["page_text"])
+        ):
             topic = cards[position]["topic"]
             if not saved["attempt"]:
                 state["candidate_topics"] = [topic]
@@ -153,7 +169,7 @@ class Reveal(BaseModel, extra="forbid"):
 
 class SelectPractice(BaseModel, extra="forbid"):
     practice_token: UUID
-    selection: str = Field(pattern=r"^(?:[ABCD]?[?]?|跳)$")
+    selection: str = Field(pattern=r"^(?:[ABCD√×]?[?]?|跳)$")
 
 
 class PausePractice(BaseModel, extra="forbid"):
@@ -221,9 +237,12 @@ async def current_practice(db, space_id, result, single, review, candidates):
         summary = result.summary if result else practice_summary(history, token, review)
         sprint = bool(session.get("sprint"))
         pool = available_variants(history, session, review, sprint=sprint)
-        plan = plan_sprint(ESTIMATES, summary, minutes=None, missing=ESTIMATES.keys() - pool.keys())
+        estimates = practice_estimates(review)
+        plan = plan_sprint(estimates, summary, minutes=None, missing=estimates.keys() - pool.keys())
         if not sprint:
-            proposals = candidate_variants(candidates, space_id, review, session)
+            proposals = candidate_variants(
+                candidates, space_id, review, session, parents=review.bank
+            )
             for q in unseen_variants(proposals, history, session):
                 if (
                     q["topic"] not in pool
@@ -231,16 +250,23 @@ async def current_practice(db, space_id, result, single, review, candidates):
                     and review.matches_parent(q)
                 ):
                     review.candidates.setdefault(q["topic"], q)
-        saved = session["sprint_cards" if sprint else "cards"].get(session["topic"])
+        saved = (
+            session["sprint_cards" if sprint else "cards"].get(session["topic"])
+            if session["topic"] in estimates
+            else None
+        )
+        unfinished = {
+            topic
+            for bucket in ("cards", "sprint_cards")
+            for topic, card in session.get(bucket, {}).items()
+            if topic in estimates
+            and not card["attempt"]
+            and topic not in review.suspended
+            and review.matches_parent(card.get("question", {}))
+        }
         return {
             "candidate_topics": list(review.candidates),
-            "pending_retests": [
-                topic
-                for topic, card in session["cards"].items()
-                if not card["attempt"]
-                and topic not in review.suspended
-                and review.matches_parent(card.get("question", {}))
-            ],
+            "pending_retests": sorted(unfinished),
             "practice": PracticeCard.restore(saved, review, session["topic"])
             if saved
             and session["topic"] not in review.suspended
@@ -261,7 +287,9 @@ async def save_session(db, space_id, data):
 
 async def save_practice(db, state, data, card, raw):
     cards = data["sprint_cards" if data.get("sprint") else "cards"]
-    key = page_key(state.cards[state.position]) if state.reading_only else card.topic
+    key = page_key(state.cards[state.position]) if state.reading_materials else card.topic
+    if state.review.current_round and card.verification_status != "unverified":
+        data.setdefault("first_retests", {}).setdefault(card.topic, str(card.batch_token))
     cards[key] = {
         "question": raw,
         **card.model_dump(
@@ -289,14 +317,14 @@ def eligible_topics(state):
 
 async def practice(db, state, action, verify_variant):
     if (
-        state.reading_only
+        state.reading_materials
         and not state.practice
         and not isinstance(action, (StartSprint, EndSprint, OpenPractice))
     ):
         raise HTTPException(409, "当前空间没有练习题")
     if not (
         state.result
-        or state.reading_only
+        or state.reading_materials
         or state.sprint
         or state.study_mode == "practice_one_by_one"
         or isinstance(action, StartSprint)
@@ -305,13 +333,13 @@ async def practice(db, state, action, verify_variant):
     token = state.review.current_round or state.id
     eligible = eligible_topics(state)
     card = state.practice
-    if state.reading_only and card:
+    if state.reading_materials and card:
         eligible.add(card.topic)
     data = await read_session(db, state.id, token)
     if isinstance(action, PausePractice):
         if state.sprint or not card or action.pause_practice != card.batch_token:
             raise HTTPException(409, "当前练习已切换")
-        if state.reading_only:
+        if state.reading_materials:
             data["topic"] = page_key(state.cards[state.position])
             data["cards"][data["topic"]]["paused"] = True
         else:
@@ -339,7 +367,7 @@ async def practice(db, state, action, verify_variant):
         data["sprint"] = asdict(plan)
         data["sprint_started_at"] = datetime.now(UTC).isoformat()
         data["sprint_done"] = []
-        if state.reading_only:
+        if state.reading_materials:
             # Keep only page identities so exclusions and deletion take effect on every read.
             data["previous_topic"] = page_key(state.cards[state.position])
             keys = {card["topic"]: page_key(card) for card in state.cards}
@@ -361,7 +389,7 @@ async def practice(db, state, action, verify_variant):
     if isinstance(action, OpenPractice):
         if token != action.round_token:
             raise HTTPException(409, "测验已切换，请刷新")
-        if state.reading_only:
+        if state.reading_materials:
             if state.sprint or action.practice not in state.candidate_topics:
                 raise HTTPException(409, "当前资料没有待完成的练习。")
             key = page_key(state.cards[state.position])
@@ -371,6 +399,10 @@ async def practice(db, state, action, verify_variant):
         if action.practice not in eligible:
             raise HTTPException(409, "该考点不在本轮补弱队列中")
         saved = cards.get(action.practice)
+        if not data.get("sprint") and (not saved or saved["attempt"]):
+            paused = data.get("sprint_cards", {}).get(action.practice)
+            if paused and not paused["attempt"]:
+                saved = cards[action.practice] = data["sprint_cards"].pop(action.practice)
         if saved and not saved["attempt"]:
             if not state.review.matches_parent(saved.get("question", {})):
                 raise HTTPException(409, "当前教材约定下待补题")
@@ -386,9 +418,8 @@ async def practice(db, state, action, verify_variant):
                 raw = state.review.candidates.get(action.practice)
                 if raw is None:
                     raise HTTPException(409, "待补题")
-                expected = raw["options"]["ABCD".index(raw["answer"])]
                 raw["verification_status"] = await asyncio.to_thread(
-                    verify_variant, raw["script"], expected
+                    verify_candidate, raw, verify_variant
                 )
                 # Rejected scripts can include data PostgreSQL JSONB cannot store.
                 if raw["verification_status"] == "unverified":
@@ -408,10 +439,15 @@ async def practice(db, state, action, verify_variant):
             raise HTTPException(409, "这道练习已经结束")
         if card.topic not in eligible:
             raise HTTPException(409, "该考点不在本轮补弱队列中")
-        key = page_key(state.cards[state.position]) if state.reading_only else card.topic
+        key = page_key(state.cards[state.position]) if state.reading_materials else card.topic
         raw = original_question(cards[key], card.topic)
         question = state.review.question(raw)
         if isinstance(action, SelectPractice):
+            choices = "√×" if question["options"] == ["√", "×"] else "ABCD"
+            try:
+                parse_sheet(action.selection, [choices])
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from error
             card.sheet = action.selection
         elif isinstance(action, Hint):
             if action.hint > len(card.hints) + 1:

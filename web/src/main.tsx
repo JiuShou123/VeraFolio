@@ -22,16 +22,18 @@ import { Connection } from './Connection'
 import { Conventions } from './Conventions'
 import {
   localDraft,
+  localReview,
   practiceSelection,
   removeDrafts,
+  retainQuestions,
   server,
   storageUnavailable,
   webOrigin,
 } from './storage'
-import { Materials, Remove } from './Materials'
-import { Reading } from './Reading'
+import { Materials, QuestionEntry, Remove } from './Materials'
+import { CitedPage, Reading } from './Reading'
 import { Quiz } from './Quiz'
-import { masteryBadgeClass, masteryLabels, ResultsLedger, ResultsReview } from './Results'
+import { masteryBadgeClass, masteryLabels, PersonalHistory, ResultsLedger, ResultsReview } from './Results'
 import { Practice } from './Practice'
 import { Sprint, SprintClock } from './Sprint'
 import { Queue } from './Queue'
@@ -252,21 +254,34 @@ function Chapter({
 }) {
   const navigate = route.useNavigate()
   const isDesktop = useIsDesktop()
-  const [sourceRefresh, setSourceRefresh] = useState<'pending' | 'failed'>()
-  async function refreshSources() {
+  const [sourceRefresh, setSourceRefresh] = useState<'pending' | 'history' | 'materials'>()
+  async function refreshWorkspace(change: 'history' | 'materials', document?: string, excluded?: number[]) {
     // A failed refetch keeps React Query's previous data, including withdrawn passages.
     setSourceRefresh('pending')
     try {
+      await localReview(space.id, null).catch(() => {})
+      const quiz = space.paused_quiz
+      if (quiz && document) {
+        const pages = Object.fromEntries(Object.entries(quiz.pages).filter(
+          ([, [source, page]]) => source !== document || (excluded && !excluded.includes(page)),
+        ))
+        await retainQuestions(space.id, quiz.batch_token, { ...quiz, pages }).catch(() => {})
+      }
       await Promise.all([
-        client.invalidateQueries({ queryKey: ['documents', space.id] }, { throwOnError: true }),
+        change === 'materials' &&
+          client.invalidateQueries({ queryKey: ['documents', space.id] }, { throwOnError: true }),
         client.invalidateQueries({ queryKey: ['space', space.id] }, { throwOnError: true }),
       ])
+      const refreshed = client.getQueryData<Workbench>(['space', space.id])
+      if (quiz && refreshed)
+        await retainQuestions(space.id, quiz.batch_token, refreshed.paused_quiz).catch(() => {})
       setSourceRefresh(undefined)
     } catch {
-      setSourceRefresh('failed')
+      setSourceRefresh(change)
     }
   }
   const { position, cards, questions } = space
+  const readingMaterials = space.material_space && (space.reading_only || cards.length > 0)
   const card = sourceRefresh ? undefined : cards[position]
   const stageKey = space.sprint
     ? 'sprint'
@@ -274,13 +289,13 @@ function Chapter({
       ? 'draft'
       : space.result
         ? 'result'
-        : space.practice || (!space.reading_only && space.candidate_topics?.length)
+        : space.practice || (!readingMaterials && space.candidate_topics?.length)
           ? 'practice'
-          : space.reading_only && cards[position]
+          : space.material_space && cards[position]
             ? 'reading'
             : 'walkthrough'
   const defaultTab = stageKey === 'draft' || stageKey === 'walkthrough' ? 'evidence' : 'ledger'
-  const showPracticeQueue = !space.reading_only && (stageKey === 'practice' || stageKey === 'sprint')
+  const showPracticeQueue = !readingMaterials && (stageKey === 'practice' || stageKey === 'sprint')
   const result = stageKey === 'result' ? space.result : null
   const showSources = stageKey !== 'sprint' && stageKey !== 'draft'
   const showReading = showSources && !result && !space.practice
@@ -412,8 +427,7 @@ function Chapter({
           ? { label: '本地服务', tone: 'om-badge om-badge-ok' }
           : { label: '远端服务', tone: 'om-badge om-badge-ok' }
 
-  const citation = showReading || (space.reading_only && space.sprint && !space.practice) ? card?.citation : null
-  const citationParts = citation?.page_text.split(citation.passage)
+  const citation = showReading || (space.material_space && space.sprint && !space.practice) ? card?.citation : null
   const diagram = showReading && card?.diagram_type === 'circular_queue' ? space.diagram : null
   const deferred = space.sprint && (
     <>
@@ -483,15 +497,7 @@ function Chapter({
                 </div>
                 <p className="om-muted-note">{citation.document}</p>
                 <blockquote className="om-cite-quote">
-                  {citationParts && citationParts.length > 1 ? (
-                    <>
-                      {citationParts[0]}
-                      <mark>{citation.passage}</mark>
-                      {citationParts.slice(1).join(citation.passage)}
-                    </>
-                  ) : (
-                    <mark>{citation.passage}</mark>
-                  )}
+                  <CitedPage citation={citation} />
                 </blockquote>
               </div>
             )}
@@ -593,7 +599,7 @@ function Chapter({
             )}
             {deferred}
           </nav>
-        ) : card?.citation && space.reading_only ? (
+        ) : card?.citation && readingMaterials ? (
           <section className="om-panel-card" aria-label="学习记录">
             <h2>学习记录</h2>
             <strong>
@@ -602,7 +608,8 @@ function Chapter({
             <p className="om-muted-note">
               阅读位置 · 第 {position + 1} / {cards.length} 张
             </p>
-            {!space.practice && <p className="om-muted-note">待补题 · 回看原文不计独立复测。</p>}
+            {!space.practice && space.reading_only && <p className="om-muted-note">待补题 · 回看原文不计独立复测。</p>}
+            {!space.reading_only && <p className="om-muted-note">本章已有试题，可直接测验或逐题练习。</p>}
             {deferred}
           </section>
         ) : (
@@ -718,7 +725,7 @@ function Chapter({
                 <div className="om-card-header">
                   <div>
                     <div className="eyebrow">
-                      {space.reading_only ? '资料回看' : '本章精读'} · 第 {position + 1} / {cards.length} 张
+                      {space.material_space ? '资料回看' : '本章精读'} · 第 {position + 1} / {cards.length} 张
                     </div>
                     <h1 aria-live="polite">{card.title}</h1>
                   </div>
@@ -759,7 +766,7 @@ function Chapter({
                   <Reading
                     key={card.topic + '-' + space.conflict?.active}
                     citation={card.citation}
-                    url={space.reading_only ? undefined : `/${space.id}/steps/${position}`}
+                    url={space.material_space ? undefined : `/${space.id}/steps/${position}`}
                   />
                 )}
                 {space.quiz_pending && (
@@ -771,7 +778,11 @@ function Chapter({
                     继续本章测验
                   </button>
                 )}
-                {space.reading_only && !space.practice && !space.sprint && (
+                {space.material_space && card.citation && !space.quiz_pending && !space.sprint && (
+                  <QuestionEntry key={card.citation.document_id + '-' + card.citation.page}
+                    space={space.id} citation={card.citation} topics={card.topics ?? []} />
+                )}
+                {space.material_space && !space.quiz_pending && !space.practice && !space.sprint && (
                   space.candidate_topics.includes(card.topic) ? (
                     <button
                       autoFocus
@@ -817,6 +828,9 @@ function Chapter({
               </>
             )}
           </article>
+        )}
+        {!sourceRefresh && showReading && !space.quiz_pending && (
+          <PersonalHistory space={space} pending={isPending} study={mutate} />
         )}
         {showTutor && (
           <div className="om-card">
@@ -1087,11 +1101,11 @@ function Chapter({
         {(sourceRefresh || offlineError || error) && (
           <div className="om-workspace-alerts">
             {sourceRefresh === 'pending' ? (
-              <p role="status" className="om-offline-alert">正在刷新学习资料…</p>
-            ) : sourceRefresh === 'failed' ? (
+              <p role="status" className="om-offline-alert">正在刷新学习内容…</p>
+            ) : sourceRefresh ? (
               <div role="alert" className="om-offline-alert">
-                资料已变更，暂时无法刷新学习内容。
-                <button onClick={refreshSources}>重试刷新</button>
+                {sourceRefresh === 'history' ? '学习记录已删除' : '资料已变更'}，暂时无法刷新学习内容。
+                <button onClick={() => refreshWorkspace(sourceRefresh)}>重试刷新</button>
               </div>
             ) : offlineError && (
               <p role="alert" className="om-offline-alert">
@@ -1109,7 +1123,7 @@ function Chapter({
         <aside id="om-pane-left" className="om-pane-left" aria-label="资料与目录">
           {showSources ? (
             <section className="om-pane-section">
-              <Materials workbench={space} refresh={refreshSources} />
+              <Materials workbench={space} refresh={(doc, pages) => refreshWorkspace('materials', doc, pages)} />
             </section>
           ) : (
             <section className="om-pane-section">
@@ -1132,7 +1146,7 @@ function Chapter({
                   const masteryState = space.result?.summary.mastery[topic]
                   const badge = masteryState
                     ? { label: masteryLabels[masteryState] ?? masteryState, tone: masteryBadgeClass(masteryState) }
-                    : space.reading_only && space.candidate_topics.includes(topic)
+                    : space.material_space && space.candidate_topics.includes(topic)
                       ? { label: '待练习', tone: 'om-badge om-badge-accent' }
                       : index === position && !space.practice && !space.quiz_pending
                         ? { label: '阅读中', tone: 'om-badge om-badge-accent' }
@@ -1205,7 +1219,7 @@ function Chapter({
               type="学习记录"
               name={space.subject + ' · ' + space.chapter}
               path={'/' + space.id + '/history'}
-              onRemoved={() => client.invalidateQueries({ queryKey: ['space', space.id] })}
+              onRemoved={() => refreshWorkspace('history')}
             />
             <Remove
               type="空间"
@@ -1269,20 +1283,25 @@ function Workspace() {
     },
   })
   const selected = route.useSearch().space
+  const fallbackId = selected ?? '00000000-0000-4000-8000-000000000408'
   const id = selected ? catalog.data?.find((item) => item.id === selected)?.id : catalog.data?.[0]?.id
   const study = useQuery({
-    queryKey: ['space', id],
+    queryKey: ['space', id ?? fallbackId],
     queryFn: () => request<Workbench>('/' + id),
     enabled: !!id,
     gcTime: 0,
   })
   const error = catalog.error ?? study.error
+  useEffect(() => {
+    if (!study.data || study.error) return
+    if (!catalog.data) void catalog.refetch()
+    void localReview(study.data.id, study.data).catch(() => {})
+  }, [study.data, study.error, catalog.data, catalog.refetch])
   const offline = useQuery({
     queryKey: ['offline', selected],
     gcTime: 0,
     enabled: !!error && !(error instanceof AccessDenied) && !study.data,
-    queryFn: async () =>
-      (await localDraft(selected ?? '00000000-0000-4000-8000-000000000408'))?.space ?? null,
+    queryFn: async () => (await localReview(fallbackId)) ?? (await localDraft(fallbackId))?.space ?? null,
   })
   if (offline.isLoading)
     return (
@@ -1290,7 +1309,7 @@ function Workspace() {
         正在恢复本机草稿…
       </p>
     )
-  const space = study.data ?? (error && offline.data)
+  const space = error instanceof AccessDenied ? undefined : study.data ?? (error && offline.data)
   if (!error && !selected && catalog.data?.length === 0)
     return (
       <main className="om-standalone">

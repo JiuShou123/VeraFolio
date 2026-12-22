@@ -1704,6 +1704,45 @@ async def test_variant_keeps_its_original_options_for_pending_and_regraded_attem
     assert changed["practice"]["feedback"] == retest["feedback"]
 
 
+async def test_sprint_does_not_replace_the_first_displayed_retest_after_a_hint(client):
+    url, token, _ = await graded_quiz(client, "A,B,D,C,D")
+    first = await start_practice(client, url, token)
+    action = {"practice_token": first["batch_token"]}
+    await client.patch(url, json={**action, "hint": 1})
+    start = {"start_sprint": {"brief": True, "focus": first["topic"]}}
+    sprint = (await client.patch(url, json=start)).json()["practice"]
+    assert sprint["id"] == "queue-length-front"
+    answer = {"practice_token": sprint["batch_token"], "response": "A"}
+    solved = (await client.patch(url, json=answer)).json()
+    assert solved["practice"]["attempt"]["correct"]
+    assert solved["result"]["summary"]["retest"]["passed"] == 0
+    await client.patch(url, json={"end_sprint": True})
+    done = (await client.patch(url, json={**action, "response": "C"})).json()
+    rate = done["result"]["summary"]["retest"]
+    assert (rate["total"], rate["assisted"], rate["passed"]) == (1, 1, 0)
+
+
+async def test_sprint_started_from_walkthrough_preserves_first_retest_after_reopening_results(
+    client,
+):
+    url, token, _ = await graded_quiz(client, "A,B,D,C,D")
+    await client.patch(url, json={"study_mode": "learn_then_test"})
+    start = {"start_sprint": {"brief": True, "focus": "循环队列长度"}}
+    first = (await client.patch(url, json=start)).json()["practice"]
+    action = {"practice_token": first["batch_token"]}
+    await client.patch(url, json={**action, "hint": 1})
+    solved = (await client.patch(url, json={**action, "response": "C"})).json()
+    assert solved["practice"]["attempt"]["correct"]
+    await client.patch(url, json={"end_sprint": True})
+    direct = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    assert direct["result"]["summary"]["retest"]["assisted"] == 1
+    second = await start_practice(client, url, token)
+    fresh = {"practice_token": second["batch_token"], "response": "A"}
+    done = (await client.patch(url, json=fresh)).json()
+    rate = done["result"]["summary"]["retest"]
+    assert (rate["assisted"], rate["passed"]) == (1, 0)
+
+
 async def test_sprint_on_same_topic_cannot_edit_a_pending_card_or_remove_its_hint(client):
     sample = (await client.get("/api/spaces")).json()[0]
     url = "/api/spaces/" + sample["id"]
@@ -1769,6 +1808,20 @@ async def test_excluding_a_prior_page_during_sprint_retains_reading_page_identit
     restored = (await client.patch(url, json={"end_sprint": True})).json()
     assert restored["cards"][restored["position"]]["citation"]["page"] == 2
     assert "现在时" not in json.dumps(restored, ensure_ascii=False)
+
+
+async def test_sprint_rejects_a_replacement_document_with_the_same_name_chapter_and_page(client):
+    space = (await client.post("/api/spaces", json={"subject": "英语", "chapter": "时态"})).json()
+    url = "/api/spaces/" + space["id"]
+    notes = {"name": "语法", "text": "时态\n过去时"}
+    original = (await client.post(url + "/documents", json=notes)).json()
+    options = {"minutes": 10}
+    plan = (await client.post(url + "/sprint", json=options)).json()
+    await client.delete(url + "/documents/" + original["id"])
+    await client.post(url + "/documents", json={**notes, "text": "时态\n将来时"})
+    rejected = await client.patch(url, json={"start_sprint": options, "confirmed_plan": plan})
+    assert rejected.status_code == 409 and "重新预览" in rejected.text
+    assert not (await client.get(url)).json()["sprint"]
 
 
 async def test_confirming_stale_sprint_cannot_replace_an_excluded_page_with_an_unapproved_one(
@@ -1845,6 +1898,27 @@ async def test_disputed_variant_can_be_withdrawn_and_corrected_after_a_new_round
     assert not corrected["retests"][0]["feedback"]["correct"]
     assert corrected["summary"]["mastery"]["循环队列判空"] == "needs_remediation"
     assert corrected["summary"]["retest"] == skipped["summary"]["retest"]
+
+
+async def test_skipping_the_regular_card_does_not_strand_an_unsubmitted_sprint(client):
+    url, token, _ = await graded_quiz(client)
+    regular = await start_practice(client, url, token)
+    topic = regular["topic"]
+    start = {"start_sprint": {"brief": True, "focus": topic}}
+    sprint = (await client.patch(url, json=start)).json()["practice"]
+    select = {"practice_token": sprint["batch_token"], "selection": "A?"}
+    pending = (await client.patch(url, json=select)).json()["practice"]
+    await client.patch(url, json={"end_sprint": True})
+    skip = {"practice_token": regular["batch_token"], "response": "跳"}
+    skipped = (await client.patch(url, json=skip)).json()
+    assert topic not in skipped["result"]["summary"]["queue"]
+    assert topic in skipped["pending_retests"]
+    assert await start_practice(client, url, token) == pending
+    finish = {"practice_token": sprint["batch_token"], "response": "A?"}
+    assert (await client.patch(url, json=finish)).json()["practice"]["attempt"]["correct"]
+    assert (
+        await client.request("DELETE", url + "/history", json={"confirm": True})
+    ).status_code == 204
 
 
 async def test_skipping_in_a_sprint_does_not_strand_the_previous_unsubmitted_retest(client):

@@ -3,6 +3,7 @@ import { List } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  choiceKeys,
   request,
   type Action,
   type BatchResult,
@@ -10,23 +11,19 @@ import {
   type Question,
   type Workbench,
 } from './api'
-import { localDraft } from './storage'
+import { localDraft, unsavedSheet } from './storage'
 import { pendingSync, storageError, SyncStatus } from './Privacy'
-
-function choices(question: Question) {
-  return question.options.join('') === '√×' ? '√×' : 'ABCD'
-}
 
 function preview(question: Question, raw = '') {
   const value = raw
     .trim()
     .toUpperCase()
     .replace(/[ＡＢＣＤ？]/g, (c) => 'ABCD?'['ＡＢＣＤ？'.indexOf(c)])
-  if (!value || value === '稍后') return { label: '未答' }
-  if (value === '?') return { label: '不会' }
-  if (value === '跳') return { label: '跳过' }
+  if (!value || value === '稍后') return { label: '未答', confidence: 'unanswered' }
+  if (value === '?') return { label: '不会', confidence: 'unknown' }
+  if (value === '跳') return { label: '跳过', confidence: 'self_skipped' }
   const [choice, flag] = value
-  if (!choices(question).includes(choice) || (value.length > 1 && value !== choice + '?'))
+  if (!choiceKeys(question.options).includes(choice) || (value.length > 1 && value !== choice + '?'))
     return { label: '无效' }
   return { choice, uncertain: !!flag, label: flag ? choice + ' 不确定' : choice }
 }
@@ -179,7 +176,12 @@ export function Quiz({
   })
   useEffect(() => {
     const initial = version.current
-    localDraft(space.id)
+    const memory = unsavedSheet(space.id, saved.current.batch_token)
+    if (memory) {
+      setSheet(memory.sheet)
+      setConflict(memory.revision < saved.current.revision && saved.current.sheet !== memory.sheet)
+      setStatus(storageError)
+    } else localDraft(space.id)
       .then(async (local) => {
         if (version.current !== initial) return
         const draft = local?.space.draft
@@ -200,7 +202,7 @@ export function Quiz({
   }, [space.id])
   const tokens = sheet.split(/\r\n|[,，\r\n]/)
   const answers = questions.map((q, i) => preview(q, tokens[i]))
-  const blanks = answers.some((answer) => answer.label === '未答')
+  const blanks = answers.some((answer) => answer.confidence === 'unanswered')
   const invalid = answers.findIndex((answer) => answer.label === '无效')
   const error =
     tokens.length > questions.length
@@ -338,7 +340,7 @@ export function Quiz({
       <article className="om-card" aria-label="学习区">
         <div className="om-card-header">
           <div>
-            <div className="eyebrow">自编样题 · {questions.length} 题</div>
+            <div className="eyebrow">{space.material_space ? '个人题库' : '自编样题'} · {questions.length} 题</div>
             <h1>章节测验</h1>
           </div>
           <button
@@ -360,7 +362,7 @@ export function Quiz({
               {index + 1}. {question.prompt}
             </legend>
             {question.options.map((option, i) => {
-              const key = choices(question)[i]
+              const key = choiceKeys(question.options)[i]
               return (
                 <label key={option}>
                   <input
@@ -389,7 +391,7 @@ export function Quiz({
               {Object.entries({ 不会: '?', 跳过: '跳', 稍后: '' }).map(([label, value]) => (
                 <button
                   key={label}
-                  aria-pressed={answers[index].label === label}
+                  aria-pressed={answers[index].confidence === preview(question, value).confidence}
                   onClick={() => pick(index, value)}
                 >
                   {label}

@@ -7,6 +7,7 @@ import sys
 from contextlib import asynccontextmanager
 from secrets import token_urlsafe
 
+import pymupdf
 import pytest
 import uvicorn
 from conftest import events, workbench_client
@@ -251,6 +252,42 @@ async def loopback(app):
             await serving
 
 
+async def test_configured_embeddings_request_separate_approval_for_pdf_and_supplement(database_url):
+    provider = FastAPI()
+    sent = []
+
+    @provider.post("/embeddings")
+    async def embed(payload: dict):
+        sent.append(payload["input"])
+        return {"data": [{"index": 0, "embedding": [1.0] * 1024}]}
+
+    async with (
+        loopback(provider) as upstream,
+        restarted_server(
+            database_url,
+            OPENMIND_EMBEDDING_BASE_URL=str(upstream.base_url),
+            OPENMIND_EMBEDDING_MODEL="embed",
+        ) as client,
+    ):
+        url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"] + "/documents"
+        with pymupdf.open() as pdf:
+            pdf.new_page().insert_text((40, 50), "Chapter")
+            pdf.new_page()
+            files = {"file": ("notes.pdf", pdf.tobytes(), "application/pdf")}
+        preview = await client.post(url + "/pdf", files=files)
+        assert preview.status_code == 403 and not sent
+        consent = {"embedding_consent": json.dumps(preview.json()["preview"])}
+        upload = await client.post(url + "/pdf", files=files, data=consent)
+        assert upload.status_code == 201 and sent == [["Chapter"]]
+        path = url + "/" + upload.json()["id"] + "/pages/2"
+        supplement = {"text": "Example"}
+        check = await client.put(path, json=supplement)
+        assert check.status_code == 403 and sent == [["Chapter"]]
+        supplement["embedding_consent"] = check.json()["preview"]
+        assert (await client.put(path, json=supplement)).status_code == 204
+        assert sent == [["Chapter"], ["Example"]]
+
+
 async def test_slow_model_streams_progress_and_disconnect_closes_the_upstream(database_url):
     cancelled = asyncio.Event()
 
@@ -475,6 +512,120 @@ async def test_structured_generation_sends_only_approved_fields_and_checks_the_k
         assert result["attempt"]["correct"] is (True if status == "rule_verified" else None)
         assert (await generate(client, url, topic))[-1][0] == "error"
         assert (await client.get(url)).json()["practice"] == result
+        paused = (await client.patch(url, json={"pause_practice": card["batch_token"]})).json()
+        assert not paused["practice"]
+        (record,) = paused["personal_history"]
+        assert record["attempt"] == result["attempt"]
+        assert record["feedback"]["citation"] == result["feedback"]["citation"]
+        summary = paused["personal_summary"]
+        if status == "rule_verified":
+            assert summary["mastery"][topic] == "verified_once"
+            assert summary["evidence"][topic] == [result["attempt"]]
+            dispute = {
+                "batch_token": card["batch_token"],
+                "question_id": card["id"],
+                "disputed": True,
+            }
+            held = (await client.patch(url, json=dispute)).json()
+            assert held["personal_history"][0]["feedback"]["disputed"]
+            assert topic not in held["personal_summary"]["evidence"]
+            withdraw = (await client.patch(url, json={**dispute, "disputed": False})).json()
+            assert withdraw["personal_summary"] == summary
+        else:
+            assert summary["mastery"][topic] == "unverified" and not summary["evidence"]
+        await client.request("DELETE", url + "/history", json={"confirm": True})
+        assert not (await client.get(url)).json()["personal_history"]
+
+
+async def test_reworded_template_parameters_and_reordered_choices_are_not_a_new_variant(
+    database_url,
+):
+    proposal = {
+        "prompt": "首项=8，公差=3，第二项是多少？",
+        "options": ["4", "11", "7", "13"],
+        "answer": "B",
+        "hints": ["先看公差。", "第二项是首项加一次公差。"],
+        "explanation": "8 + 3 = 11。",
+        "script": "print(8+3)",
+    }
+    async with (
+        AsyncClient(
+            base_url="https://example.test/",
+            transport=MockTransport(lambda _: completion(json.dumps(proposal))),
+        ) as http,
+        workbench_client(
+            database_url,
+            llm=OpenAICompatibleLLM(http, "study"),
+            sandbox=LocalDeterministicSandboxAdapter(),
+        ) as client,
+    ):
+        url, path = await notes(client, "等差数列")
+        topic = "等差数列"
+        item = {
+            "document_id": path.rsplit("/", 1)[1],
+            "page": 1,
+            "topic": topic,
+            "prompt": "首项为 8，公差为 3，第二项是多少？",
+            "options": ["11", "4", "7", "13"],
+            "answer": "A",
+            "confirm": True,
+        }
+        assert (await client.post(url + "/questions", json=item)).status_code == 201
+        quiz = (await client.patch(url, json={"confirm_walkthrough": True})).json()
+        batch = {**quiz["draft"], "sheet": "B", "confirm_submission": True}
+        assert (await client.post(url + "/submissions", json=batch)).status_code == 200
+        frames = await generate(client, url, topic)
+        assert frames[-1][0] == "error" and "重复" in frames[-1][1]["text"]
+        state = (await client.get(url)).json()
+        assert not state["practice"] and not state["result"]["summary"]["evidence"]
+
+
+async def test_confirmed_import_can_be_retested_by_a_verified_variant_of_its_edited_topic(
+    database_url,
+):
+    proposal = {
+        "prompt": "首项为 8，公差为 3，第二项是多少？",
+        "options": ["4", "11", "7", "13"],
+        "answer": "B",
+        "hints": ["先看公差。", "第二项是首项加一次公差。"],
+        "explanation": "8 + 3 = 11。",
+        "script": "print(8 + 3)",
+    }
+    async with (
+        AsyncClient(
+            base_url="https://example.test/",
+            transport=MockTransport(lambda _: completion(json.dumps(proposal))),
+        ) as http,
+        workbench_client(
+            database_url,
+            llm=OpenAICompatibleLLM(http, "study"),
+            sandbox=LocalDeterministicSandboxAdapter(),
+        ) as client,
+    ):
+        url, path = await notes(client, "等差数列每一项都由前一项加上公差得到。")
+        topic = "等差数列通项"
+        scope = {"chapter": "数列", "topics": [topic], "excluded_pages": []}
+        await client.patch(path, json=scope)
+        item = {
+            "document_id": path.rsplit("/", 1)[1],
+            "page": 1,
+            "topic": topic,
+            "prompt": "首项为 1，公差为 1，第二项是 2。",
+            "options": ["√", "×"],
+            "answer": "√",
+            "confirm": True,
+        }
+        assert (await client.post(url + "/questions", json=item)).status_code == 201
+        quiz = (await client.patch(url, json={"confirm_walkthrough": True})).json()
+        batch = {**quiz["draft"], "sheet": "√", "confirm_submission": True}
+        assert (await client.post(url + "/submissions", json=batch)).status_code == 200
+        assert (await generate(client, url, topic))[-1][0] == "done"
+        card = (await client.get(url)).json()["practice"]
+        response = {"practice_token": card["batch_token"], "response": "B"}
+        result = (await client.patch(url, json=response)).json()["result"]
+        assert result["summary"]["mastery"] == {topic: "verified_once"}
+        assert result["summary"]["retest"]["passed"] == 1
+        assert result["retests"][0]["feedback"]["citation"]["document_id"] == item["document_id"]
 
 
 async def exhaust_pool(client, url, topic):
@@ -488,6 +639,73 @@ async def exhaust_pool(client, url, topic):
         card = (await client.patch(url, json=action)).json()["practice"]
         assert card["verification_status"] == "curated"
         await client.patch(url, json={"practice_token": card["batch_token"], "response": "?"})
+
+
+async def test_unfinished_generated_variant_is_not_unseen_after_restarting_a_quiz(database_url):
+    async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
+        url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        topic = "循环队列长度"
+        await exhaust_pool(client, url, topic)
+        assert (await generate(client, url, topic))[-1][0] == "done"
+        first = (await client.get(url)).json()["practice"]
+        await client.patch(url, json={"practice_token": first["batch_token"], "hint": 1})
+        quiz = (await client.patch(url, json={"restart_batch": first["round_token"]})).json()
+        batch = {**quiz["draft"], "sheet": "A,B,D,C,D", "confirm_submission": True}
+        assert (await client.post(url + "/submissions", json=batch)).status_code == 200
+        frames = await generate(client, url, topic)
+        assert frames[-1][0] == "error" and "重复" in frames[-1][1]["text"]
+        assert (await client.get(url)).json()["practice"] is None
+
+
+@pytest.mark.parametrize(
+    "prompt, script, answer, status",
+    [
+        (
+            "数组长 13，front = 10，rear = 3，指向下一写入位。队列长度？",
+            "print((3-10+12)%12)",
+            "B",
+            "unverified",
+        ),
+        ("任意数列的前三项之和是多少？", "print(2+3)", "B", "unverified"),
+        (
+            "数组长 15，front = 12，rear = 2，指向下一写入位。队列长度？",
+            "print((2-12+15)%15)",
+            "B",
+            "rule_verified",
+        ),
+    ],
+)
+async def test_only_a_rule_derived_from_the_prompt_can_verify_generated_answers(
+    database_url, prompt, script, answer, status
+):
+    proposal = {
+        "prompt": prompt,
+        "options": ["3", "5", "6", "7"],
+        "answer": answer,
+        "script": script,
+        "hints": ["核对条件。", "分别计算各段。"],
+        "explanation": "合计五项。",
+    }
+    async with (
+        AsyncClient(
+            base_url="https://example.test/",
+            transport=MockTransport(lambda _: completion(json.dumps(proposal))),
+        ) as http,
+        workbench_client(
+            database_url,
+            llm=OpenAICompatibleLLM(http, "study"),
+            sandbox=LocalDeterministicSandboxAdapter(),
+        ) as client,
+    ):
+        url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        topic = "循环队列长度"
+        await exhaust_pool(client, url, topic)
+        assert (await generate(client, url, topic))[-1][0] == "done"
+        card = (await client.get(url)).json()["practice"]
+        assert card["verification_status"] == status
+        response = {"practice_token": card["batch_token"], "response": answer}
+        result = (await client.patch(url, json=response)).json()["result"]
+        assert (topic in result["summary"]["evidence"]) is (status == "rule_verified")
 
 
 async def test_loopback_provider_only_fills_an_exhausted_pool_and_invalid_json_cannot_score(
@@ -676,9 +894,10 @@ async def test_generated_retests_follow_the_confirmed_convention_and_suspend_whe
         assert remaining["deleted_source_topics"] == ["循环队列长度"]
 
 
-async def test_rear_follow_ups_require_the_active_source_in_the_current_scope(database_url):
+@pytest.mark.parametrize("prefix", ["", "引言" * 210 + "\n"], ids=["short", "after-preview"])
+async def test_rear_follow_ups_require_the_active_source_in_the_current_scope(database_url, prefix):
     async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
-        url, _ = await notes(client, "rear 指向队尾元素。")
+        url, _ = await notes(client, prefix + "rear 指向队尾元素。")
         await client.post(
             url + "/documents", json={"name": "乙", "text": "数列\nrear 指向下一写入位。"}
         )
@@ -693,9 +912,12 @@ async def test_rear_follow_ups_require_the_active_source_in_the_current_scope(da
         assert (await client.post(path, json={"topic": "数列 · 讲义 第 1 页"})).status_code == 409
 
 
-async def test_an_open_private_variant_cannot_be_graded_with_a_conflicting_definition(database_url):
+@pytest.mark.parametrize("prefix", ["", "引言" * 210 + "\n"], ids=["short", "after-preview"])
+async def test_an_open_private_variant_cannot_be_graded_with_a_conflicting_definition(
+    database_url, prefix
+):
     async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
-        url, _ = await notes(client, "rear 指向队尾元素。")
+        url, _ = await notes(client, prefix + "rear 指向队尾元素。")
         topic = (await client.get(url)).json()["cards"][0]["topic"]
         await generate(client, url, topic)
         card = (await client.get(url)).json()["practice"]
@@ -704,6 +926,7 @@ async def test_an_open_private_variant_cannot_be_graded_with_a_conflicting_defin
         )
         suspended = (await client.get(url)).json()
         assert not suspended["practice"] and not suspended["candidate_topics"]
+        assert (await client.post(url + "/tutor/preview", json={"topic": topic})).status_code == 409
         stale = {"practice_token": card["batch_token"], "response": "A"}
         assert (await client.patch(url, json=stale)).status_code == 409
         restored = (await client.patch(url, json={"active_convention": "tail"})).json()

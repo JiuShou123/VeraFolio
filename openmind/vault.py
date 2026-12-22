@@ -343,6 +343,15 @@ class KnowledgeVault:
         )
         await db.execute(
             text("""
+            CREATE TABLE IF NOT EXISTS imported_questions (
+                id bigserial PRIMARY KEY, space_id uuid, document_id uuid, page_no int,
+                topic text NOT NULL, prompt text NOT NULL, options text[] NOT NULL, answer text NOT NULL,
+                FOREIGN KEY (space_id, document_id, page_no) REFERENCES source_pages ON DELETE CASCADE
+            )
+        """)
+        )
+        await db.execute(
+            text("""
             CREATE TABLE IF NOT EXISTS source_chunks (
                 space_id uuid, document_id uuid, page_no int, start_pos int, end_pos int NOT NULL,
                 words tsvector NOT NULL, embedding vector(1024) NOT NULL,
@@ -404,13 +413,15 @@ class KnowledgeVault:
         *,
         consent: OutboundConsent | None = None,
         chapters: list[str] | None = None,
+        local_only: bool = False,
         connection: AsyncConnection | None = None,
     ) -> list[Citation]:
         terms = search_terms(query)
         if not terms:
             return []
         async with self.engine.connect() if connection is None else nullcontext(connection) as db:
-            if isinstance(self.embedder, OpenAICompatibleEmbedder):
+            remote = isinstance(self.embedder, OpenAICompatibleEmbedder)
+            if remote and not local_only:
                 live = await db.scalar(
                     text("""
                     SELECT 1 FROM source_documents WHERE space_id = :space LIMIT 1 FOR KEY SHARE
@@ -419,13 +430,15 @@ class KnowledgeVault:
                 )
                 if not live:
                     return []
-            (vector,) = await self.embedder.embed(space_id, [query], consent)
+            vector = None
+            if not (local_only and remote):
+                (vector,) = await self.embedder.embed(space_id, [query], consent)
             rows = await db.execute(
                 _SEARCH,
                 {
                     "space": space_id,
                     "terms": " | ".join(terms),
-                    "vector": str(vector),
+                    "vector": str(vector) if vector is not None else None,
                     "chapters": chapters,
                 },
             )
@@ -434,7 +447,7 @@ class KnowledgeVault:
     async def readings(self, space_id: UUID, chapters: list[str], connection: AsyncConnection):
         pages = await connection.execute(
             text("""
-                SELECT d.chapter, p.document_id, d.name AS document, p.page_no AS page,
+                SELECT d.chapter, d.topics, p.document_id, d.name AS document, p.page_no AS page,
                        p.page_text, left(p.page_text, 400) AS passage
                 FROM source_pages p JOIN source_documents d
                     ON d.space_id = p.space_id AND d.id = p.document_id
@@ -444,7 +457,42 @@ class KnowledgeVault:
             """),
             {"space": space_id, "chapters": chapters},
         )
-        return [(p["chapter"], Citation(**p)) for p in pages.mappings()]
+        return [(p["chapter"], Citation(**p), p["topics"]) for p in pages.mappings()]
+
+    async def import_question(self, db, space_id, question):
+        await db.execute(
+            text("""
+                INSERT INTO imported_questions (space_id, document_id, page_no, topic, prompt, options, answer)
+                VALUES (:space, :document_id, :page, :topic, :prompt, :options, :answer)
+            """),
+            {"space": space_id, **question.model_dump()},
+        )
+
+    async def question_bank(self, db, space_id, cards):
+        sources = {
+            (card["citation"]["document_id"], card["citation"]["page"]): card for card in cards
+        }
+        rows = await db.execute(
+            text("SELECT * FROM imported_questions WHERE space_id = :space ORDER BY id"),
+            {"space": space_id},
+        )
+        return [
+            {
+                "id": f"imported-{q.id}",
+                "topic": q.topic,
+                "chapter": card["title"],
+                "prompt": q.prompt,
+                "options": q.options,
+                "answer": q.answer,
+                "verification_status": "user_confirmed",
+                "provenance": "imported",
+                "citation": {**card["citation"], "document_id": str(q.document_id)},
+                "explanation": "按导入时确认的答案判分，请结合原文核对。",
+                "hints": ["先找出题目中的已知条件。", "结合原文，逐项核对条件与结论。"],
+            }
+            for q in rows
+            if (card := sources.get((q.document_id, q.page_no))) and q.topic in card["topics"]
+        ]
 
     async def documents(self, space_id: UUID) -> list[SourceDocument]:
         async with self.engine.connect() as db:
@@ -493,22 +541,64 @@ class KnowledgeVault:
 
     @staticmethod
     async def _forget_generated(db, space_id, document_id, pages=None):
-        # Each generated variant has a single-item batch. Keep the Attempt, drop its source and key.
-        await db.execute(
-            text("""
-            UPDATE submission_batches
-            SET questions = jsonb_build_array(jsonb_build_object(
-                'id', questions->0->'id', 'topic', questions->0->'topic',
-                'provenance', 'ai_generated', 'prompt', '题源已删除',
-                'options', jsonb_build_array(), 'answer', NULL
-            ))
-            WHERE space_id = :space AND questions->0->>'provenance' = 'ai_generated'
-              AND questions->0->'citation'->>'document_id' = :document
-              AND (CAST(:pages AS integer[]) IS NULL
-                OR CAST(questions->0->'citation'->>'page' AS integer) = ANY(:pages))
-            """),
-            {"space": space_id, "document": str(document_id), "pages": pages},
+        def depends(question):
+            source = question.get("citation", {})
+            return source.get("document_id") == str(document_id) and (
+                pages is None or source["page"] in pages
+            )
+
+        batches = await db.execute(
+            text("SELECT id, questions FROM submission_batches WHERE space_id = :space"),
+            {"space": space_id},
         )
+        for batch in batches:
+            if not any(map(depends, batch.questions)):
+                continue
+            for q in batch.questions:
+                if depends(q):
+                    q.pop("citation")
+                    for field in ("explanation", "hints", "script", "submitted_prompt", "doubts"):
+                        q.pop(field, None)
+                    q.update(prompt="题源已删除", options=[], answer=None)
+            await db.execute(
+                text("UPDATE submission_batches SET questions = CAST(:qs AS jsonb) WHERE id = :id"),
+                {"id": batch.id, "qs": json.dumps(batch.questions)},
+            )
+        draft = (
+            await db.execute(
+                text("""
+            SELECT d.questions, d.sheet, b.id FROM quiz_drafts d LEFT JOIN submission_batches b
+                USING (space_id, batch_token) WHERE d.space_id = :space FOR UPDATE OF d
+            """),
+                {"space": space_id},
+            )
+        ).first()
+        if draft and any(map(depends, draft.questions)):
+            saver = await checkpointer(db)
+            await saver.adelete_thread(str(space_id))
+            retained = [q for q in draft.questions if not depends(q)]
+            if draft.id or not retained:
+                await db.execute(
+                    text("DELETE FROM quiz_drafts WHERE space_id = :space"), {"space": space_id}
+                )
+            else:
+                # Rotate the token so stale clients cannot shift answers onto different questions.
+                entries = re.split(r"\r\n|[,，\r\n]", draft.sheet)
+                sheet = ",".join(
+                    value
+                    for i, value in enumerate(entries)
+                    if i >= len(draft.questions) or not depends(draft.questions[i])
+                )
+                await db.execute(
+                    text("""UPDATE quiz_drafts SET batch_token = :token, questions = CAST(:qs AS jsonb),
+                        sheet = :sheet, revision = 0 WHERE space_id = :space"""),
+                    {
+                        "space": space_id,
+                        "token": uuid4(),
+                        "qs": json.dumps(retained),
+                        "sheet": sheet,
+                    },
+                )
         data = await db.scalar(
             text("SELECT state FROM practice_sessions WHERE space_id = :space FOR UPDATE"),
             {"space": space_id},
@@ -518,10 +608,7 @@ class KnowledgeVault:
         for bucket in ("cards", "sprint_cards"):
             cards = data.get(bucket, {})
             for key, card in list(cards.items()):
-                source = card.get("question", {}).get("citation", {})
-                if source.get("document_id") == str(document_id) and (
-                    pages is None or source["page"] in pages
-                ):
+                if depends(card.get("question", {})):
                     del cards[key]
         await db.execute(
             text(
@@ -618,8 +705,8 @@ class KnowledgeVault:
         self,
         space_id: UUID,
         document_id: UUID,
-        chapter: str,
-        topics: list[str],
+        chapter: str | None,
+        topics: list[str] | None,
         excluded_pages: list[int],
     ):
         if any(type(page) is not int or not 1 <= page <= 2**31 - 1 for page in excluded_pages):
@@ -628,7 +715,8 @@ class KnowledgeVault:
             await self._changing_materials(db, space_id)
             changed = await db.execute(
                 text("""
-                UPDATE source_documents SET chapter = :chapter, topics = :topics,
+                UPDATE source_documents SET chapter = COALESCE(:chapter, chapter),
+                    topics = COALESCE(:topics, topics),
                     excluded_pages = :excluded
                 WHERE space_id = :space AND id = :id AND page_count >= :last
                 RETURNING id

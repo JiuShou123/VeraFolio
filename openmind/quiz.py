@@ -122,7 +122,7 @@ class Assistance(BaseModel):
 
 class Dispute(QuizItem):
     disputed: StrictBool
-    corrected_answer: Literal["A", "B", "C", "D"] | None = None
+    corrected_answer: Literal["A", "B", "C", "D", "√", "×"] | None = None
 
 
 class DraftSubmission(BaseModel, extra="forbid"):
@@ -150,7 +150,7 @@ class Feedback(Grade):
 
 
 class VariantOrigin(BaseModel):
-    provenance: Literal["curated", "ai_generated"] = "curated"
+    provenance: Literal["curated", "ai_generated", "imported"] = "curated"
     sample: bool = False
 
 
@@ -158,6 +158,25 @@ Content = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=2048, pattern=r"^[^\x00]+$"),
 ]
+
+
+class ImportedQuestion(BaseModel, extra="forbid"):
+    document_id: UUID
+    page: int = Field(strict=True, ge=1)
+    topic: Content
+    prompt: Content
+    options: list[Content]
+    answer: Literal["A", "B", "C", "D", "√", "×"]
+    confirm: StrictBool
+
+    def validate_key(self):
+        if not self.confirm:
+            raise HTTPException(422, "请核对题目、答案和原文后确认导入。")
+        judgement = self.options == ["√", "×"]
+        if (not judgement and (len(self.options) != 4 or len(set(self.options)) != 4)) or (
+            self.answer not in ("√×" if judgement else "ABCD")
+        ):
+            raise HTTPException(422, "请提供四个互异的选项或判断题，并核对标准答案。")
 
 
 class VariantContent(BaseModel, extra="forbid"):
@@ -176,8 +195,57 @@ class VariantQuestion(VariantContent):
     sample: bool = False
 
 
-def _stem(prompt):
-    return re.sub(r"[\s。.,?!、]+", "", unicodedata.normalize("NFKC", prompt).casefold())
+def _template_expression(question):
+    prompt = re.sub(r"\s+", "", unicodedata.normalize("NFKC", question["prompt"]))
+    parent = question.get("parent_id", question.get("id"))
+    if parent == "queue-length" and question.get("convention") != "tail":
+        match = re.fullmatch(
+            r"(?:循环队列|数组)长度?(?:为|=)?(\d+),front[=为](\d+),rear[=为](\d+),?"
+            r"指向下一写入位[。,.](?:队列长度|队长是多少|队内有几个元素)\?",
+            prompt,
+        )
+        if match:
+            size, front, rear = map(int, match.groups())
+            if max(front, rear) < size:
+                return f"({rear}-{front}+{size})%{size}"
+    elif parent == "shared-stack":
+        match = re.fullmatch(r"共享栈总容量(\d+),左栈和右栈各占(\d+)格,还剩几格\?", prompt)
+        if match:
+            size, used = map(int, match.groups())
+            if size >= 2 * used:
+                return f"{size}-2*{used}"
+    elif parent == "stack-order":
+        match = re.fullmatch(
+            r"空栈从小到大压入1到(\d+),弹出(\d+)项,再依次压入(\d+(?:、\d+)*)。"
+            r"接下来连续出栈,第(\d+)项是多少\?",
+            prompt,
+        )
+        if match:
+            size, popped, pushed, index = match.groups()
+            if int(popped) < int(size) and int(index) == len(pushed.split("、")) + 1:
+                return f"{int(size)}-{int(popped)}"
+    elif "等差数列" in question.get("citation", {}).get("passage", ""):
+        match = re.fullmatch(r"首项[为=](-?\d+),公差[为=](-?\d+),第二项是多少\?", prompt)
+        if match:
+            first, difference = map(int, match.groups())
+            return f"{first}+{difference}"
+    return None
+
+
+def _stem(question):
+    # Compare the unevaluated operands and operation, never the final answer alone.
+    if expression := _template_expression(question):
+        return "template:" + expression
+    prompt = unicodedata.normalize("NFKC", question["prompt"]).casefold()
+    return re.sub(r"[\s。.,?!、]+", "", prompt)
+
+
+def verify_candidate(question, verify_variant):
+    expression = _template_expression(question)
+    script = question.get("script")
+    if not expression or not script or "".join(script.split()) != f"print({expression})":
+        return "unverified"
+    return verify_variant(script, question["options"]["ABCD".index(question["answer"])])
 
 
 def candidate_variants(candidates, space_id, review, session=None, *, parents=QUESTIONS):
@@ -189,8 +257,8 @@ def candidate_variants(candidates, space_id, review, session=None, *, parents=QU
             yield card["question"]
     parents = {(q["id"], q["topic"]): q for q in parents}
     seen = {
-        (q["topic"], q.get("citation", {}).get("document_id"), _stem(q[part]))
-        for q in chain(QUESTIONS, VARIANTS, review.snapshots.values())
+        (q["topic"], q.get("citation", {}).get("document_id"), _stem(dict(q, prompt=q[part])))
+        for q in chain(QUESTIONS, VARIANTS, review.bank, review.snapshots.values())
         for part in ("prompt", "submitted_prompt")
         if part in q
     }
@@ -198,15 +266,16 @@ def candidate_variants(candidates, space_id, review, session=None, *, parents=QU
         parent = parents.get((candidate.parent_id, candidate.topic))
         if not parent or candidate.space_id != space_id:
             continue
-        stem = _stem(candidate.prompt)
+        question = candidate.model_dump(mode="json", exclude={"space_id"})
+        question["citation"] = parent["citation"]
+        stem = _stem(question)
         identity = candidate.topic, parent["citation"].get("document_id"), stem
         if not stem or identity in seen or len(set(candidate.options)) != 4:
             continue
         yield dict(
-            candidate.model_dump(mode="json", exclude={"space_id"}),
-            id="ai-" + uuid5(NAMESPACE_URL, stem).hex,
+            question,
+            id="ai-" + uuid5(NAMESPACE_URL, f"{identity[1]}:{stem}" if identity[1] else stem).hex,
             variant=True,
-            citation=parent["citation"],
             verification_status="unverified",
             provenance="ai_generated",
         )
@@ -217,6 +286,17 @@ class Retest(VariantOrigin):
     options: list[str]
     attempt: Attempt
     feedback: Feedback | None
+
+    @classmethod
+    def from_attempt(cls, a, q, review):
+        return cls(
+            provenance=q.get("provenance", "curated"),
+            sample=q.get("sample", False),
+            prompt=q["submitted_prompt"],
+            options=q["options"],
+            attempt=a,
+            feedback=review.feedback(a, q),
+        )
 
 
 class PreviousAttempt(BaseModel):
@@ -268,8 +348,9 @@ def available_variants(history, session, review, *, sprint=False):
         and card.get("question", {}).get("verification_status") == "rule_verified"
         and review.matches_parent(card["question"])
     }
-    for q in unseen_variants(VARIANTS, history, session, sprint=sprint):
-        if q["verification_status"] in ("curated", "rule_verified"):
+    variants = VARIANTS if review.curated else review.bank
+    for q in unseen_variants(variants, history, session, sprint=sprint):
+        if q["verification_status"] in ("curated", "rule_verified", "user_confirmed"):
             pool.setdefault(q["topic"], q)
     return pool
 
@@ -297,6 +378,7 @@ def _version(question):
 @dataclass
 class Review:
     conflict: ConventionConflict | None
+    bank: list[dict]
     current_round: UUID | None = None
     snapshots: dict[tuple[UUID, str], dict] = field(default_factory=dict)
     candidates: dict[str, dict] = field(default_factory=dict)
@@ -306,8 +388,20 @@ class Review:
     )
 
     @property
+    def curated(self):
+        return any(q["verification_status"] == "curated" for q in self.bank)
+
+    @property
     def suspended(self):
-        return REAR_TOPICS if self.conflict and self.conflict.active is None else set()
+        if not self.conflict:
+            return set()
+        if self.curated:
+            return REAR_TOPICS if self.conflict.active is None else set()
+        return {
+            q["topic"]
+            for q in chain(self.bank, self.snapshots.values())
+            if not self.conflict.permits(q.get("citation", {}).get("page_text", ""))
+        }
 
     def matches_parent(self, question):
         if not question.get("parent_id"):
@@ -363,9 +457,9 @@ class Review:
         )
 
 
-async def read_review(db, space_id: UUID, conflict: ConventionConflict | None):
+async def read_review(db, space_id: UUID, conflict: ConventionConflict | None, bank):
     query = select(disputes).where(disputes.c.space_id == space_id).order_by(disputes.c.id)
-    review = Review(conflict)
+    review = Review(conflict, bank)
     snapshots = (
         select(batches.c.batch_token, batches.c.questions, drafts.c.batch_token.label("active"))
         .outerjoin(drafts, drafts.c.space_id == batches.c.space_id)
@@ -397,6 +491,8 @@ async def record_dispute(db, state, action: Dispute):
         previous = ((p.attempt, p.feedback) for p in result.previous)
         retests = ((r.attempt, r.feedback) for r in result.retests)
         visible = chain(current, previous, retests)
+    elif state.personal_history and not state.sprint:
+        visible = ((r.attempt, r.feedback) for r in state.personal_history)
     elif state.practice and state.practice.attempt:
         visible = [(state.practice.attempt, state.practice.feedback)]
     else:
@@ -407,6 +503,8 @@ async def record_dispute(db, state, action: Dispute):
         if not feedback or not a.choice or a.verification_status == "unverified":
             break
         if action.corrected_answer:
+            if (feedback.answer in "√×") != (action.corrected_answer in "√×"):
+                raise HTTPException(422, "更正答案须符合原题题型。")
             if action.disputed:
                 raise HTTPException(422, "更正答案时请同时解除异议")
             if not feedback.disputed and feedback.answer != action.corrected_answer:
@@ -448,6 +546,7 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
                 history,
                 row.batch_token,
                 suspended=suspended,
+                first_retests={k: UUID(v) for k, v in session.get("first_retests", {}).items()},
                 missing=set(missing),
                 answer_keys=keys,
                 disputed=review.disputed,
@@ -465,6 +564,7 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
                 and not a.variant
                 and a.choice
                 and (q := questions.get((a.batch_token, a.question_id)))
+                and q["options"]
             ],
             diagram=diagram,
             conflict=conflict,
@@ -473,14 +573,7 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
                 {q["topic"] for q in questions.values() if not q["options"]}
             ),
             retests=[
-                Retest(
-                    provenance=q.get("provenance", "curated"),
-                    sample=q.get("sample", False),
-                    prompt=q["submitted_prompt"],
-                    options=q["options"],
-                    attempt=a,
-                    feedback=review.feedback(a, q),
-                )
+                Retest.from_attempt(a, q, review)
                 for a in history
                 if a.variant
                 and (q := questions.get((a.batch_token, a.question_id)))
@@ -497,7 +590,7 @@ async def submit_batch(
         raise HTTPException(422, "请先确认交卷")
     row = await locked_draft(db, space_id, batch)
     history = await read_history(db, space_id)
-    review = await read_review(db, space_id, conflict)
+    review = await read_review(db, space_id, conflict, row.questions)
     try:
         questions = [review.question(q) for q in row.questions]
         facts = submit(
@@ -597,12 +690,14 @@ async def quiz_help(db, state, action: Doubt | ConfirmAid):
     )
 
 
-async def pending_quiz(db, space_id: UUID) -> bool:
+async def pending_quiz(db, space_id: UUID):
     submitted = select(batches.c.id).where(
         batches.c.space_id == space_id, batches.c.batch_token == drafts.c.batch_token
     )
-    pending = select(drafts).where(drafts.c.space_id == space_id, ~submitted.exists())
-    return await db.scalar(select(pending.exists()))
+    pending = select(drafts.c.batch_token, drafts.c.questions).where(
+        drafts.c.space_id == space_id, ~submitted.exists()
+    )
+    return (await db.execute(pending)).first()
 
 
 async def delete_history(db, space_id: UUID):
@@ -632,8 +727,17 @@ async def delete_history(db, space_id: UUID):
 async def current_quiz(db, space_id: UUID, review: Review):
     query = select(drafts).where(drafts.c.space_id == space_id)
     row = (await db.execute(query)).mappings().first()
+    if (
+        row
+        and not review.curated
+        and review.current_round
+        and ([q["id"] for q in row.questions] != [q["id"] for q in review.bank])
+    ):
+        await restart_batch(db, space_id, review.bank)
+        row = (await db.execute(query)).mappings().one()
+        review.current_round = None
     if row is None:
-        start = insert(drafts).values(space_id=space_id, batch_token=uuid4(), questions=QUESTIONS)
+        start = insert(drafts).values(space_id=space_id, batch_token=uuid4(), questions=review.bank)
         await db.execute(start.on_conflict_do_nothing())
         row = (await db.execute(query)).mappings().one()
     session = await read_session(db, space_id, row.batch_token)
@@ -660,9 +764,9 @@ async def current_quiz(db, space_id: UUID, review: Review):
     }
 
 
-async def restart_batch(db, space_id: UUID):
+async def restart_batch(db, space_id: UUID, bank):
     await db.execute(
         update(drafts)
         .where(drafts.c.space_id == space_id)
-        .values(batch_token=uuid4(), sheet="", questions=QUESTIONS, revision=0)
+        .values(batch_token=uuid4(), sheet="", questions=bank, revision=0)
     )

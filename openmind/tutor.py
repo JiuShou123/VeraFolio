@@ -24,7 +24,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
-from .curated import PAGES, QUESTIONS, REAR_TOPICS, Citation, citation
+from .curated import PAGES, REAR_TOPICS, Citation, citation
 from .materials import FollowUp
 from .practice import PracticeCard, eligible_topics, page_key, save_practice
 from .quiz import (
@@ -33,7 +33,10 @@ from .quiz import (
     VariantQuestion,
     candidate_variants,
     metadata,
+    read_history,
     read_session,
+    unseen_variants,
+    verify_candidate,
 )
 from .vault import search_terms
 from .workflow import generation
@@ -175,13 +178,15 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
     async def readings(db, state, question):
         space_id = state.id
         chapters = [chapter for unit in state.coverage.values() for chapter in unit]
-        found = await vault.search(space_id, question.query, chapters=chapters, connection=db)
+        found = await vault.search(
+            space_id, question.query, chapters=chapters, connection=db, local_only=True
+        )
         if conflict := state.review.conflict:
             if conflict.active is None and "rear" in question.query.lower():
                 raise HTTPException(409, "请先核对教材约定。")
             found = [p for p in found if conflict.permits(p.passage)]
         passages = [p.model_dump(mode="json") for p in found]
-        if not passages and not state.reading_only:
+        if not passages and state.review.curated:
             terms = set(search_terms(question.query))
             matches = [
                 (len(terms.intersection(search_terms(line))), citation(page, index))
@@ -204,7 +209,7 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
             ):
                 raise HTTPException(409, "请先使用已有练习题。")
             if question.topic not in state.review.suspended:
-                parent = next((q for q in QUESTIONS if q["topic"] == question.topic), None)
+                parent = next((q for q in state.review.bank if q["topic"] == question.topic), None)
                 if parent:
                     current = state.review.question(parent)
                     source = current["citation"]
@@ -212,15 +217,18 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
                         chapters = [chapter for unit in state.coverage.values() for chapter in unit]
                         pages = await vault.readings(state.id, chapters, db)
                         if not any(
-                            p.document_id == source["document_id"] and p.page == source["page"]
-                            for _, p in pages
+                            str(p.document_id) == str(source["document_id"])
+                            and p.page == source["page"]
+                            for _, p, _ in pages
                         ):
                             raise HTTPException(409, "所选约定不在学习范围内，请先调整范围。")
                     return jsonable_encoder(current)
-        if state.reading_only and state.cards and not state.sprint:
+        if state.reading_materials and state.cards and not state.sprint:
             card = state.cards[state.position]
             if card["topic"] == question.topic and not state.candidate_topics:
-                if state.review.conflict and not state.review.conflict.permits(card["body"]):
+                if state.review.conflict and not state.review.conflict.permits(
+                    card["citation"]["page_text"]
+                ):
                     raise HTTPException(409, "请先核对教材约定，选择符合当前约定的资料。")
                 return {
                     "id": page_key(card),
@@ -320,8 +328,6 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
                     content = VariantContent.model_validate_json("".join(parts))
                 except ValidationError:
                     raise HTTPException(409, "待补题，模型未返回有效题目。") from None
-                expected = content.options["ABCD".index(content.answer)]
-                status = await asyncio.to_thread(verify_variant, content.script, expected)
                 state = await current_state(db, space_id)
                 parent = await variant_parent(db, state, question)
                 candidate = VariantQuestion(
@@ -335,13 +341,16 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
                 candidates = candidate_variants(
                     [candidate], space_id, state.review, parents=[parent]
                 )
-                raw = next((q for q in candidates if q["topic"] == question.topic), None)
+                history = await read_history(db, space_id)
+                raw = next(unseen_variants(candidates, history, session), None)
                 if not raw:
                     raise HTTPException(409, "待补题，题目重复或选项无效。")
-                raw["verification_status"] = status
                 if question.topic in REAR_TOPICS and state.review.conflict:
                     raw["convention"] = state.review.conflict.active
-                if status == "unverified":
+                raw["verification_status"] = await asyncio.to_thread(
+                    verify_candidate, raw, verify_variant
+                )
+                if raw["verification_status"] == "unverified":
                     raw.pop("script", None)
                 card = PracticeCard(
                     **{**raw, "hints": []}, batch_token=uuid4(), round_token=token_round

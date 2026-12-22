@@ -1,6 +1,23 @@
 import { expect, test, type Locator } from '@playwright/test'
 import { openPane, openRightTab } from './nav'
 
+test('the later flag follows the unanswered position on clicks and shorthand', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '直接测' }).click()
+  const later = page.getByRole('group', { name: /^1\./ }).getByRole('button', { name: '稍后' })
+  const sheet = page.getByLabel('批量作答')
+  await sheet.fill('B,?,跳,A,C')
+  await expect(later).toHaveAttribute('aria-pressed', 'false')
+  await later.click()
+  await expect(later).toHaveAttribute('aria-pressed', 'true')
+  await expect(sheet).toHaveValue(',?,跳,A,C')
+  await sheet.fill('稍后,?,跳,A,C')
+  await expect(later).toHaveAttribute('aria-pressed', 'true')
+  await sheet.fill('?,A,?,跳,A')
+  await expect(later).toHaveAttribute('aria-pressed', 'false')
+  await page.getByRole('button', { name: '回到讲解' }).click()
+})
+
 test('a server storage failure keeps the exact local sheet through refresh for one-click retry', async ({
   page,
   browser,
@@ -245,6 +262,20 @@ test('denied storage explains the failure, preserves edits and allows an explici
   await input.fill('C,D,D')
   await expect(page.getByRole('status')).toContainText('尚未保存')
   await expect(page.getByRole('status')).toContainText('本机')
+  await expect(input).toHaveValue('C,D,D')
+  await page.getByRole('button', { name: '逐题练' }).click()
+  const practice = page.getByRole('region', { name: '变式练习' })
+  const option = practice.getByRole('radio').nth(3)
+  await option.check()
+  await expect(practice.getByRole('status')).toContainText('尚未保存')
+  await page.getByRole('button', { name: '直接测' }).click()
+  await expect(input).toHaveValue('C,D,D')
+  await expect(page.getByRole('status')).toContainText('尚未保存')
+  await page.getByRole('button', { name: '逐题练' }).click()
+  await expect(option).toBeChecked()
+  await expect(practice.getByRole('status')).toContainText('尚未保存')
+  await expect(practice.getByRole('status')).toContainText('本机存储不可用')
+  await page.getByRole('button', { name: '直接测' }).click()
   await expect(input).toHaveValue('C,D,D')
   await openRightTab(page, '模型与隐私')
   const connection = page.getByRole('region', { name: '后端连接与同步' })

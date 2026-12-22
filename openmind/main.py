@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from .curated import (
     CARDS,
     DIAGRAM,
+    QUESTIONS,
     SAMPLE_CANDIDATES,
     SEED_COVERAGE,
     STEPS,
@@ -40,7 +41,7 @@ from .curated import (
     Citation,
     QueueDiagram,
 )
-from .learning_ledger import SprintItem, SprintOverlay
+from .learning_ledger import Replay, SprintItem, SprintOverlay
 from .materials import Heading, register_materials
 from .practice import (
     OpenPractice,
@@ -50,6 +51,7 @@ from .practice import (
     current_practice,
     page_key,
     practice,
+    practice_summary,
     preview_sprint,
     reading_overlay,
     save_session,
@@ -62,6 +64,8 @@ from .quiz import (
     Dispute,
     Doubt,
     DraftSubmission,
+    ImportedQuestion,
+    Retest,
     Review,
     VariantQuestion,
     current_quiz,
@@ -69,6 +73,7 @@ from .quiz import (
     metadata,
     pending_quiz,
     quiz_help,
+    read_history,
     read_review,
     read_session,
     record_dispute,
@@ -159,6 +164,7 @@ class ConfigureScope(BaseModel, extra="forbid", str_strip_whitespace=True):
 class Card(TypedDict):
     diagram_type: NotRequired[Literal["circular_queue"]]
     topic: str
+    topics: NotRequired[list[str]]
     title: str
     body: str
     formula: str
@@ -172,10 +178,16 @@ class Question(TypedDict):
     options: list[str]
 
 
+class PausedQuiz(TypedDict):
+    batch_token: UUID
+    pages: dict[str, tuple[UUID, int]]
+
+
 class Workbench(SpaceSummary):
     tutor_available: bool
     outbound_consent: bool
     review: Review = Field(exclude=True)
+    material_space: bool
     reading_only: bool
     study_mode: StudyMode
     position: int
@@ -186,11 +198,14 @@ class Workbench(SpaceSummary):
     diagram: QueueDiagram | None = None
     questions: list[Question] = []
     quiz_pending: bool
+    paused_quiz: PausedQuiz | None = None
     doubts: dict[str, list[str]] = {}
     assistance: dict[str, Assistance] = {}
     draft: DraftSubmission | None = None
     result: BatchResult | None = None
     practice: PracticeCard | None = None
+    personal_history: list[Retest] = []
+    personal_summary: Replay | None = None
     sprint: SprintOverlay | None = None
     sprint_started_at: datetime | None = None
     sprint_done: list[str] = []
@@ -198,6 +213,10 @@ class Workbench(SpaceSummary):
     pending_retests: list[str] = []
     candidate_topics: list[str] = []
     conflict: ConventionConflict | None = None
+
+    @property
+    def reading_materials(self):
+        return self.material_space and (self.reading_only or bool(self.cards))
 
 
 async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> Workbench:
@@ -207,8 +226,8 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
     single = space["study_mode"] == "practice_one_by_one"
     quiz = single or space["study_mode"] == "direct_test" or space["walkthrough_confirmed"]
     conflict = await vault.convention_conflict(space["id"], connection=db)
-    review = await read_review(db, space["id"], conflict)
     cards = CARDS if curated and not quiz else []
+    bank = QUESTIONS
     available_chapters = [space["chapter"]]
     if cards and conflict and conflict.active == "tail":
         cards = [CARDS[0]] + [
@@ -218,7 +237,7 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
     if not curated:
         chapters = [chapter for unit in space["coverage"].values() for chapter in unit]
         names = Counter()
-        for chapter, citation in await vault.readings(space["id"], chapters, db):
+        for chapter, citation, topics in await vault.readings(space["id"], chapters, db):
             formula = next((line for line in citation.passage.splitlines() if "=" in line), "")
             topic = f"{chapter} · {citation.document} 第 {citation.page} 页"
             names[topic] += 1
@@ -228,26 +247,32 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
                 {
                     "title": chapter,
                     "topic": topic,
+                    "topics": topics,
                     "body": citation.passage,
                     "formula": formula,
                     "citation": citation.model_dump(),
                 }
             )
         available_chapters = list(dict.fromkeys(card["title"] for card in cards))
+        bank = await vault.question_bank(db, space["id"], cards)
+    review = await read_review(db, space["id"], conflict, bank)
+    if not curated and not (quiz and bank):
         space = {**space, **await reading_overlay(db, space["id"], cards, review)}
+    elif quiz:
+        cards = []
     assessment = {}
-    if curated and quiz and (not single or review.current_round):
+    if bank and quiz and (not single or review.current_round):
         assessment = await current_quiz(db, space["id"], review)
-    pending = curated and await pending_quiz(db, space["id"])
+    pending = await pending_quiz(db, space["id"])
     if pending and cards:
         cards = [
             {
-                "topic": card["topic"],
-                "title": card["title"],
+                "topic": card["topic"] if curated else f"第 {i} 张资料卡",
+                "title": card["title"] if curated else "资料目录",
                 "body": "本章统测尚未交卷。请返回测验标记疑问，交卷后再看讲解。",
                 "formula": "",
             }
-            for card in cards
+            for i, card in enumerate(cards, 1)
         ]
     diagram = None
     if cards and cards[space["position"]].get("diagram_type") == "circular_queue":
@@ -256,24 +281,56 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
         **space,
         tutor_available=llm is not None,
         outbound_consent=await consent_active(db, space["id"]),
-        reading_only=not curated,
+        material_space=not curated,
+        reading_only=not bank,
         available_chapters=available_chapters,
         review=review,
-        quiz_pending=pending,
+        quiz_pending=bool(pending),
         cards=cards,
         diagram=diagram,
-        conflict=None if curated and quiz else conflict,
+        conflict=None if bank and quiz else conflict,
         **(
             await current_practice(
                 db, space["id"], assessment.get("result"), single, review, candidates
             )
-            if curated
+            if curated or (bank and quiz and not pending)
             else {}
         ),
         **assessment,
     )
     if pending and state.conflict:
         state.conflict.limit_to_definitions()
+    if not curated and not pending and not state.result:
+        history = await read_history(db, state.id)
+        state.personal_summary = practice_summary(history, review.current_round or state.id, review)
+        state.personal_history = [
+            Retest.from_attempt(a, review.question(q), review)
+            for a in history
+            if (q := review.snapshots.get((a.batch_token, a.question_id))) and q["options"]
+        ]
+    if not curated and pending:
+        state.practice = None
+        state.candidate_topics = []
+        if not state.draft:
+            state.paused_quiz = {
+                "batch_token": pending.batch_token,
+                "pages": {
+                    q["id"]: (UUID(q["citation"]["document_id"]), q["citation"]["page"])
+                    for q in pending.questions
+                },
+            }
+    if (
+        state.practice
+        and pending
+        and any(
+            q["topic"] == state.practice.topic and not q.get("solution_viewed")
+            for q in pending.questions
+        )
+    ):
+        state.practice.hints = [
+            "先列出已知条件和要求的量。",
+            "按题意逐步记录中间状态，再核对选项。",
+        ][: len(state.practice.hints)]
     if pending and state.practice and state.practice.feedback:
         state.practice.feedback.citation = None
         state.practice.feedback.explanation = "本章统测尚未交卷，交卷后再看这道变式的解析。"
@@ -406,6 +463,27 @@ def create_app(
                 raise HTTPException(404, "学习空间不存在")
             await delete_history(db, space_id)
 
+    @app.post("/api/spaces/{space_id}/questions", status_code=201)
+    async def import_question(space_id: UUID, item: ImportedQuestion):
+        item.validate_key()
+        async with engine.begin() as db:
+            current = select(spaces).where(spaces.c.id == space_id).with_for_update()
+            state = await workbench(db, (await db.execute(current)).mappings().first())
+            if (
+                state.quiz_pending
+                or state.sprint
+                or not any(
+                    item.topic in card.get("topics", [])
+                    and card["citation"]["document_id"] == item.document_id
+                    and card["citation"]["page"] == item.page
+                    for card in state.cards
+                )
+            ):
+                raise HTTPException(409, "请选择当前范围内的资料页和考点。")
+            if any(q["prompt"] == item.prompt for q in state.review.bank):
+                raise HTTPException(409, "本轮范围已包含这道题。")
+            await vault.import_question(db, space_id, item)
+
     async def current_step(space_id: UUID, position: int):
         state = await read_space(space_id)
         if state.quiz_pending or not state.cards or position != state.position:
@@ -482,10 +560,12 @@ def create_app(
             if isinstance(action, PracticeAction):
                 await practice(db, state, action, verify_variant)
                 return await workbench(db, space)
-            if state.reading_only and isinstance(action, ReadCard):
+            if state.material_space and isinstance(action, ReadCard):
                 if action.position >= len(state.cards):
                     raise HTTPException(422, "当前范围没有这张资料卡")
-                data = await read_session(db, space_id, space_id)
+                if state.quiz_pending:
+                    raise HTTPException(409, "请先交卷，再切换资料页。")
+                data = await read_session(db, space_id, state.review.current_round or space_id)
                 data["topic"] = page_key(state.cards[action.position])
                 await save_session(db, space_id, data)
                 return await workbench(db, space)
@@ -505,10 +585,17 @@ def create_app(
             if isinstance(action, RestartBatch):
                 if not state.result or state.result.attempts[0].batch_token != action.restart_batch:
                     raise HTTPException(409, "只能重做已交卷的本次测验")
-                await restart_batch(db, space_id)
+                await restart_batch(db, space_id, state.review.bank)
                 return await workbench(db, space)
             if isinstance(action, ConfigureScope):
                 validate_coverage(action.coverage, state.chapter)
+                chapters = {chapter for unit in action.coverage.values() for chapter in unit}
+                if (
+                    state.material_space
+                    and state.quiz_pending
+                    and any(q["chapter"] not in chapters for q in state.review.bank)
+                ):
+                    raise HTTPException(409, "请先交卷，再移除本轮测验涉及的章节。")
                 changes = {"coverage": action.coverage}
             elif isinstance(action, ReadCard):
                 if action.position >= len(state.cards):
@@ -524,7 +611,7 @@ def create_app(
             updated = (await db.execute(query.returning(spaces))).mappings().one()
             state = await workbench(db, updated)
             if (
-                space_id == CURATED_ID
+                not state.reading_only
                 and state.study_mode == "practice_one_by_one"
                 and not state.practice
             ):

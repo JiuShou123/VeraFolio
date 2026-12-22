@@ -14,6 +14,186 @@ const test = base.extend<{ space: string }>({
   },
 })
 
+test('a repeated citation retains the full page in the article and evidence pane', async ({
+  page, request, space,
+}) => {
+  const chunk = '循环队列' + '资料段落'.repeat(99)
+  const text = chunk + '中段' + chunk + '末段原文'
+  const response = await request.post('/api/spaces/' + space + '/documents', {
+    data: { name: '笔记', text },
+  })
+  const { id } = await response.json()
+  await request.patch('/api/spaces/' + space + '/documents/' + id, {
+    data: { chapter: '循环队列', topics: ['判空'], excluded_pages: [] },
+  })
+  await page.goto('/?space=' + space)
+  await page.getByRole('button', { name: '回到原文' }).click()
+  const citation = page.getByRole('region', { name: '原文证据' })
+  await expect(citation.locator('p')).toHaveText(text)
+  await expect(citation.locator('mark')).toHaveText(chunk)
+  await openRightTab(page, '证据与图示')
+  await expect(page.getByRole('tabpanel').locator('blockquote')).toHaveText(text)
+})
+
+test('each external embedding request requires its own scoped preview and confirmation', async ({
+  page, space,
+}) => {
+  const destination = { space_id: space, provider: 'https://embeddings.test/v1/', model: 'test-1024' }
+  const sent: unknown[] = []
+  for (const path of ['documents', 'search']) {
+    await page.route('**/api/spaces/' + space + '/' + path, async route => {
+      if (route.request().method() !== 'POST') return route.continue()
+      const { embedding_consent, text, query } = route.request().postDataJSON()
+      const preview = { ...destination, passages: query ? [query] : text.split('\n\n') }
+      if (!embedding_consent) return route.fulfill({ status: 403, json: { preview } })
+      sent.push(embedding_consent)
+      await route.continue()
+    })
+  }
+  await page.goto('/?space=' + space)
+  await openPane(page, '资料与目录')
+  const materials = page.getByRole('region', { name: '学习资料' })
+  await materials.getByRole('button', { name: '粘贴文字' }).click()
+  await materials.getByLabel('资料名称').fill('本地笔记')
+  await materials.getByLabel('资料正文').fill('循环队列\n\n判满依据')
+  const save = materials.getByRole('button', { name: '导入文字' })
+  const preview = materials.getByRole('region', { name: '向量服务外发预览' })
+  await save.click()
+  await expect(preview).toContainText(destination.provider)
+  await expect(preview).toContainText(destination.model)
+  await expect(preview.locator('blockquote')).toHaveText(['循环队列', '判满依据'])
+  await preview.getByRole('button', { name: '取消外发' }).click()
+  await expect(preview).toHaveCount(0)
+  expect(sent).toEqual([])
+  await save.click()
+  const confirm = preview.getByRole('button', { name: '仅授权本次请求' })
+  await confirm.press('Enter')
+  await expect(materials).toContainText('已导入')
+  expect(sent).toEqual([{ ...destination, passages: ['循环队列', '判满依据'] }])
+  await materials.getByLabel('追问资料').fill('判满')
+  await materials.getByRole('button', { name: '查原文' }).click()
+  await expect(preview.locator('blockquote')).toHaveText(['判满'])
+  expect(sent).toHaveLength(1)
+  await confirm.click()
+  await expect(materials.getByRole('region', { name: '资料原文证据' }).first()).toBeVisible()
+  expect(sent[1]).toEqual({ ...destination, passages: ['判满'] })
+})
+
+test('confirm personal questions from the current page and grade a mixed answer sheet', async ({
+  page, request, space,
+}) => {
+  const path = '/api/spaces/' + space + '/documents'
+  const { id } = await (await request.post(path, {
+    data: { name: '课程讲义', text: '循环队列\n队尾指向下一写入位。' },
+  })).json()
+  await request.patch(path + '/' + id, {
+    data: { chapter: '循环队列', topics: ['队长', '空队列判断'], excluded_pages: [] },
+  })
+  await page.goto('/?space=' + space)
+  await page.getByText('从本页录入试题', { exact: true }).click({ timeout: 3000 })
+  const form = page.getByRole('form', { name: '录入试题' })
+  await expect(form).toContainText('课程讲义 · 第 1 页')
+  const submit = form.getByRole('button', { name: '确认录入' })
+  await form.getByLabel('所属考点').selectOption('队长')
+  await form.getByLabel('题干').fill('front 为 0、rear 为 2 时有几个元素？')
+  await form.getByLabel('四个选项').fill('1\n2\n3\n4')
+  await form.getByLabel('标准答案').selectOption('B')
+  await expect(submit).toBeDisabled()
+  await form.getByRole('checkbox').check()
+  await submit.click()
+  await expect(form).toContainText('已录入')
+  await form.getByLabel('题型').selectOption({ label: '判断题' })
+  await form.getByLabel('所属考点').selectOption('空队列判断')
+  await form.getByLabel('题干').fill('预留一格时，front 等于 rear 表示队满。')
+  await form.getByLabel('标准答案').selectOption('×')
+  await form.getByRole('checkbox').check()
+  await submit.click()
+  await expect(form.getByLabel('题干')).toHaveValue('')
+  await page.getByRole('button', { name: '直接测', exact: true }).click()
+  const article = page.getByRole('article')
+  await expect(article).toContainText('个人题库 · 2 题')
+  await expect(article).not.toContainText('空队列判断')
+  await page.getByLabel('批量作答').fill('B,√')
+  await expect(article.getByRole('radio', { name: '√' })).toBeChecked()
+  await expect(page.getByRole('status')).toContainText('已保存')
+  await page.getByRole('button', { name: '回到讲解' }).click()
+  await expect(article).toContainText('尚未交卷')
+  await expect(article).not.toContainText('从本页录入试题')
+  await openPane(page, '资料与目录')
+  await page.getByRole('button', { name: /课程讲义/ }).click()
+  await expect(page.getByLabel('考点草稿')).toHaveCount(0)
+  await openPane(page, '学习主区')
+  await page.getByRole('button', { name: '继续本章测验' }).click()
+  await expect(page.getByLabel('批量作答')).toHaveValue('B,√')
+  await page.getByRole('button', { name: '确认交卷' }).click()
+  const summary = page.getByRole('region', { name: '交卷摘要' })
+  await expect(summary).toContainText('答对 1 · 答错 1')
+  await openPane(page, '学习主区')
+  await expect(article).toContainText('标准答案 B · 2')
+  await expect(article).toContainText('你的选择 √')
+  await expect(article).toContainText('标准答案 ×')
+  await expect(article).not.toContainText('undefined')
+  await article.getByRole('button', { name: '提出异议' }).last().click()
+  await article.getByLabel('更正答案').selectOption('√')
+  await article.getByRole('button', { name: '确认更正' }).click()
+  await expect(article).toContainText('答案更正记录')
+  await openRightTab(page, '掌握账本')
+  await expect(summary).toContainText('答对 2 · 答错 0')
+})
+
+test('personal practice remains open to review and dispute after returning to the reading card', async ({
+  page, request, space,
+}) => {
+  const path = '/api/spaces/' + space
+  const { id } = await (await request.post(path + '/documents', {
+    data: { name: '课堂记录', text: '循环队列\n判空' },
+  })).json()
+  const prompt = '预留一格时，front 等于 rear 表示队空。'
+  const posted = await request.post(path + '/questions', {
+    data: {
+      document_id: id, page: 1, topic: '判空', prompt, options: ['√', '×'], answer: '√', confirm: true,
+    },
+  })
+  expect(posted.status()).toBe(201)
+  await page.goto('/?space=' + space)
+  await page.getByRole('button', { name: '逐题练', exact: true }).click()
+  const practice = page.getByRole('region', { name: '变式练习' })
+  await expect(practice).toContainText('个人题库 · 已确认')
+  await practice.getByRole('radio', { name: '×', exact: true }).check()
+  await practice.getByRole('button', { name: '不确定' }).click()
+  await expect(practice).toContainText('已选 ×?')
+  await practice.getByRole('button', { name: '提交这题' }).click()
+  await expect(practice).toContainText('答错')
+  await expect(practice).not.toContainText('已看解析')
+  await page.getByRole('button', { name: '先学后测', exact: true }).click()
+  const expand = page.getByText('查看个人作答记录', { exact: true })
+  await expand.click()
+  const history = page.getByRole('region', { name: '个人作答记录' })
+  await expect(history).toContainText(prompt)
+  await expect(history).toContainText('待补')
+  await history.getByRole('button', { name: '提出异议' }).click()
+  await expect(history).toContainText('异议处理中')
+  await page.reload()
+  await expand.press('Enter')
+  await history.getByRole('button', { name: '撤回异议' }).press('Enter')
+  await expect(history).toContainText('答错')
+  await history.getByRole('button', { name: '提出异议' }).click()
+  await history.getByLabel('更正答案').selectOption('×')
+  await history.getByRole('button', { name: '确认更正' }).click()
+  await expect(history).toContainText('答对但不确定')
+  await expect(history).toContainText('待独立验证')
+  await openPane(page, '资料与目录')
+  await page.route(path, route => route.fulfill({ status: 503 }), { times: 1 })
+  await page.getByRole('button', { name: '删除学习记录', exact: true }).click()
+  await page.getByRole('button', { name: '永久删除学习记录' }).click()
+  await expect(page.getByText('已删除本空间的学习记录。')).toBeVisible()
+  await expect(page.getByText(prompt, { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: '重试刷新' }).click()
+  await openPane(page, '学习主区')
+  await expect(page.getByRole('article')).toContainText('循环队列')
+  await expect(expand).toHaveCount(0)
+})
+
 test('paste a personal chapter, edit its topics and save exclusions in this space', async ({
   page,
   space,
@@ -69,7 +249,13 @@ with pymupdf.open() as pdf:
   await materials.getByRole('button', { name: '上传 PDF' }).click({ timeout: 3000 })
   const upload = materials.getByLabel('选择 PDF 文件')
   await upload.setInputFiles({ name: '讲义.pdf', mimeType: 'application/pdf', buffer })
+  const preview = { space_id: space, provider: 'https://embeddings.test/', model: 'test', passages: ['Queues'] }
+  await page.route('**/documents/pdf', route => route.fulfill({ status: 403, json: { preview } }), { times: 1 })
   await materials.getByRole('button', { name: '导入 PDF' }).click()
+  await expect(materials.getByRole('blockquote')).toHaveText('Queues')
+  const accepted = page.waitForResponse('**/documents/pdf')
+  await materials.getByRole('button', { name: '仅授权本次请求' }).click()
+  expect((await accepted).status()).toBe(201)
   await expect(materials).toContainText('讲义.pdf')
   await expect(materials).toContainText('共 2 页')
   await expect(materials).toContainText('第 2 页未解析')
@@ -125,6 +311,52 @@ test('follow up inline and withdraw the citation as soon as its page is excluded
 })
 
 for (const action of ['delete', 'exclude']) {
+  test(`a paused material quiz drops withdrawn questions offline after ${action}`, async ({
+    page, request, space,
+  }) => {
+    const url = '/api/spaces/' + space
+    const { id } = await (await request.post(url + '/documents', {
+      data: { name: '私有讲义', text: '循环队列\n队头\n\n队尾位置' },
+    })).json()
+    const add = (number: number, prompt: string) => request.post(url + '/questions', {
+      data: {
+        document_id: id, page: number, topic: '队头', prompt, options: ['√', '×'], answer: '√', confirm: true,
+      },
+    })
+    expect((await add(1, '已撤回的题目')).status()).toBe(201)
+    if (action === 'exclude') expect((await add(2, '保留的题目')).status()).toBe(201)
+    await page.goto('/?space=' + space)
+    await page.getByRole('button', { name: '直接测', exact: true }).click()
+    const sheet = page.getByLabel('批量作答')
+    await sheet.fill(action === 'delete' ? '√' : '√,×?')
+    await expect(page.getByRole('status')).toContainText('已保存')
+    await page.getByRole('button', { name: '回到讲解' }).click()
+    await expect(page.getByRole('article')).toContainText('尚未交卷')
+    await openPane(page, '资料与目录')
+    const materials = page.getByRole('region', { name: '学习资料' })
+    await materials.getByRole('button', { name: /私有讲义/ }).click()
+    if (action === 'delete') {
+      await page.route(url, route => route.fulfill({ status: 503 }), { times: 1 })
+      await materials.getByRole('button', { name: '删除资料', exact: true }).click()
+      await materials.getByRole('button', { name: '永久删除资料' }).click()
+      await expect(page.getByRole('button', { name: '重试刷新' })).toBeVisible()
+    } else {
+      await materials.getByLabel('排除第 1 页').check({ timeout: 3000 })
+      await materials.getByRole('button', { name: '保存范围' }).click()
+      await expect(materials).toContainText('已保存')
+    }
+    await page.route('**/api/**', route => route.abort('internetdisconnected'))
+    await page.reload()
+    if (action === 'delete') {
+      await expect(page.getByText('无法打开学习空间', { exact: false })).toBeVisible()
+      await expect(sheet).toHaveCount(0)
+    } else {
+      await expect(sheet).toHaveValue('×?')
+      await expect(page.getByRole('article')).toContainText('保留的题目')
+    }
+    await expect(page.getByText(/已撤回的题目/)).toHaveCount(0)
+  })
+
   test(`withdraw stale sources on ${action} before a failed refresh and retry without losing drafts`, async ({
     page, request, space,
   }) => {

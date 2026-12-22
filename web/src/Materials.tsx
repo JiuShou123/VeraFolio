@@ -1,7 +1,7 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Files, Search, Text, Upload } from 'lucide-react'
 import { useState } from 'react'
-import { request, type Citation, type Workbench } from './api'
+import { EmbeddingApproval, request, type Citation, type Workbench } from './api'
 
 type SourceDocument = {
   id: string
@@ -84,7 +84,86 @@ export function useDocuments(space: string, enabled = true) {
   })
 }
 
-export function Materials({ workbench, refresh }: { workbench: Workbench; refresh: () => Promise<void> }) {
+export function QuestionEntry({ space, citation, topics }: {
+  space: string
+  citation: Citation
+  topics: string[]
+}) {
+  const client = useQueryClient()
+  const [judgement, setJudgement] = useState(false)
+  const [confirmed, setConfirmed] = useState(false)
+  const submit = useMutation({
+    networkMode: 'always',
+    mutationFn: (form: HTMLFormElement) => {
+      const values = new FormData(form)
+      return request('/' + space + '/questions', 'POST', {
+        document_id: citation.document_id,
+        page: citation.page,
+        topic: values.get('topic'),
+        prompt: values.get('prompt'),
+        options: judgement ? ['√', '×'] : String(values.get('options')).trim().split(/\r?\n/),
+        answer: values.get('answer'),
+        confirm: confirmed,
+      })
+    },
+    onSuccess: async (_, form) => {
+      form.reset()
+      setConfirmed(false)
+      setJudgement(false)
+      await client.invalidateQueries({ queryKey: ['space', space] })
+    },
+  })
+  return (
+    <details className="materials">
+      <summary>从本页录入试题</summary>
+      {!topics.length ? <p>请在学习资料中为本页添加考点。</p> : (
+        <form aria-label="录入试题" onSubmit={event => {
+          event.preventDefault()
+          submit.mutate(event.currentTarget)
+        }}>
+          <p>{citation.document} · 第 {citation.page} 页</p>
+          <fieldset disabled={submit.isPending} onChange={() => {
+            setConfirmed(false)
+            submit.reset()
+          }}>
+            <label>所属考点
+              <select name="topic" required>{topics.map(topic => <option key={topic}>{topic}</option>)}</select>
+            </label>
+            <label>题型
+              <select value={judgement ? 'judge' : 'choice'} onChange={event => setJudgement(event.target.value === 'judge')}>
+                <option value="choice">单选题</option>
+                <option value="judge">判断题</option>
+              </select>
+            </label>
+            <label>题干<textarea name="prompt" rows={2} required maxLength={2048} /></label>
+            {!judgement && <label>四个选项（按 A 至 D 的顺序，每行一个）
+              <textarea name="options" rows={4} required />
+            </label>}
+            <label>标准答案
+              <select key={String(judgement)} name="answer" defaultValue="" required>
+                <option value="" disabled>请选择</option>
+                {[...(judgement ? '√×' : 'ABCD')].map(key => <option key={key}>{key}</option>)}
+              </select>
+            </label>
+          </fieldset>
+          <p>录入时已知答案，答对此题不计入独立正确记录。</p>
+          <label>
+            <input type="checkbox" checked={confirmed} disabled={submit.isPending}
+              onChange={event => setConfirmed(event.target.checked)} /> 我已核对题目、答案和出处
+          </label>
+          <button className="primary" disabled={!confirmed || submit.isPending}>确认录入</button>
+          {submit.isSuccess && <p role="status">已录入个人题库，可继续录题或开始测验。</p>}
+          {submit.error && <p role="alert">{submit.error instanceof TypeError ? '录入失败，请检查连接。' : submit.error.message}</p>}
+        </form>
+      )}
+    </details>
+  )
+}
+
+export function Materials({ workbench, refresh }: {
+  workbench: Workbench
+  refresh: (document?: string, excluded?: number[]) => Promise<void>
+}) {
   const { id: space, quiz_pending: quizPending } = workbench
   const path = '/' + space + '/documents'
   const documents = useDocuments(space)
@@ -94,21 +173,28 @@ export function Materials({ workbench, refresh }: { workbench: Workbench; refres
   const [message, setMessage] = useState('')
   const [failure, setFailure] = useState('')
   const [searching, setSearching] = useState(false)
+  const [approval, setApproval] = useState<{
+    preview: EmbeddingApproval['preview']
+    confirm: () => void
+  }>()
   const [result, setResult] = useState<{
     sources: SourceDocument[] | undefined
     hits: (Citation & { document_id: string })[]
   }>()
 
-  async function search(query: string) {
+  async function search(query: string, embedding_consent?: EmbeddingApproval['preview']) {
     setSearching(true)
     setFailure('')
     setResult(undefined)
     try {
       const hits = await request<(Citation & { document_id: string })[]>('/' + space + '/search', 'POST', {
         query,
+        embedding_consent,
       })
       setResult({ sources: documents.data, hits })
-    } catch {
+    } catch (error) {
+      if (error instanceof EmbeddingApproval)
+        return setApproval({ preview: error.preview, confirm: () => search(query, error.preview) })
       setFailure('无法检索资料，请检查连接后重试。')
     } finally {
       setSearching(false)
@@ -126,9 +212,22 @@ export function Materials({ workbench, refresh }: { workbench: Workbench; refres
         setEditing(added.id)
         setImporting(null)
       }
-      await refresh()
+      if ('excluded_pages' in body && Array.isArray(body.excluded_pages))
+        await refresh(suffix.slice(1), body.excluded_pages)
+      else await refresh()
       setMessage(added ? '已导入，请核对学习范围。' : '已保存。')
     } catch (error) {
+      if (error instanceof EmbeddingApproval) {
+        const { preview } = error
+        return setApproval({
+          preview,
+          confirm: () => {
+            if (body instanceof FormData) body.set('embedding_consent', JSON.stringify(preview))
+            else body = { ...body, embedding_consent: preview }
+            void save(suffix, method, body)
+          },
+        })
+      }
       setFailure(
         '尚未保存。' +
           (error instanceof Error && !(error instanceof TypeError) ? error.message : '请检查连接后重试。'),
@@ -149,9 +248,9 @@ export function Materials({ workbench, refresh }: { workbench: Workbench; refres
           <span className="om-badge">{documents.data.length} 份</span>
         )}
       </div>
-      <p>“查原文”仅在本地检索，不会把资料发送给外部模型。</p>
+      <p>默认仅在本地检索。使用外部向量服务前，请逐次确认待发送的内容。</p>
       {documents.error && <p role="alert">无法读取资料，请刷新重试。</p>}
-      <fieldset disabled={saving || searching}>
+      <fieldset disabled={saving || searching || !!approval}>
         <div className="grid grid-cols-2 gap-1.5">
           <button
             aria-expanded={importing === 'pdf'}
@@ -242,24 +341,30 @@ export function Materials({ workbench, refresh }: { workbench: Workbench; refres
                   onSubmit={(event) => {
                     event.preventDefault()
                     const values = new FormData(event.currentTarget)
+                    const excluded_pages = values.getAll('excluded').map(Number)
+                    if (quizPending) return void save('/' + doc.id, 'PATCH', { excluded_pages })
                     save('/' + doc.id, 'PATCH', {
                       chapter: values.get('chapter'),
                       topics: String(values.get('topics'))
                         .split('\n')
                         .map((item) => item.trim())
                         .filter(Boolean),
-                      excluded_pages: values.getAll('excluded').map(Number),
+                      excluded_pages,
                     })
                   }}
                 >
-                  <label>
-                    章节草稿
-                    <input name="chapter" defaultValue={doc.chapter} required maxLength={80} />
-                  </label>
-                  <label>
-                    考点草稿（每行一个）
-                    <textarea name="topics" defaultValue={doc.topics.join('\n')} rows={3} />
-                  </label>
+                  {quizPending ? <p>交卷后可编辑章节和考点。排除资料页会移除相关试题及作答。</p> : (
+                    <>
+                      <label>
+                        章节草稿
+                        <input name="chapter" defaultValue={doc.chapter} required maxLength={80} />
+                      </label>
+                      <label>
+                        考点草稿（每行一个）
+                        <textarea name="topics" defaultValue={doc.topics.join('\n')} rows={3} />
+                      </label>
+                    </>
+                  )}
                   <fieldset>
                     <legend>排除页不会出现在检索或引用中</legend>
                     <div className="pages">
@@ -288,7 +393,7 @@ export function Materials({ workbench, refresh }: { workbench: Workbench; refres
                     setResult(undefined)
                     setEditing('')
                     setMessage('已删除资料。')
-                    void refresh()
+                    void refresh(doc.id)
                   }}
                 />
               )}
@@ -319,6 +424,21 @@ export function Materials({ workbench, refresh }: { workbench: Workbench; refres
           </form>
         )}
       </fieldset>
+      {approval && (
+        <section className="detail wrap-anywhere" aria-label="向量服务外发预览">
+          <h3>向量服务外发预览</h3>
+          <p>{approval.preview.provider} · {approval.preview.model}</p>
+          {approval.preview.passages.map((line, i) => (
+            <blockquote key={i} className="whitespace-pre-wrap">{line}</blockquote>
+          ))}
+          <p>本次授权仅用于计算向量，不包含向对话模型发送资料的权限。</p>
+          <button onClick={() => setApproval(undefined)}>取消外发</button>
+          <button className="primary" onClick={() => {
+            setApproval(undefined)
+            approval.confirm()
+          }}>仅授权本次请求</button>
+        </section>
+      )}
       {failure && <p role="alert">{failure}</p>}
       <p role="status">{saving ? '正在保存…' : searching ? '正在检索…' : message}</p>
       {!quizPending && !documents.error &&

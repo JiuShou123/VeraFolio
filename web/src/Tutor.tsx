@@ -144,7 +144,7 @@ function TutorSession({ space, doubt, topic, draft }: TutorProps & { draft: Reac
         )}
         <button disabled={pending} ref={trigger}>
           {topic
-            ? space.reading_only ? '生成本页变式' : '生成新变式 · ' + topic
+            ? space.material_space && space.cards.length ? '生成本页变式' : '生成新变式 · ' + topic
             : doubt ? '预览这条追问' : '预览外发'}
         </button>
       </form>
