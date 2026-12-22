@@ -186,7 +186,7 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
                 raise HTTPException(409, "请先核对教材约定。")
             found = [p for p in found if conflict.permits(p.passage)]
         passages = [p.model_dump(mode="json") for p in found]
-        if not passages and not state.reading_only:
+        if not passages and state.review.curated:
             terms = set(search_terms(question.query))
             matches = [
                 (len(terms.intersection(search_terms(line))), citation(page, index))
@@ -209,7 +209,7 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
             ):
                 raise HTTPException(409, "请先使用已有练习题。")
             if question.topic not in state.review.suspended:
-                parent = next((q for q in QUESTIONS if q["topic"] == question.topic), None)
+                parent = next((q for q in state.review.bank if q["topic"] == question.topic), None)
                 if parent:
                     current = state.review.question(parent)
                     source = current["citation"]
@@ -218,7 +218,7 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
                         pages = await vault.readings(state.id, chapters, db)
                         if not any(
                             p.document_id == source["document_id"] and p.page == source["page"]
-                            for _, p in pages
+                            for _, p, _ in pages
                         ):
                             raise HTTPException(409, "所选约定不在学习范围内，请先调整范围。")
                     return jsonable_encoder(current)

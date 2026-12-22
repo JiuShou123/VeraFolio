@@ -1,0 +1,105 @@
+import pytest
+
+
+@pytest.fixture
+async def personal(client):
+    created = (await client.post("/api/spaces", json={"subject": "数学", "chapter": "数列"})).json()
+    url = "/api/spaces/" + created["id"]
+    source = {"name": "课堂笔记", "text": "数列\n后一项减前一项为公差。\n\n等比关系用除法。"}
+    doc = (await client.post(url + "/documents", json=source)).json()
+    draft = {"chapter": "数列", "topics": ["公差", "公比"], "excluded_pages": []}
+    assert (await client.patch(url + "/documents/" + doc["id"], json=draft)).status_code == 204
+    item = {
+        "document_id": doc["id"], "page": 1, "topic": "公差",
+        "prompt": "等差数列前两项为 3 和 5，公差是多少？",
+        "options": ["1", "2", "3", "4"], "answer": "B", "confirm": True,
+    }
+    return url, item
+
+
+async def test_confirmed_personal_items_use_the_edited_topics_and_citations_for_batch_replay(
+    client, personal
+):
+    url, choice = personal
+    judgement = dict(choice, page=2, topic="公比", prompt="公比用相邻两项相减求得。",
+                     options=["√", "×"], answer="×")
+    for item in [choice, judgement]:
+        saved = await client.post(url + "/questions", json=item)
+        assert saved.status_code == 201
+    reading = (await client.get(url)).json()
+    assert not reading["reading_only"] and not reading["draft"]
+    assert reading["cards"][0]["topics"] == ["公差", "公比"]
+    quiz = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    assert not quiz["cards"] and quiz["quiz_pending"]
+    assert [q["prompt"] for q in quiz["questions"]] == [choice["prompt"], judgement["prompt"]]
+    assert all("answer" not in q and "citation" not in q for q in quiz["questions"])
+    batch = {**quiz["draft"], "sheet": "B,√", "confirm_submission": True}
+    result = (await client.post(url + "/submissions", json=batch)).json()
+    assert result["summary"]["counts"] == {"right": 1, "wrong": 1}
+    assert result["summary"]["mastery"] == {"公差": "needs_verification", "公比": "needs_remediation"}
+    assert result["summary"]["queue"] == ["公比", "公差"]
+    assert not result["summary"]["evidence"] and result["summary"]["retest"]["missing"] == 2
+    assert [f["citation"]["page"] for f in result["feedback"]] == [1, 2]
+    assert all(a["verification_status"] == "user_confirmed" for a in result["attempts"])
+    assert (await client.post(url + "/submissions", json=batch)).json() == result
+    assert (await client.get(url)).json()["result"] == result
+    item = {"question_id": quiz["questions"][1]["id"], "batch_token": batch["batch_token"]}
+    held = (await client.patch(url, json={**item, "disputed": True})).json()
+    assert held["result"]["summary"]["counts"] == {"right": 1}
+    change = {**item, "disputed": False, "corrected_answer": "√"}
+    changed = (await client.patch(url, json=change)).json()
+    assert changed["result"]["summary"]["counts"] == {"right": 2}
+    assert changed["result"]["attempts"] == result["attempts"]
+    retry = (await client.patch(url, json={"restart_batch": batch["batch_token"]})).json()
+    assert retry["questions"] == quiz["questions"]
+
+
+async def test_import_rejects_unknown_sources_topics_and_unconfirmed_or_ambiguous_keys(client, personal):
+    url, item = personal
+    other = (await client.post("/api/spaces", json={"subject": "数学二", "chapter": "数列"})).json()
+    assert (await client.post("/api/spaces/" + other["id"] + "/questions", json=item)).status_code == 409
+    for wrong in [{"confirm": False}, {"confirm": 1}, {"page": 0}, {"answer": "√"},
+                  {"options": ["x", "x", "y", "z"]}, {"options": ["√", "×"]}, {"prompt": " "}]:
+        assert (await client.post(url + "/questions", json={**item, **wrong})).status_code == 422
+    for wrong in [{"topic": "范围外"}, {"page": 9}]:
+        assert (await client.post(url + "/questions", json={**item, **wrong})).status_code == 409
+    assert (await client.post(url + "/questions", json=item)).status_code == 201
+    assert (await client.post(url + "/questions", json=item)).status_code == 409
+    quiz = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    assert len(quiz["questions"]) == 1
+    assert (await client.post(url + "/questions", json=item)).status_code == 409
+    paused = (await client.patch(url, json={"study_mode": "learn_then_test"})).json()
+    assert "公差" not in str(paused)
+    assert (await client.post(url + "/questions", json=item)).status_code == 409
+
+
+async def test_exclusion_and_deletion_remove_dependent_items_and_keep_other_unsubmitted_choices(
+    client, personal
+):
+    url, item = personal
+    second = dict(item, page=2, topic="公比", prompt="相邻两项的商为公比。", options=["√", "×"], answer="√")
+    for q in [item, second]:
+        await client.post(url + "/questions", json=q)
+    quiz = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    saved = (await client.put(url + "/draft", json={**quiz["draft"], "sheet": "A,√?"})).json()
+    await client.patch(url, json={"study_mode": "learn_then_test"})
+    path = url + "/documents/" + item["document_id"]
+    scope = {"chapter": "数列", "topics": ["公差", "公比"], "excluded_pages": [1]}
+    assert (await client.patch(path, json=scope)).status_code == 204
+    assert (await client.post(url + "/questions", json=item)).status_code == 409
+    restored = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    assert [q["prompt"] for q in restored["questions"]] == [second["prompt"]]
+    assert restored["draft"]["sheet"] == "√?"
+    expired = await client.post(url + "/submissions", json={**saved, "confirm_submission": True})
+    assert expired.status_code == 409
+    batch = {**restored["draft"], "confirm_submission": True}
+    assert (await client.post(url + "/submissions", json=batch)).json()["summary"]["counts"] == {"right": 1}
+    assert (await client.delete(path)).status_code == 204
+    assert second["prompt"] not in (await client.get(url)).text
+    await client.patch(url, json={"study_mode": "learn_then_test"})
+    new = (await client.post(url + "/documents", json={"name": "新讲义", "text": "数列\n公差"})).json()
+    await client.post(url + "/questions", json={**item, "document_id": new["id"]})
+    quiz = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    result = await client.post(url + "/submissions", json={**quiz["draft"], "sheet": "A", "confirm_submission": True})
+    assert result.status_code == 200 and second["prompt"] not in result.text
+    assert result.json()["deleted_source_topics"] == ["公比"]

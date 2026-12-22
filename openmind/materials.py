@@ -55,7 +55,16 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
 
     def visible_document(document, state):
         if state.quiz_pending:
-            return document.model_copy(update={"chapter": "", "topics": []})
+            topics = [
+                term for term in document.topics
+                if state.review.curated and any(
+                    q["topic"].startswith(term) and term in q["prompt"] for q in state.review.bank
+                )
+            ]
+            return document.model_copy(update={
+                "chapter": state.chapter if document.chapter == state.chapter else "",
+                "topics": topics,
+            })
         return document
 
     @app.exception_handler(ConsentRequired)

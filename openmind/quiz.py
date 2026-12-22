@@ -122,7 +122,7 @@ class Assistance(BaseModel):
 
 class Dispute(QuizItem):
     disputed: StrictBool
-    corrected_answer: Literal["A", "B", "C", "D"] | None = None
+    corrected_answer: Literal["A", "B", "C", "D", "√", "×"] | None = None
 
 
 class DraftSubmission(BaseModel, extra="forbid"):
@@ -150,7 +150,7 @@ class Feedback(Grade):
 
 
 class VariantOrigin(BaseModel):
-    provenance: Literal["curated", "ai_generated"] = "curated"
+    provenance: Literal["curated", "ai_generated", "imported"] = "curated"
     sample: bool = False
 
 
@@ -158,6 +158,25 @@ Content = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=2048, pattern=r"^[^\x00]+$"),
 ]
+
+
+class ImportedQuestion(BaseModel, extra="forbid"):
+    document_id: UUID
+    page: int = Field(strict=True, ge=1)
+    topic: Content
+    prompt: Content
+    options: list[Content]
+    answer: Literal["A", "B", "C", "D", "√", "×"]
+    confirm: StrictBool
+
+    def validate_key(self):
+        if not self.confirm:
+            raise HTTPException(422, "请核对题目、答案和原文后确认导入。")
+        judgement = self.options == ["√", "×"]
+        if (not judgement and (len(self.options) != 4 or len(set(self.options)) != 4)) or (
+            self.answer not in ("√×" if judgement else "ABCD")
+        ):
+            raise HTTPException(422, "请提供四个互异的选项或判断题，并核对标准答案。")
 
 
 class VariantContent(BaseModel, extra="forbid"):
@@ -247,7 +266,7 @@ def candidate_variants(candidates, space_id, review, session=None, *, parents=QU
             continue
         yield dict(
             candidate.model_dump(mode="json", exclude={"space_id"}),
-            id="ai-" + uuid5(NAMESPACE_URL, stem).hex,
+            id="ai-" + uuid5(NAMESPACE_URL, f"{identity[1]}:{stem}" if identity[1] else stem).hex,
             variant=True,
             citation=parent["citation"],
             verification_status="unverified",
@@ -311,8 +330,9 @@ def available_variants(history, session, review, *, sprint=False):
         and card.get("question", {}).get("verification_status") == "rule_verified"
         and review.matches_parent(card["question"])
     }
-    for q in unseen_variants(VARIANTS, history, session, sprint=sprint):
-        if q["verification_status"] in ("curated", "rule_verified"):
+    variants = VARIANTS if review.curated else review.bank
+    for q in unseen_variants(variants, history, session, sprint=sprint):
+        if q["verification_status"] in ("curated", "rule_verified", "user_confirmed"):
             pool.setdefault(q["topic"], q)
     return pool
 
@@ -340,6 +360,7 @@ def _version(question):
 @dataclass
 class Review:
     conflict: ConventionConflict | None
+    bank: list[dict]
     current_round: UUID | None = None
     snapshots: dict[tuple[UUID, str], dict] = field(default_factory=dict)
     candidates: dict[str, dict] = field(default_factory=dict)
@@ -347,6 +368,10 @@ class Review:
     corrections: dict[tuple[str, str, str, tuple[str, ...]], list[str]] = field(
         default_factory=dict
     )
+
+    @property
+    def curated(self):
+        return any(q["verification_status"] == "curated" for q in self.bank)
 
     @property
     def suspended(self):
@@ -406,9 +431,9 @@ class Review:
         )
 
 
-async def read_review(db, space_id: UUID, conflict: ConventionConflict | None):
+async def read_review(db, space_id: UUID, conflict: ConventionConflict | None, bank):
     query = select(disputes).where(disputes.c.space_id == space_id).order_by(disputes.c.id)
-    review = Review(conflict)
+    review = Review(conflict, bank)
     snapshots = (
         select(batches.c.batch_token, batches.c.questions, drafts.c.batch_token.label("active"))
         .outerjoin(drafts, drafts.c.space_id == batches.c.space_id)
@@ -450,6 +475,8 @@ async def record_dispute(db, state, action: Dispute):
         if not feedback or not a.choice or a.verification_status == "unverified":
             break
         if action.corrected_answer:
+            if (feedback.answer in "√×") != (action.corrected_answer in "√×"):
+                raise HTTPException(422, "更正答案须符合原题题型。")
             if action.disputed:
                 raise HTTPException(422, "更正答案时请同时解除异议")
             if not feedback.disputed and feedback.answer != action.corrected_answer:
@@ -509,6 +536,7 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
                 and not a.variant
                 and a.choice
                 and (q := questions.get((a.batch_token, a.question_id)))
+                and q["options"]
             ],
             diagram=diagram,
             conflict=conflict,
@@ -541,7 +569,7 @@ async def submit_batch(
         raise HTTPException(422, "请先确认交卷")
     row = await locked_draft(db, space_id, batch)
     history = await read_history(db, space_id)
-    review = await read_review(db, space_id, conflict)
+    review = await read_review(db, space_id, conflict, row.questions)
     try:
         questions = [review.question(q) for q in row.questions]
         facts = submit(
@@ -677,7 +705,7 @@ async def current_quiz(db, space_id: UUID, review: Review):
     query = select(drafts).where(drafts.c.space_id == space_id)
     row = (await db.execute(query)).mappings().first()
     if row is None:
-        start = insert(drafts).values(space_id=space_id, batch_token=uuid4(), questions=QUESTIONS)
+        start = insert(drafts).values(space_id=space_id, batch_token=uuid4(), questions=review.bank)
         await db.execute(start.on_conflict_do_nothing())
         row = (await db.execute(query)).mappings().one()
     session = await read_session(db, space_id, row.batch_token)
@@ -704,9 +732,9 @@ async def current_quiz(db, space_id: UUID, review: Review):
     }
 
 
-async def restart_batch(db, space_id: UUID):
+async def restart_batch(db, space_id: UUID, bank):
     await db.execute(
         update(drafts)
         .where(drafts.c.space_id == space_id)
-        .values(batch_token=uuid4(), sheet="", questions=QUESTIONS, revision=0)
+        .values(batch_token=uuid4(), sheet="", questions=bank, revision=0)
     )

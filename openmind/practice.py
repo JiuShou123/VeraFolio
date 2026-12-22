@@ -223,7 +223,8 @@ async def current_practice(db, space_id, result, single, review, candidates):
         summary = result.summary if result else practice_summary(history, token, review)
         sprint = bool(session.get("sprint"))
         pool = available_variants(history, session, review, sprint=sprint)
-        plan = plan_sprint(ESTIMATES, summary, minutes=None, missing=ESTIMATES.keys() - pool.keys())
+        estimates = ESTIMATES if review.curated else {q["topic"]: 3 for q in review.bank}
+        plan = plan_sprint(estimates, summary, minutes=None, missing=estimates.keys() - pool.keys())
         if not sprint:
             proposals = candidate_variants(candidates, space_id, review, session)
             for q in unseen_variants(proposals, history, session):
