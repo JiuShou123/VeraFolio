@@ -232,15 +232,16 @@ async def current_practice(db, space_id, result, single, review, candidates):
                 ):
                     review.candidates.setdefault(q["topic"], q)
         saved = session["sprint_cards" if sprint else "cards"].get(session["topic"])
+        unfinished = {
+            topic
+            for bucket in ("cards", "sprint_cards")
+            for topic, card in session.get(bucket, {}).items()
+            if not card["attempt"] and topic not in review.suspended
+            and review.matches_parent(card.get("question", {}))
+        }
         return {
             "candidate_topics": list(review.candidates),
-            "pending_retests": [
-                topic
-                for topic, card in session["cards"].items()
-                if not card["attempt"]
-                and topic not in review.suspended
-                and review.matches_parent(card.get("question", {}))
-            ],
+            "pending_retests": sorted(unfinished),
             "practice": PracticeCard.restore(saved, review, session["topic"])
             if saved
             and session["topic"] not in review.suspended
@@ -373,6 +374,10 @@ async def practice(db, state, action, verify_variant):
         if action.practice not in eligible:
             raise HTTPException(409, "该考点不在本轮补弱队列中")
         saved = cards.get(action.practice)
+        if not data.get("sprint") and (not saved or saved["attempt"]):
+            paused = data.get("sprint_cards", {}).get(action.practice)
+            if paused and not paused["attempt"]:
+                saved = cards[action.practice] = data["sprint_cards"].pop(action.practice)
         if saved and not saved["attempt"]:
             if not state.review.matches_parent(saved.get("question", {})):
                 raise HTTPException(409, "当前教材约定下待补题")

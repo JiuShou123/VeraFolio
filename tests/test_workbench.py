@@ -1865,6 +1865,25 @@ async def test_disputed_variant_can_be_withdrawn_and_corrected_after_a_new_round
     assert corrected["summary"]["retest"] == skipped["summary"]["retest"]
 
 
+async def test_skipping_the_regular_card_does_not_strand_an_unsubmitted_sprint(client):
+    url, token, _ = await graded_quiz(client)
+    regular = await start_practice(client, url, token)
+    topic = regular["topic"]
+    start = {"start_sprint": {"brief": True, "focus": topic}}
+    sprint = (await client.patch(url, json=start)).json()["practice"]
+    select = {"practice_token": sprint["batch_token"], "selection": "A?"}
+    pending = (await client.patch(url, json=select)).json()["practice"]
+    await client.patch(url, json={"end_sprint": True})
+    skip = {"practice_token": regular["batch_token"], "response": "跳"}
+    skipped = (await client.patch(url, json=skip)).json()
+    assert topic not in skipped["result"]["summary"]["queue"]
+    assert topic in skipped["pending_retests"]
+    assert await start_practice(client, url, token) == pending
+    finish = {"practice_token": sprint["batch_token"], "response": "A?"}
+    assert (await client.patch(url, json=finish)).json()["practice"]["attempt"]["correct"]
+    assert (await client.request("DELETE", url + "/history", json={"confirm": True})).status_code == 204
+
+
 async def test_skipping_in_a_sprint_does_not_strand_the_previous_unsubmitted_retest(client):
     url, token, _ = await graded_quiz(client)
     card = await start_practice(client, url, token)
