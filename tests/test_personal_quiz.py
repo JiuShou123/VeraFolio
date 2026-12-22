@@ -21,6 +21,45 @@ async def personal(client):
     return url, item
 
 
+async def test_personal_rear_definition_after_preview_cutoff_requires_a_compatible_convention(
+    client, personal
+):
+    url, other = personal
+    doc = await client.post(
+        url + "/documents",
+        json={"name": "甲", "text": "数列\n" + "引言" * 250 + "。rear 指向队尾元素。"},
+    )
+    source = doc.json()["id"]
+    await client.patch(
+        url + "/documents/" + source,
+        json={"chapter": "数列", "topics": ["队尾"], "excluded_pages": []},
+    )
+    await client.post(url + "/documents", json={"name": "乙", "text": "数列\nrear 指向下一写入位。"})
+    item = dict(
+        other,
+        document_id=source,
+        topic="队尾",
+        prompt="根据本页定义，rear 是否指向队尾元素？",
+        options=["√", "×"],
+        answer="√",
+    )
+    for question in [item, other]:
+        assert (await client.post(url + "/questions", json=question)).status_code == 201
+    quiz = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    batch = {**quiz["draft"], "sheet": "√,B", "confirm_submission": True}
+    result = (await client.post(url + "/submissions", json=batch)).json()
+    assert result["summary"]["counts"] == {"right": 1}
+    assert result["summary"]["mastery"]["队尾"] == "conflict_suspended"
+    assert result["feedback"][0] is None
+    wrong = (await client.patch(url, json={"active_convention": "next_slot"})).json()["result"]
+    assert wrong["feedback"][0] is None and wrong["summary"]["counts"] == {"right": 1}
+    right = (await client.patch(url, json={"active_convention": "tail"})).json()["result"]
+    assert right["summary"]["counts"] == {"right": 2}
+    assert right["feedback"][0]["correct"] and right["attempts"] == result["attempts"]
+    reverted = (await client.patch(url, json={"active_convention": "next_slot"})).json()["result"]
+    assert reverted["summary"] == wrong["summary"] and reverted["feedback"] == wrong["feedback"]
+
+
 async def test_confirmed_personal_items_use_the_edited_topics_and_citations_for_batch_replay(
     client, personal
 ):

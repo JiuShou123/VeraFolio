@@ -393,14 +393,14 @@ class Review:
 
     @property
     def suspended(self):
-        if not self.conflict or self.conflict.active is not None:
+        if not self.conflict:
             return set()
         if self.curated:
-            return REAR_TOPICS
+            return REAR_TOPICS if self.conflict.active is None else set()
         return {
             q["topic"]
             for q in chain(self.bank, self.snapshots.values())
-            if "rear" in q.get("citation", {}).get("passage", "").lower()
+            if not self.conflict.permits(q.get("citation", {}).get("page_text", ""))
         }
 
     def matches_parent(self, question):
