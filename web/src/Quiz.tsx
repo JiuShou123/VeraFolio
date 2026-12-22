@@ -10,7 +10,7 @@ import {
   type Question,
   type Workbench,
 } from './api'
-import { localDraft } from './storage'
+import { localDraft, unsavedSheet } from './storage'
 import { SyncStatus } from './Privacy'
 
 const pendingSync = '尚未保存到服务器，本机已保留草稿。'
@@ -182,7 +182,12 @@ export function Quiz({
   })
   useEffect(() => {
     const initial = version.current
-    localDraft(space.id)
+    const memory = unsavedSheet(space.id, saved.current.batch_token)
+    if (memory) {
+      setSheet(memory.sheet)
+      setConflict(memory.revision < saved.current.revision && saved.current.sheet !== memory.sheet)
+      setStatus(storageError)
+    } else localDraft(space.id)
       .then(async (local) => {
         if (version.current !== initial) return
         const draft = local?.space.draft

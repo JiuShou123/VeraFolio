@@ -2,6 +2,17 @@ import type { Workbench } from './api'
 
 type LocalDraft = { space: Workbench; pending: boolean }
 
+const unsaved = new Map<string, string | LocalDraft>()
+
+function memoryKey(id: string, batch: string) {
+  return JSON.stringify([server, id, batch])
+}
+
+export function unsavedSheet(id: string, batch: string) {
+  const value = unsaved.get(memoryKey(id, batch))
+  return typeof value === 'object' ? value.space.draft : undefined
+}
+
 function transaction<T>(
   store: 'drafts' | 'settings',
   mode: IDBTransactionMode,
@@ -64,16 +75,31 @@ function draft<T>(key: IDBValidKey, value?: T | null) {
   })
 }
 
-export function localDraft(id: string, value?: LocalDraft | null) {
+export async function localDraft(id: string, value?: LocalDraft | null) {
   // Same-origin drafts from before connection settings were keyed by Space ID alone.
-  return draft(server === webOrigin ? id : [server, id], value)
+  const key = value?.space.draft && memoryKey(id, value.space.draft.batch_token)
+  if (key && value?.pending) unsaved.set(key, value)
+  const result = await draft(server === webOrigin ? id : [server, id], value)
+  if (key && unsaved.get(key) === value) unsaved.delete(key)
+  return result
 }
 
-export function practiceSelection(id: string, batch: string, value?: string | null) {
-  return draft([server, id, batch], value)
+export async function practiceSelection(id: string, batch: string, value?: string | null) {
+  const key = memoryKey(id, batch)
+  const local = unsaved.get(key)
+  if (value === undefined && typeof local === 'string') return local
+  if (value === null) unsaved.delete(key)
+  else if (value !== undefined) unsaved.set(key, value)
+  const result = await draft([server, id, batch], value)
+  if (value !== undefined && unsaved.get(key) === value) unsaved.delete(key)
+  return result
 }
 
 export function removeDrafts(matches: (id: string) => boolean) {
+  for (const key of unsaved.keys()) {
+    const [owner, id] = JSON.parse(key)
+    if (owner === server && matches(id)) unsaved.delete(key)
+  }
   return transaction('drafts', 'readwrite', (store) => {
     const keys = store.getAllKeys()
     keys.onsuccess = () => {
