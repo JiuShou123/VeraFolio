@@ -263,6 +263,8 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
         ),
         **assessment,
     )
+    if pending and state.conflict:
+        state.conflict.limit_to_definitions()
     if pending and state.practice and state.practice.feedback:
         state.practice.feedback.citation = None
         state.practice.feedback.explanation = "本章统测尚未交卷，交卷后再看这道变式的解析。"
