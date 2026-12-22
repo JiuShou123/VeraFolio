@@ -24,7 +24,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
-from .curated import PAGES, QUESTIONS, REAR_TOPICS, Citation, citation
+from .curated import PAGES, REAR_TOPICS, Citation, citation
 from .materials import FollowUp
 from .practice import PracticeCard, eligible_topics, page_key, save_practice
 from .quiz import (
@@ -222,7 +222,7 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
                         ):
                             raise HTTPException(409, "所选约定不在学习范围内，请先调整范围。")
                     return jsonable_encoder(current)
-        if state.reading_only and state.cards and not state.sprint:
+        if state.reading_materials and state.cards and not state.sprint:
             card = state.cards[state.position]
             if card["topic"] == question.topic and not state.candidate_topics:
                 if state.review.conflict and not state.review.conflict.permits(card["body"]):
@@ -344,7 +344,9 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
                     raise HTTPException(409, "待补题，题目重复或选项无效。")
                 if question.topic in REAR_TOPICS and state.review.conflict:
                     raw["convention"] = state.review.conflict.active
-                raw["verification_status"] = await asyncio.to_thread(verify_candidate, raw, verify_variant)
+                raw["verification_status"] = await asyncio.to_thread(
+                    verify_candidate, raw, verify_variant
+                )
                 if raw["verification_status"] == "unverified":
                     raw.pop("script", None)
                 card = PracticeCard(

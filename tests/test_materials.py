@@ -212,22 +212,34 @@ async def test_embedding_consent_is_scoped_to_the_exact_operation_and_separate_f
     def provider(request):
         payload = json.loads(request.content)
         sent.append(payload["input"])
-        return Response(200, json={"data": [
-            {"index": i, "embedding": [1.0] * 1024} for i in range(len(payload["input"]))
-        ]})
+        return Response(
+            200,
+            json={
+                "data": [
+                    {"index": i, "embedding": [1.0] * 1024} for i in range(len(payload["input"]))
+                ]
+            },
+        )
 
     async with (
         AsyncClient(base_url="https://provider.test/v1/", transport=MockTransport(provider)) as api,
-        workbench_client(database_url, llm=DeterministicFakeLLM(),
-                         embedder=OpenAICompatibleEmbedder(api, "embed")) as client,
+        workbench_client(
+            database_url,
+            llm=DeterministicFakeLLM(),
+            embedder=OpenAICompatibleEmbedder(api, "embed"),
+        ) as client,
     ):
         sample = (await client.get("/api/spaces")).json()[0]["id"]
         url = f"/api/spaces/{sample}"
         paste = {"name": "讲义", "text": "栈与队列\n循环队列"}
         dry = await client.post(url + "/documents", json=paste)
         preview = dry.json()["preview"]
-        for mutation in ({"space_id": str(uuid4())}, {"passages": ["栈与队列"]},
-                         {"model": "other"}, {"provider": "https://other.test/"}):
+        for mutation in (
+            {"space_id": str(uuid4())},
+            {"passages": ["栈与队列"]},
+            {"model": "other"},
+            {"provider": "https://other.test/"},
+        ):
             bad = {**paste, "embedding_consent": {**preview, **mutation}}
             assert (await client.post(url + "/documents", json=bad)).status_code == 403
         assert sent == []

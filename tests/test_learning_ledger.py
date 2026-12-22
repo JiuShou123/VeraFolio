@@ -217,7 +217,9 @@ def test_first_displayed_variant_defines_the_metric_even_if_a_sprint_is_submitte
     displayed = {"循环队列长度": first}
     rate = ledger.replay(history, token, first_retests=displayed).retest
     assert rate.passed == 0 and rate.not_started == 1
-    history += ledger.submit([dict(variant, id="first")], "B", first, hints_used=1, round_token=token)
+    history += ledger.submit(
+        [dict(variant, id="first")], "B", first, hints_used=1, round_token=token
+    )
     summary = ledger.replay(history, token, first_retests=displayed)
     assert summary.retest.passed == 0 and summary.retest.assisted == 1
     assert summary.mastery["循环队列长度"] == "needs_verification"

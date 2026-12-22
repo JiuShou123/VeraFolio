@@ -41,7 +41,7 @@ from .curated import (
     Citation,
     QueueDiagram,
 )
-from .learning_ledger import SprintItem, SprintOverlay
+from .learning_ledger import Replay, SprintItem, SprintOverlay
 from .materials import Heading, register_materials
 from .practice import (
     OpenPractice,
@@ -51,6 +51,7 @@ from .practice import (
     current_practice,
     page_key,
     practice,
+    practice_summary,
     preview_sprint,
     reading_overlay,
     save_session,
@@ -64,6 +65,7 @@ from .quiz import (
     Doubt,
     DraftSubmission,
     ImportedQuestion,
+    Retest,
     Review,
     VariantQuestion,
     current_quiz,
@@ -71,6 +73,7 @@ from .quiz import (
     metadata,
     pending_quiz,
     quiz_help,
+    read_history,
     read_review,
     read_session,
     record_dispute,
@@ -195,6 +198,8 @@ class Workbench(SpaceSummary):
     draft: DraftSubmission | None = None
     result: BatchResult | None = None
     practice: PracticeCard | None = None
+    personal_history: list[Retest] = []
+    personal_summary: Replay | None = None
     sprint: SprintOverlay | None = None
     sprint_started_at: datetime | None = None
     sprint_done: list[str] = []
@@ -202,6 +207,10 @@ class Workbench(SpaceSummary):
     pending_retests: list[str] = []
     candidate_topics: list[str] = []
     conflict: ConventionConflict | None = None
+
+    @property
+    def reading_materials(self):
+        return self.material_space and (self.reading_only or bool(self.cards))
 
 
 async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> Workbench:
@@ -278,19 +287,31 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
             await current_practice(
                 db, space["id"], assessment.get("result"), single, review, candidates
             )
-            if curated or (bank and quiz)
+            if curated or (bank and quiz and not pending)
             else {}
         ),
         **assessment,
     )
     if pending and state.conflict:
         state.conflict.limit_to_definitions()
+    if not curated and not pending and not state.result:
+        history = await read_history(db, state.id)
+        state.personal_summary = practice_summary(history, review.current_round or state.id, review)
+        state.personal_history = [
+            Retest.from_attempt(a, review.question(q), review)
+            for a in history
+            if (q := review.snapshots.get((a.batch_token, a.question_id))) and q["options"]
+        ]
+    if not curated and pending:
+        state.practice = None
+        state.candidate_topics = []
     if state.practice and any(
         q["topic"] == state.practice.topic and not q.get("solution_viewed") for q in pending
     ):
         state.practice.hints = [
-            "先列出已知条件和要求的量。", "按题意逐步记录中间状态，再核对选项。"
-        ][:len(state.practice.hints)]
+            "先列出已知条件和要求的量。",
+            "按题意逐步记录中间状态，再核对选项。",
+        ][: len(state.practice.hints)]
     if pending and state.practice and state.practice.feedback:
         state.practice.feedback.citation = None
         state.practice.feedback.explanation = "本章统测尚未交卷，交卷后再看这道变式的解析。"
@@ -429,11 +450,15 @@ def create_app(
         async with engine.begin() as db:
             current = select(spaces).where(spaces.c.id == space_id).with_for_update()
             state = await workbench(db, (await db.execute(current)).mappings().first())
-            if state.quiz_pending or state.sprint or not any(
-                item.topic in card.get("topics", [])
-                and card["citation"]["document_id"] == item.document_id
-                and card["citation"]["page"] == item.page
-                for card in state.cards
+            if (
+                state.quiz_pending
+                or state.sprint
+                or not any(
+                    item.topic in card.get("topics", [])
+                    and card["citation"]["document_id"] == item.document_id
+                    and card["citation"]["page"] == item.page
+                    for card in state.cards
+                )
             ):
                 raise HTTPException(409, "请选择当前范围内的资料页和考点。")
             if any(q["prompt"] == item.prompt for q in state.review.bank):
@@ -521,7 +546,7 @@ def create_app(
                     raise HTTPException(422, "当前范围没有这张资料卡")
                 if state.quiz_pending:
                     raise HTTPException(409, "请先交卷，再切换资料页。")
-                data = await read_session(db, space_id, space_id)
+                data = await read_session(db, space_id, state.review.current_round or space_id)
                 data["topic"] = page_key(state.cards[action.position])
                 await save_session(db, space_id, data)
                 return await workbench(db, space)
@@ -560,7 +585,7 @@ def create_app(
             updated = (await db.execute(query.returning(spaces))).mappings().one()
             state = await workbench(db, updated)
             if (
-                space_id == CURATED_ID
+                not state.reading_only
                 and state.study_mode == "practice_one_by_one"
                 and not state.practice
             ):

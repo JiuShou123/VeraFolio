@@ -478,9 +478,13 @@ class KnowledgeVault:
         )
         return [
             {
-                "id": f"imported-{q.id}", "topic": q.topic,
-                "prompt": q.prompt, "options": q.options, "answer": q.answer,
-                "verification_status": "user_confirmed", "provenance": "imported",
+                "id": f"imported-{q.id}",
+                "topic": q.topic,
+                "prompt": q.prompt,
+                "options": q.options,
+                "answer": q.answer,
+                "verification_status": "user_confirmed",
+                "provenance": "imported",
                 "citation": {**card["citation"], "document_id": str(q.document_id)},
                 "explanation": "按导入时确认的答案判分，请结合原文核对。",
                 "hints": ["先找出题目中的已知条件。", "结合原文，逐项核对条件与结论。"],
@@ -559,27 +563,40 @@ class KnowledgeVault:
                 text("UPDATE submission_batches SET questions = CAST(:qs AS jsonb) WHERE id = :id"),
                 {"id": batch.id, "qs": json.dumps(batch.questions)},
             )
-        draft = (await db.execute(
-            text("""
+        draft = (
+            await db.execute(
+                text("""
             SELECT d.questions, d.sheet, b.id FROM quiz_drafts d LEFT JOIN submission_batches b
                 USING (space_id, batch_token) WHERE d.space_id = :space FOR UPDATE OF d
-            """), {"space": space_id},
-        )).first()
+            """),
+                {"space": space_id},
+            )
+        ).first()
         if draft and any(map(depends, draft.questions)):
             saver = await checkpointer(db)
             await saver.adelete_thread(str(space_id))
             retained = [q for q in draft.questions if not depends(q)]
             if draft.id or not retained:
-                await db.execute(text("DELETE FROM quiz_drafts WHERE space_id = :space"), {"space": space_id})
+                await db.execute(
+                    text("DELETE FROM quiz_drafts WHERE space_id = :space"), {"space": space_id}
+                )
             else:
                 # Rotate the token so stale clients cannot shift answers onto different questions.
                 entries = re.split(r"\r\n|[,，\r\n]", draft.sheet)
-                sheet = ",".join(value for i, value in enumerate(entries)
-                    if i >= len(draft.questions) or not depends(draft.questions[i]))
+                sheet = ",".join(
+                    value
+                    for i, value in enumerate(entries)
+                    if i >= len(draft.questions) or not depends(draft.questions[i])
+                )
                 await db.execute(
                     text("""UPDATE quiz_drafts SET batch_token = :token, questions = CAST(:qs AS jsonb),
                         sheet = :sheet, revision = 0 WHERE space_id = :space"""),
-                    {"space": space_id, "token": uuid4(), "qs": json.dumps(retained), "sheet": sheet},
+                    {
+                        "space": space_id,
+                        "token": uuid4(),
+                        "qs": json.dumps(retained),
+                        "sheet": sheet,
+                    },
                 )
         data = await db.scalar(
             text("SELECT state FROM practice_sessions WHERE space_id = :space FOR UPDATE"),

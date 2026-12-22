@@ -7,8 +7,8 @@ import sys
 from contextlib import asynccontextmanager
 from secrets import token_urlsafe
 
-import pytest
 import pymupdf
+import pytest
 import uvicorn
 from conftest import events, workbench_client
 from fastapi import FastAPI
@@ -263,8 +263,11 @@ async def test_configured_embeddings_request_separate_approval_for_pdf_and_suppl
 
     async with (
         loopback(provider) as upstream,
-        restarted_server(database_url, OPENMIND_EMBEDDING_BASE_URL=str(upstream.base_url),
-                         OPENMIND_EMBEDDING_MODEL="embed") as client,
+        restarted_server(
+            database_url,
+            OPENMIND_EMBEDDING_BASE_URL=str(upstream.base_url),
+            OPENMIND_EMBEDDING_MODEL="embed",
+        ) as client,
     ):
         url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"] + "/documents"
         with pymupdf.open() as pdf:
@@ -509,6 +512,29 @@ async def test_structured_generation_sends_only_approved_fields_and_checks_the_k
         assert result["attempt"]["correct"] is (True if status == "rule_verified" else None)
         assert (await generate(client, url, topic))[-1][0] == "error"
         assert (await client.get(url)).json()["practice"] == result
+        paused = (await client.patch(url, json={"pause_practice": card["batch_token"]})).json()
+        assert not paused["practice"]
+        (record,) = paused["personal_history"]
+        assert record["attempt"] == result["attempt"]
+        assert record["feedback"]["citation"] == result["feedback"]["citation"]
+        summary = paused["personal_summary"]
+        if status == "rule_verified":
+            assert summary["mastery"][topic] == "verified_once"
+            assert summary["evidence"][topic] == [result["attempt"]]
+            dispute = {
+                "batch_token": card["batch_token"],
+                "question_id": card["id"],
+                "disputed": True,
+            }
+            held = (await client.patch(url, json=dispute)).json()
+            assert held["personal_history"][0]["feedback"]["disputed"]
+            assert topic not in held["personal_summary"]["evidence"]
+            withdraw = (await client.patch(url, json={**dispute, "disputed": False})).json()
+            assert withdraw["personal_summary"] == summary
+        else:
+            assert summary["mastery"][topic] == "unverified" and not summary["evidence"]
+        await client.request("DELETE", url + "/history", json={"confirm": True})
+        assert not (await client.get(url)).json()["personal_history"]
 
 
 async def exhaust_pool(client, url, topic):
@@ -543,25 +569,42 @@ async def test_unfinished_generated_variant_is_not_unseen_after_restarting_a_qui
 @pytest.mark.parametrize(
     "prompt, script, answer, status",
     [
-        ("数组长 13，front = 10，rear = 3，指向下一写入位。队列长度？",
-         "print((3-10+12)%12)", "B", "unverified"),
+        (
+            "数组长 13，front = 10，rear = 3，指向下一写入位。队列长度？",
+            "print((3-10+12)%12)",
+            "B",
+            "unverified",
+        ),
         ("任意数列的前三项之和是多少？", "print(2+3)", "B", "unverified"),
-        ("数组长 15，front = 12，rear = 2，指向下一写入位。队列长度？",
-         "print((2-12+15)%15)", "B", "rule_verified"),
+        (
+            "数组长 15，front = 12，rear = 2，指向下一写入位。队列长度？",
+            "print((2-12+15)%15)",
+            "B",
+            "rule_verified",
+        ),
     ],
 )
 async def test_only_a_rule_derived_from_the_prompt_can_verify_generated_answers(
     database_url, prompt, script, answer, status
 ):
     proposal = {
-        "prompt": prompt, "options": ["3", "5", "6", "7"], "answer": answer, "script": script,
-        "hints": ["核对条件。", "分别计算各段。"], "explanation": "合计五项。",
+        "prompt": prompt,
+        "options": ["3", "5", "6", "7"],
+        "answer": answer,
+        "script": script,
+        "hints": ["核对条件。", "分别计算各段。"],
+        "explanation": "合计五项。",
     }
     async with (
-        AsyncClient(base_url="https://example.test/",
-                    transport=MockTransport(lambda _: completion(json.dumps(proposal)))) as http,
-        workbench_client(database_url, llm=OpenAICompatibleLLM(http, "study"),
-                         sandbox=LocalDeterministicSandboxAdapter()) as client,
+        AsyncClient(
+            base_url="https://example.test/",
+            transport=MockTransport(lambda _: completion(json.dumps(proposal))),
+        ) as http,
+        workbench_client(
+            database_url,
+            llm=OpenAICompatibleLLM(http, "study"),
+            sandbox=LocalDeterministicSandboxAdapter(),
+        ) as client,
     ):
         url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
         topic = "循环队列长度"

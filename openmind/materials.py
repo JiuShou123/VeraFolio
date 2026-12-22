@@ -56,15 +56,19 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
     def visible_document(document, state):
         if state.quiz_pending:
             topics = [
-                term for term in document.topics
-                if state.review.curated and any(
+                term
+                for term in document.topics
+                if state.review.curated
+                and any(
                     q["topic"].startswith(term) and term in q["prompt"] for q in state.review.bank
                 )
             ]
-            return document.model_copy(update={
-                "chapter": state.chapter if document.chapter == state.chapter else "",
-                "topics": topics,
-            })
+            return document.model_copy(
+                update={
+                    "chapter": state.chapter if document.chapter == state.chapter else "",
+                    "topics": topics,
+                }
+            )
         return document
 
     @app.exception_handler(ConsentRequired)
@@ -90,7 +94,9 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
         await vault.delete_document(space_id, document_id)
 
     @router.get("/documents")
-    async def list_documents(space_id: UUID, response: Response, state: State) -> list[SourceDocument]:
+    async def list_documents(
+        space_id: UUID, response: Response, state: State
+    ) -> list[SourceDocument]:
         response.headers["Cache-Control"] = "no-store"
         return [visible_document(doc, state) for doc in await vault.documents(space_id)]
 
@@ -103,7 +109,9 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
 
     @router.post("/documents/pdf", status_code=201)
     async def upload(
-        space_id: UUID, file: UploadFile, state: State,
+        space_id: UUID,
+        file: UploadFile,
+        state: State,
         embedding_consent: Annotated[Json[OutboundConsent] | None, Form()] = None,
     ) -> SourceDocument:
         document = await vault.ingest(

@@ -1895,7 +1895,9 @@ async def test_skipping_the_regular_card_does_not_strand_an_unsubmitted_sprint(c
     assert await start_practice(client, url, token) == pending
     finish = {"practice_token": sprint["batch_token"], "response": "A?"}
     assert (await client.patch(url, json=finish)).json()["practice"]["attempt"]["correct"]
-    assert (await client.request("DELETE", url + "/history", json={"confirm": True})).status_code == 204
+    assert (
+        await client.request("DELETE", url + "/history", json={"confirm": True})
+    ).status_code == 204
 
 
 async def test_skipping_in_a_sprint_does_not_strand_the_previous_unsubmitted_retest(client):

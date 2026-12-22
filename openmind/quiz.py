@@ -205,7 +205,8 @@ def _template_expression(question):
     if parent == "queue-length" and question.get("convention") != "tail":
         match = re.fullmatch(
             r"(?:循环队列|数组)长度?(?:为|=)?(\d+),front[=为](\d+),rear[=为](\d+),?"
-            r"指向下一写入位[。,.](?:队列长度|队长是多少|队内有几个元素)\?", prompt
+            r"指向下一写入位[。,.](?:队列长度|队长是多少|队内有几个元素)\?",
+            prompt,
         )
         if match:
             size, front, rear = map(int, match.groups())
@@ -220,7 +221,8 @@ def _template_expression(question):
     elif parent == "stack-order":
         match = re.fullmatch(
             r"空栈从小到大压入1到(\d+),弹出(\d+)项,再依次压入(\d+(?:、\d+)*)。"
-            r"接下来连续出栈,第(\d+)项是多少\?", prompt
+            r"接下来连续出栈,第(\d+)项是多少\?",
+            prompt,
         )
         if match:
             size, popped, pushed, index = match.groups()
@@ -279,6 +281,17 @@ class Retest(VariantOrigin):
     options: list[str]
     attempt: Attempt
     feedback: Feedback | None
+
+    @classmethod
+    def from_attempt(cls, a, q, review):
+        return cls(
+            provenance=q.get("provenance", "curated"),
+            sample=q.get("sample", False),
+            prompt=q["submitted_prompt"],
+            options=q["options"],
+            attempt=a,
+            feedback=review.feedback(a, q),
+        )
 
 
 class PreviousAttempt(BaseModel):
@@ -375,7 +388,15 @@ class Review:
 
     @property
     def suspended(self):
-        return REAR_TOPICS if self.conflict and self.conflict.active is None else set()
+        if not self.conflict or self.conflict.active is not None:
+            return set()
+        if self.curated:
+            return REAR_TOPICS
+        return {
+            q["topic"]
+            for q in chain(self.bank, self.snapshots.values())
+            if "rear" in q.get("citation", {}).get("passage", "").lower()
+        }
 
     def matches_parent(self, question):
         if not question.get("parent_id"):
@@ -465,6 +486,8 @@ async def record_dispute(db, state, action: Dispute):
         previous = ((p.attempt, p.feedback) for p in result.previous)
         retests = ((r.attempt, r.feedback) for r in result.retests)
         visible = chain(current, previous, retests)
+    elif state.personal_history and not state.sprint:
+        visible = ((r.attempt, r.feedback) for r in state.personal_history)
     elif state.practice and state.practice.attempt:
         visible = [(state.practice.attempt, state.practice.feedback)]
     else:
@@ -545,14 +568,7 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
                 {q["topic"] for q in questions.values() if not q["options"]}
             ),
             retests=[
-                Retest(
-                    provenance=q.get("provenance", "curated"),
-                    sample=q.get("sample", False),
-                    prompt=q["submitted_prompt"],
-                    options=q["options"],
-                    attempt=a,
-                    feedback=review.feedback(a, q),
-                )
+                Retest.from_attempt(a, q, review)
                 for a in history
                 if a.variant
                 and (q := questions.get((a.batch_token, a.question_id)))

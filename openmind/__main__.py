@@ -41,12 +41,14 @@ async def main():
         ):
             raise ValueError("模型地址需使用 HTTPS 或本机 HTTP，不得包含账号、密钥或查询参数")
         key = os.getenv(prefix + "_API_KEY")
-        client = await stack.enter_async_context(AsyncClient(
-            base_url=endpoint,
-            headers={"Authorization": f"Bearer {key}"} if key else {},
-            timeout=45,
-            trust_env=False,
-        ))
+        client = await stack.enter_async_context(
+            AsyncClient(
+                base_url=endpoint,
+                headers={"Authorization": f"Bearer {key}"} if key else {},
+                timeout=45,
+                trust_env=False,
+            )
+        )
         return adapter(client, os.environ[prefix + "_MODEL"])
 
     async with AsyncExitStack() as stack:

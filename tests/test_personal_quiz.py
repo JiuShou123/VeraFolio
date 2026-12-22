@@ -10,9 +10,13 @@ async def personal(client):
     draft = {"chapter": "数列", "topics": ["公差", "公比"], "excluded_pages": []}
     assert (await client.patch(url + "/documents/" + doc["id"], json=draft)).status_code == 204
     item = {
-        "document_id": doc["id"], "page": 1, "topic": "公差",
+        "document_id": doc["id"],
+        "page": 1,
+        "topic": "公差",
         "prompt": "等差数列前两项为 3 和 5，公差是多少？",
-        "options": ["1", "2", "3", "4"], "answer": "B", "confirm": True,
+        "options": ["1", "2", "3", "4"],
+        "answer": "B",
+        "confirm": True,
     }
     return url, item
 
@@ -21,8 +25,14 @@ async def test_confirmed_personal_items_use_the_edited_topics_and_citations_for_
     client, personal
 ):
     url, choice = personal
-    judgement = dict(choice, page=2, topic="公比", prompt="公比用相邻两项相减求得。",
-                     options=["√", "×"], answer="×")
+    judgement = dict(
+        choice,
+        page=2,
+        topic="公比",
+        prompt="公比用相邻两项相减求得。",
+        options=["√", "×"],
+        answer="×",
+    )
     for item in [choice, judgement]:
         saved = await client.post(url + "/questions", json=item)
         assert saved.status_code == 201
@@ -36,7 +46,10 @@ async def test_confirmed_personal_items_use_the_edited_topics_and_citations_for_
     batch = {**quiz["draft"], "sheet": "B,√", "confirm_submission": True}
     result = (await client.post(url + "/submissions", json=batch)).json()
     assert result["summary"]["counts"] == {"right": 1, "wrong": 1}
-    assert result["summary"]["mastery"] == {"公差": "needs_verification", "公比": "needs_remediation"}
+    assert result["summary"]["mastery"] == {
+        "公差": "needs_verification",
+        "公比": "needs_remediation",
+    }
     assert result["summary"]["queue"] == ["公比", "公差"]
     assert not result["summary"]["evidence"] and result["summary"]["retest"]["missing"] == 2
     assert [f["citation"]["page"] for f in result["feedback"]] == [1, 2]
@@ -54,12 +67,23 @@ async def test_confirmed_personal_items_use_the_edited_topics_and_citations_for_
     assert retry["questions"] == quiz["questions"]
 
 
-async def test_import_rejects_unknown_sources_topics_and_unconfirmed_or_ambiguous_keys(client, personal):
+async def test_import_rejects_unknown_sources_topics_and_unconfirmed_or_ambiguous_keys(
+    client, personal
+):
     url, item = personal
     other = (await client.post("/api/spaces", json={"subject": "数学二", "chapter": "数列"})).json()
-    assert (await client.post("/api/spaces/" + other["id"] + "/questions", json=item)).status_code == 409
-    for wrong in [{"confirm": False}, {"confirm": 1}, {"page": 0}, {"answer": "√"},
-                  {"options": ["x", "x", "y", "z"]}, {"options": ["√", "×"]}, {"prompt": " "}]:
+    assert (
+        await client.post("/api/spaces/" + other["id"] + "/questions", json=item)
+    ).status_code == 409
+    for wrong in [
+        {"confirm": False},
+        {"confirm": 1},
+        {"page": 0},
+        {"answer": "√"},
+        {"options": ["x", "x", "y", "z"]},
+        {"options": ["√", "×"]},
+        {"prompt": " "},
+    ]:
         assert (await client.post(url + "/questions", json={**item, **wrong})).status_code == 422
     for wrong in [{"topic": "范围外"}, {"page": 9}]:
         assert (await client.post(url + "/questions", json={**item, **wrong})).status_code == 409
@@ -77,7 +101,9 @@ async def test_exclusion_and_deletion_remove_dependent_items_and_keep_other_unsu
     client, personal
 ):
     url, item = personal
-    second = dict(item, page=2, topic="公比", prompt="相邻两项的商为公比。", options=["√", "×"], answer="√")
+    second = dict(
+        item, page=2, topic="公比", prompt="相邻两项的商为公比。", options=["√", "×"], answer="√"
+    )
     for q in [item, second]:
         await client.post(url + "/questions", json=q)
     quiz = (await client.patch(url, json={"study_mode": "direct_test"})).json()
@@ -93,13 +119,48 @@ async def test_exclusion_and_deletion_remove_dependent_items_and_keep_other_unsu
     expired = await client.post(url + "/submissions", json={**saved, "confirm_submission": True})
     assert expired.status_code == 409
     batch = {**restored["draft"], "confirm_submission": True}
-    assert (await client.post(url + "/submissions", json=batch)).json()["summary"]["counts"] == {"right": 1}
+    assert (await client.post(url + "/submissions", json=batch)).json()["summary"]["counts"] == {
+        "right": 1
+    }
     assert (await client.delete(path)).status_code == 204
     assert second["prompt"] not in (await client.get(url)).text
     await client.patch(url, json={"study_mode": "learn_then_test"})
-    new = (await client.post(url + "/documents", json={"name": "新讲义", "text": "数列\n公差"})).json()
+    new = (
+        await client.post(url + "/documents", json={"name": "新讲义", "text": "数列\n公差"})
+    ).json()
     await client.post(url + "/questions", json={**item, "document_id": new["id"]})
     quiz = (await client.patch(url, json={"study_mode": "direct_test"})).json()
-    result = await client.post(url + "/submissions", json={**quiz["draft"], "sheet": "A", "confirm_submission": True})
+    result = await client.post(
+        url + "/submissions", json={**quiz["draft"], "sheet": "A", "confirm_submission": True}
+    )
     assert result.status_code == 200 and second["prompt"] not in result.text
     assert result.json()["deleted_source_topics"] == ["公比"]
+
+
+async def test_personal_single_practice_and_sprints_use_only_the_imported_question_pool(
+    client, personal
+):
+    url, item = personal
+    q = dict(
+        item, page=2, topic="公比", prompt="公比是相邻两项的商。", options=["√", "×"], answer="√"
+    )
+    await client.post(url + "/questions", json=q)
+    await client.post(url + "/questions", json=item)
+    single = (await client.patch(url, json={"study_mode": "practice_one_by_one"})).json()
+    assert single["practice"] and single["practice"]["prompt"] == q["prompt"]
+    assert single["practice"]["provenance"] == "imported"
+    action = {"practice_token": single["practice"]["batch_token"]}
+    assert (await client.patch(url, json={**action, "selection": "√?"})).status_code == 200
+    assert (await client.patch(url, json={**action, "selection": "D"})).status_code == 422
+    answered = (await client.patch(url, json={**action, "response": "√?"})).json()
+    assert answered["practice"]["attempt"]["correct"] and answered["result"] is None
+    plan = (await client.post(url + "/sprint", json={"minutes": 10})).json()
+    assert [entry["topic"] for entry in plan["covered"]] == ["公差"]
+    entered = (await client.patch(url, json={"start_sprint": {"minutes": 10}})).json()
+    assert entered["practice"]["prompt"] == item["prompt"]
+    await client.patch(url, json={"end_sprint": True})
+    quiz = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    assert len(quiz["questions"]) == 2
+    switched = (await client.patch(url, json={"study_mode": "practice_one_by_one"})).json()
+    assert "公比是相邻两项的商" not in str(switched) and not switched.get("practice")
+    assert not (await client.post(url + "/sprint", json={"minutes": 10})).json().get("covered")
