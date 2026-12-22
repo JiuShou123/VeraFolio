@@ -1,4 +1,6 @@
 import os
+import time
+from itertools import count
 
 import pytest
 
@@ -39,6 +41,12 @@ def test_variant_requires_a_positive_millisecond_budget(sandbox, timeout_ms):
     assert sandbox.verify_variant("print(2 + 2)", "4", timeout_ms) == "unverified"
 
 
+def test_correct_result_arriving_after_the_deadline_is_practice_only(monkeypatch):
+    monkeypatch.setattr(time, "monotonic_ns", count(step=10_000_000).__next__)
+    sandbox = LocalDeterministicSandboxAdapter()
+    assert sandbox.verify_variant("print(2 + 2)", "4", 5) == "unverified"
+
+
 @pytest.mark.parametrize(
     "script",
     [
@@ -60,3 +68,9 @@ def test_variant_requires_a_positive_millisecond_budget(sandbox, timeout_ms):
 )
 def test_variant_without_a_matching_pure_calculation_is_practice_only(sandbox, script):
     assert sandbox.verify_variant(script, "4", 5000) == "unverified"
+
+
+@pytest.mark.skipif(os.getenv("OPENMIND_TEST_DOCKER") != "1", reason="requires Docker")
+def test_docker_timeout_does_not_promote_a_correct_variant():
+    script = "from sympy import sqrt\nprint(sqrt(81))"
+    assert DockerSandboxAdapter().verify_variant(script, "9", 100) == "unverified"
