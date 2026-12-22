@@ -132,6 +132,7 @@ def replay(
     seen = set()
     evidence = {}
     weak = {}
+    round_topics = {}
     skipped = set()
     for a in history:
         mastery.setdefault(a.topic, "unverified")
@@ -164,6 +165,8 @@ def replay(
         if a.batch_token == batch_token:
             outcome = a.confidence if a.correct is None else "right" if a.correct else "wrong"
             counts[outcome] += 1
+        if a.batch_token == batch_token or a.round_token == batch_token:
+            round_topics[a.topic] = None
         viewed = a.variant and a.solution_viewed and a.confidence == "unanswered"
         deferred = a.confidence in ("unanswered", "self_skipped") and not viewed
         independent = (
@@ -208,7 +211,7 @@ def replay(
     queue = [
         topic
         for state in ("needs_remediation", "needs_verification")
-        for topic in weak
+        for topic in round_topics
         if mastery[topic] == state and topic not in skipped
     ]
     rate = IndependentRetestPassRate(len(weak), **Counter(weak.values()))

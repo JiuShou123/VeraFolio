@@ -179,6 +179,19 @@ def test_only_two_recent_independent_passes_including_a_variant_can_promote_a_to
     assert ledger.replay(history + miss, miss[0].batch_token).mastery[topic] == "needs_remediation"
 
 
+def test_later_round_errors_reopen_mastery_without_changing_the_initial_retest_denominator():
+    token = uuid4()
+    history = ledger.submit(QUESTIONS, "A,B,D,C,B", token)
+    variant = dict(QUESTIONS[-1], variant=True)
+    history += ledger.submit([dict(variant, id="second")], "B", uuid4(), round_token=token)
+    assert ledger.replay(history, token).mastery["循环队列长度"] == "provisionally_mastered"
+    history += ledger.submit([dict(variant, id="third")], "D", uuid4(), round_token=token)
+    summary = ledger.replay(history, token)
+    assert summary.queue == ["循环队列长度"] and summary.retest.total == 0
+    history += ledger.submit([dict(variant, id="later")], "跳", uuid4(), round_token=token)
+    assert ledger.replay(history, token).queue == []
+
+
 def test_first_unseen_verified_variant_counts_once_even_if_later_retests_improve():
     token = uuid4()
     history = ledger.submit(QUESTIONS, "A,B?,?,跳,D", token)
