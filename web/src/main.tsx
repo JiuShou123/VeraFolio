@@ -335,6 +335,12 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
         )}
         {(space.tutor_available || space.outbound_consent) && <Consent space={space} />}
         <Remove
+          type="学习记录"
+          name={space.subject + ' · ' + space.chapter}
+          path={'/' + space.id + '/history'}
+          onRemoved={() => client.invalidateQueries({ queryKey: ['space', space.id] })}
+        />
+        <Remove
           type="空间"
           name={space.subject + ' · ' + space.chapter}
           path={'/' + space.id}

@@ -21,22 +21,29 @@ export function Remove({
   path,
   onRemoved,
 }: {
-  type: '资料' | '空间'
+  type: '资料' | '空间' | '学习记录'
   name: string
   path: string
   onRemoved: () => void
 }) {
   const [confirming, setConfirming] = useState(false)
+  const history = type === '学习记录'
   const remove = useMutation({
-    mutationFn: () => request<void>(path, 'DELETE'),
-    onSuccess: onRemoved,
+    networkMode: 'always',
+    mutationFn: () => request<void>(path, 'DELETE', history ? { confirm: true } : undefined),
+    onSuccess: async () => {
+      await onRemoved()
+      setConfirming(false)
+    },
   })
   return (
     <div className="remove">
       {confirming ? (
         <>
           <p>
-            将永久删除「{name}」及{type === '空间' ? '全部资料和学习记录' : '正文和索引'}，无法撤销。
+            {history
+              ? `仅删除「${name}」的已交卷记录、已完成练习及相关异议，保留资料和未交卷草稿。删除后无法撤销。`
+              : `将永久删除「${name}」及${type === '空间' ? '全部资料和学习记录' : '正文和索引'}，无法撤销。`}
           </p>
           <div className="flex gap-2 flex-wrap">
             <button disabled={remove.isPending} onClick={() => setConfirming(false)}>
@@ -49,9 +56,15 @@ export function Remove({
           {remove.error && <p role="alert">删除失败，请检查连接后重试。</p>}
         </>
       ) : (
-        <button className="danger" onClick={() => setConfirming(true)}>
-          删除{type}
-        </button>
+        <>
+          <button className="danger" onClick={() => {
+            remove.reset()
+            setConfirming(true)
+          }}>
+            删除{type}
+          </button>
+          {history && remove.isSuccess && <p aria-live="polite">已删除本空间的学习记录。</p>}
+        </>
       )}
     </div>
   )
