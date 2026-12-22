@@ -295,6 +295,7 @@ async def practice(db, state, action, verify_variant):
         if state.sprint or not card or action.pause_practice != card.batch_token:
             raise HTTPException(409, "当前练习已切换")
         if state.reading_only:
+            data["topic"] = page_key(state.cards[state.position])
             data["cards"][data["topic"]]["paused"] = True
         else:
             data["topic"] = None

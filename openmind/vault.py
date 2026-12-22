@@ -1,4 +1,5 @@
 import hashlib
+import json
 import re
 import unicodedata
 from contextlib import nullcontext
@@ -463,6 +464,7 @@ class KnowledgeVault:
             )
             if removed.first() is None:
                 raise MissingMaterial("学习资料不存在")
+            await self._forget_generated(db, space_id, document_id)
 
     async def delete_space(self, space_id: UUID):
         async with self.engine.begin() as db:
@@ -480,6 +482,43 @@ class KnowledgeVault:
         # Serialize source changes with review, dispatch and final generated-card writes.
         await db.execute(text("SELECT id FROM spaces WHERE id = :id FOR UPDATE"), {"id": space_id})
         await db.execute(text("DELETE FROM tutor_requests WHERE space_id = :id"), {"id": space_id})
+
+    @staticmethod
+    async def _forget_generated(db, space_id, document_id, pages=None):
+        # Each generated variant has a single-item batch. Keep the Attempt, drop its source and key.
+        await db.execute(
+            text("""
+            UPDATE submission_batches
+            SET questions = jsonb_build_array(jsonb_build_object(
+                'id', questions->0->'id', 'topic', questions->0->'topic',
+                'provenance', 'ai_generated', 'prompt', '题源已删除',
+                'options', jsonb_build_array(), 'answer', NULL
+            ))
+            WHERE space_id = :space AND questions->0->>'provenance' = 'ai_generated'
+              AND questions->0->'citation'->>'document_id' = :document
+              AND (CAST(:pages AS integer[]) IS NULL
+                OR CAST(questions->0->'citation'->>'page' AS integer) = ANY(:pages))
+            """),
+            {"space": space_id, "document": str(document_id), "pages": pages},
+        )
+        data = await db.scalar(
+            text("SELECT state FROM practice_sessions WHERE space_id = :space FOR UPDATE"),
+            {"space": space_id},
+        )
+        if not data:
+            return
+        for bucket in ("cards", "sprint_cards"):
+            cards = data.get(bucket, {})
+            for key, card in list(cards.items()):
+                source = card.get("question", {}).get("citation", {})
+                if source.get("document_id") == str(document_id) and (
+                    pages is None or source["page"] in pages
+                ):
+                    del cards[key]
+        await db.execute(
+            text("UPDATE practice_sessions SET state = CAST(:state AS jsonb) WHERE space_id = :space"),
+            {"space": space_id, "state": json.dumps(data)},
+        )
 
     async def ingest(
         self,
@@ -596,6 +635,7 @@ class KnowledgeVault:
             if changed.first() is None:
                 raise InvalidMaterial("资料不存在或排除页超出范围")
             if excluded_pages:
+                await self._forget_generated(db, space_id, document_id, excluded_pages)
                 await db.execute(
                     text("""
                     INSERT INTO convention_conflicts (space_id, tail_id, tail_page, next_id, next_page)
