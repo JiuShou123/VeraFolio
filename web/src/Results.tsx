@@ -156,6 +156,11 @@ export function Results({
                   <span className="badge">{states[mastery[attempt.topic]]}</span>
                 </h2>
                 <p>{question.prompt}</p>
+                {result.doubts?.[question.id]?.map((note) => (
+                  <p className="detail whitespace-pre-wrap" key={note}>
+                    <strong>交卷前的疑问</strong> · {note}
+                  </p>
+                ))}
                 <AttemptGrade
                   attempt={attempt}
                   grade={grade}

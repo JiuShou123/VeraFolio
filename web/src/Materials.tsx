@@ -56,7 +56,7 @@ export function Remove({
   )
 }
 
-export function Materials({ space }: { space: string }) {
+export function Materials({ space, quizPending }: { space: string; quizPending: boolean }) {
   const client = useQueryClient()
   const path = '/' + space + '/documents'
   const documents = useQuery({
@@ -267,7 +267,7 @@ export function Materials({ space }: { space: string }) {
               )}
             </div>
           ))}
-        {!documents.error && !!documents.data?.length && (
+        {!quizPending && !documents.error && !!documents.data?.length && (
           <form
             className="follow-up"
             onSubmit={(event) => {
@@ -294,7 +294,7 @@ export function Materials({ space }: { space: string }) {
       </fieldset>
       {failure && <p role="alert">{failure}</p>}
       <p role="status">{saving ? '正在保存…' : searching ? '正在检索…' : message}</p>
-      {!documents.error &&
+      {!quizPending && !documents.error &&
         result &&
         result.sources === documents.data &&
         (result.hits.length ? (

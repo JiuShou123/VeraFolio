@@ -235,6 +235,7 @@ function SpacePicker({ id, catalog }: { id: string; catalog: Space[] }) {
 function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
   const { position, cards, questions } = space
   const { mutate, isPending, error } = useMutation({
+    networkMode: 'always',
     mutationFn: (action: Action) => request<Workbench>('/' + space.id, 'PATCH', action),
     onSuccess: (updated) => client.setQueryData(['space', updated.id], updated),
     onError: (_, action) => {
@@ -242,7 +243,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
     },
   })
   const card = cards[position]
-  const sources = cards.map(({ citation }) => [citation.document_id, citation.page])
+  const sources = cards.map(({ citation }) => [citation?.document_id, citation?.page])
   return (
     <>
       <aside className="panel settings" aria-label="学习设置">
@@ -344,7 +345,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
           key={space.draft.batch_token}
           space={space}
           pending={isPending}
-          back={() => mutate({ study_mode: 'learn_then_test' })}
+          study={mutate}
         />
       )}
       {space.result && !space.sprint ? (
@@ -441,11 +442,22 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
               ) : (
                 card.formula && <div className="formula">{card.formula}</div>
               )}
-              <Reading
-                key={card.topic + '-' + space.conflict?.active}
-                citation={card.citation}
-                url={space.reading_only ? undefined : `/api/spaces/${space.id}/steps/${position}`}
-              />
+              {card.citation && (
+                <Reading
+                  key={card.topic + '-' + space.conflict?.active}
+                  citation={card.citation}
+                  url={space.reading_only ? undefined : `/api/spaces/${space.id}/steps/${position}`}
+                />
+              )}
+              {space.quiz_pending && (
+                <button
+                  className="primary my-4"
+                  disabled={isPending}
+                  onClick={() => mutate({ study_mode: 'direct_test' })}
+                >
+                  继续本章测验
+                </button>
+              )}
               <nav className="flex justify-between gap-2" aria-label="讲解卡">
                 <button
                   disabled={isPending || position === 0}
@@ -463,7 +475,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
                     下一张
                     <ArrowRight aria-hidden />
                   </button>
-                ) : space.reading_only ? (
+                ) : space.reading_only || space.quiz_pending ? (
                   <span className="eyebrow">已到最后一张</span>
                 ) : (
                   <button
@@ -477,14 +489,14 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
               </nav>
             </>
           )}
-          {!space.sprint && <Materials space={space.id} />}
+          {!space.sprint && <Materials space={space.id} quizPending={space.quiz_pending} />}
         </article>
       )}
       {error && <p role="alert">{error.message}</p>}
       {card?.diagram_type === 'circular_queue' && space.diagram && !space.sprint && (
         <Queue key={space.conflict?.active} {...space.diagram} />
       )}
-      {card && space.reading_only && (
+      {card?.citation && space.reading_only && (
         <aside className="panel question-index" aria-label="学习记录">
           <h2>学习记录</h2>
           <strong>

@@ -99,7 +99,7 @@ export function Practice({ card, space, study, pending }: PracticeProps & { card
               <p>{feedback.explanation}</p>
             </div>
           )}
-          <Reading citation={feedback.citation} />
+          {feedback.citation && <Reading citation={feedback.citation} />}
           {!space.sprint &&
             !mastered &&
             !skipped &&
