@@ -188,8 +188,12 @@ test('T07 · an interrupted answer can be retried and checked against the source
   await tutor.getByRole('button', { name: '重试生成' }).press('Enter')
   await expect(tutor).toContainText('根据原文，队列长度可用下标差表示。')
   await expect(tutor.getByRole('alert')).toHaveCount(0)
+  await expect(tutor.getByRole('region', { name: 'AI 回答' })).toBeFocused()
+  await expect(tutor.getByRole('status')).toHaveText('回答完成')
   const source = tutor.getByRole('button', { name: '回到原文' })
-  await source.press('Enter')
+  await page.keyboard.press('Tab')
+  await expect(source).toBeFocused()
+  await page.keyboard.press('Enter')
   const evidence = tutor.getByRole('region', { name: '原文证据' })
   await expect(evidence).toContainText('笔记 · 第 1 页')
   await expect(evidence.locator('mark')).toHaveText('队列长度可用下标差表示。')
@@ -198,6 +202,14 @@ test('T07 · an interrupted answer can be retried and checked against the source
   await expect(source).toBeFocused()
   await page.reload()
   await expect(page.getByText('本空间已授权外发')).toBeVisible()
+  await input.fill('队列长度')
+  await input.press('Enter')
+  await tutor.getByRole('button', { name: '确认发送' }).press('Enter')
+  await expect(tutor.getByRole('button', { name: '取消生成' })).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(input).toBeFocused()
+  await expect(tutor.getByRole('status')).toHaveText('回答完成')
+  await expect(input).toBeFocused()
 })
 
 test('T01 · review the exact in-scope passages, then decline without granting access', async ({
@@ -253,16 +265,20 @@ test('cancel a slow answer from the keyboard and revoke consent without losing l
   page,
   request,
   space,
-}) => {
+}, info) => {
   await request.post('/api/spaces/' + space + '/documents', {
     data: { name: '笔记', text: '循环队列\n空位判定需要核对约定。' },
   })
   await page.goto('/?space=' + space)
   const tutor = page.getByRole('region', { name: 'AI 辅导' })
   const input = tutor.getByLabel('向 AI 追问')
+  const send = tutor.getByRole('button', { name: /^(授权并发送|确认发送)$/ })
   await input.fill('空位判定')
   await input.press('Enter')
-  await tutor.getByRole('button', { name: '授权并发送' }).press('Enter')
+  await expect(send).toHaveText('授权并发送')
+  await expect(send).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(send).toHaveCSS('background-color', 'rgb(17, 99, 83)')
+  await send.press('Enter')
   await expect(tutor.getByRole('status')).toContainText('正在生成')
   const cancel = tutor.getByRole('button', { name: '取消生成' })
   await expect(cancel).toBeFocused()
@@ -272,7 +288,11 @@ test('cancel a slow answer from the keyboard and revoke consent without losing l
   await expect(input).toHaveValue('空位判定')
   await expect(tutor.getByRole('region', { name: 'AI 回答' })).toHaveCount(0)
   await input.press('Enter')
-  await expect(tutor.getByRole('button', { name: '确认发送' })).toBeVisible()
+  await expect(send).toHaveText('确认发送')
+  await expect(send).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(send).toHaveCSS('background-color', 'rgb(17, 99, 83)')
+  await send.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: info.outputPath('confirm-preview.png') })
   await page.getByRole('button', { name: '撤销外发授权' }).press('Enter')
   await expect(page.getByText('本空间尚未授权外发')).toBeVisible()
   await expect(tutor.getByRole('button', { name: '确认发送' })).toHaveCount(0)
