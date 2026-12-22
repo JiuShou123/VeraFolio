@@ -234,6 +234,13 @@ async def current_practice(db, space_id, result, single, review, candidates):
         saved = session["sprint_cards" if sprint else "cards"].get(session["topic"])
         return {
             "candidate_topics": list(review.candidates),
+            "pending_retests": [
+                topic
+                for topic, card in session["cards"].items()
+                if not card["attempt"]
+                and topic not in review.suspended
+                and review.matches_parent(card.get("question", {}))
+            ],
             "practice": PracticeCard.restore(saved, review, session["topic"])
             if saved
             and session["topic"] not in review.suspended
@@ -349,11 +356,7 @@ async def practice(db, state, action, verify_variant):
         eligible = {item["topic"] for item in data["sprint"]["covered"]} - set(data["sprint_done"])
     else:
         # A sprint can change eligibility without closing the original card.
-        eligible.update(
-            topic
-            for topic, saved in cards.items()
-            if not saved["attempt"] and state.review.matches_parent(saved.get("question", {}))
-        )
+        eligible.update(state.pending_retests)
     eligible -= state.review.suspended
     if isinstance(action, OpenPractice):
         if token != action.round_token:

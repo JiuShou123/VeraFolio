@@ -2,6 +2,39 @@ import { expect, test, type Page } from '@playwright/test'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
+test('skipping a sprint question leaves the original retest available until submission', async ({ page }) => {
+  await page.goto('/')
+  await button(page, '直接测').click()
+  await page.getByLabel('批量作答').fill('跳,跳,跳,跳,?')
+  await button(page, '确认交卷').click()
+  await button(page, '补弱 · 循环队列长度').click()
+  const card = page.getByRole('region', { name: '变式练习' })
+  const choice = card.getByRole('radio', { name: 'C · 2' })
+  await choice.check()
+  await expect(card).toContainText('已保存')
+  await button(page, '回到逐题回顾').click()
+  await button(page, '只看关键步骤').click()
+  await button(page, '开始冲刺').click()
+  await expect(card).toContainText('循环队列长度')
+  await button(page, '我会，跳过').click()
+  await button(page, '提交这题').click()
+  await expect(card).toContainText('本轮跳过')
+  await button(page, '退出冲刺').click()
+  const resume = button(page, '继续作答 · 循环队列长度')
+  await resume.click({ timeout: 5000 })
+  await expect(choice).toBeChecked()
+  await button(page, '提交这题').click()
+  await expect(card).toContainText('复测通过')
+  await expect(card).not.toContainText(/再做一道新题|生成新变式/)
+  await button(page, '回到逐题回顾').click()
+  await expect(resume).toHaveCount(0)
+  await button(page, '删除学习记录').click()
+  await button(page, '永久删除学习记录').click()
+  await expect(page.getByLabel('批量作答')).toHaveValue('')
+  await button(page, '回到讲解').click()
+  await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
+})
+
 test('T04 · two hints and new independent passes preserve the first retest and both records', async ({
   page,
 }, info) => {

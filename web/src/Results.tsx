@@ -150,6 +150,10 @@ export function Results({
             )
             const evidence = summary.evidence[topic] ?? []
             const mastered = mastery[topic] === 'provisionally_mastered'
+            const resume = space.pending_retests.includes(topic) && !queue.includes(topic)
+            const needsRetest = queue.includes(topic) || (
+              records.length > 0 && mastery[topic] === 'verified_once' && !summary.skipped.includes(topic)
+            )
             const previous = result.previous.filter(
               (p) => p.attempt.question_id === attempt.question_id && p.attempt.topic === attempt.topic,
             )
@@ -249,7 +253,11 @@ export function Results({
                     </section>
                   </details>
                 )}
-                {(queue.includes(topic) || (records.length > 0 && mastery[topic] === 'verified_once')) &&
+                {resume ? (
+                  <button disabled={pending} onClick={() => study({ practice: topic, round_token: round })}>
+                    继续作答 · {topic}
+                  </button>
+                ) : needsRetest &&
                   (result.missing_topics.includes(topic) ? (
                     <MissingVariant topic={topic} space={space} pending={pending} study={study} />
                   ) : (

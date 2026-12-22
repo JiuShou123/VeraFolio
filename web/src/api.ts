@@ -79,6 +79,7 @@ export type BatchResult = {
     counts: Record<string, number>
     mastery: Record<string, string>
     queue: string[]
+    skipped: string[]
     evidence: Record<string, Attempt[]>
     retest: {
       total: number
@@ -144,6 +145,7 @@ export type Workbench = Space & {
   result: BatchResult | null
   practice: PracticeCard | null
   recommendations: SprintItem[]
+  pending_retests: string[]
   candidate_topics: string[]
   sprint: SprintOverlay | null
   sprint_started_at: string | null

@@ -106,6 +106,7 @@ export function Practice({ card, space, study, pending }: PracticeProps & { card
             !space.reading_only &&
             !mastered &&
             !skipped &&
+            !result?.summary.skipped.includes(topic) &&
             (!available.includes(topic) ? (
               <MissingVariant topic={topic} space={space} pending={pending} study={study} />
             ) : (

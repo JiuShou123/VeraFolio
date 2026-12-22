@@ -195,6 +195,7 @@ class Workbench(SpaceSummary):
     sprint_started_at: datetime | None = None
     sprint_done: list[str] = []
     recommendations: list[SprintItem] = []
+    pending_retests: list[str] = []
     candidate_topics: list[str] = []
     conflict: ConventionConflict | None = None
 
