@@ -253,9 +253,24 @@ function Chapter({
 }) {
   const navigate = route.useNavigate()
   const isDesktop = useIsDesktop()
+  const [sourceRefresh, setSourceRefresh] = useState<'pending' | 'failed'>()
+  async function refreshSources() {
+    // A failed refetch keeps React Query's previous data, including withdrawn passages.
+    setSourceRefresh('pending')
+    try {
+      await localReview(space.id, null).catch(() => {})
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['documents', space.id] }, { throwOnError: true }),
+        client.invalidateQueries({ queryKey: ['space', space.id] }, { throwOnError: true }),
+      ])
+      setSourceRefresh(undefined)
+    } catch {
+      setSourceRefresh('failed')
+    }
+  }
   const { position, cards, questions } = space
-  const card = cards[position]
   const readingMaterials = space.material_space && (space.reading_only || cards.length > 0)
+  const card = sourceRefresh ? undefined : cards[position]
   const stageKey = space.sprint
     ? 'sprint'
     : space.draft
@@ -264,7 +279,7 @@ function Chapter({
         ? 'result'
         : space.practice || (!readingMaterials && space.candidate_topics?.length)
           ? 'practice'
-          : space.material_space && card
+          : space.material_space && cards[position]
             ? 'reading'
             : 'walkthrough'
   const defaultTab = stageKey === 'draft' || stageKey === 'walkthrough' ? 'evidence' : 'ledger'
@@ -280,6 +295,7 @@ function Chapter({
   const [mobilePane, setMobilePane] = useState<MobilePane>('center')
   const [sheetHost, setSheetHost] = useState<HTMLDivElement | null>(null)
   const [previewHost, setPreviewHost] = useState<HTMLDivElement | null>(null)
+  const [previewToken, setPreviewToken] = useState<string>()
   const [syncHost, setSyncHost] = useState<HTMLDivElement | null>(null)
   const [online, setOnline] = useState(onlineManager.isOnline())
   useEffect(() => onlineManager.subscribe(setOnline), [])
@@ -339,12 +355,15 @@ function Chapter({
   const { mutate, isPending, error } = useMutation({
     mutationKey: ['study', space.id],
     networkMode: 'always',
-    mutationFn: async (action: Action) => {
+    onMutate: async (action: Action) => {
       if ('selection' in action) {
         await practiceSelection(space.id, action.practice_token, action.selection).catch(() => {
           throw new Error('本机存储不可用。请保留页面并重试。')
         })
+        return true
       }
+    },
+    mutationFn: async (action: Action) => {
       const updated = await request<Workbench>('/' + space.id, 'PATCH', action)
       if ('practice_token' in action && !('hint' in action))
         await practiceSelection(space.id, action.practice_token, null).catch(() => {})
@@ -483,7 +502,7 @@ function Chapter({
         tabIndex={0}
         className="om-right-body"
       >
-        {space.conflict && showSources && !result && (
+        {space.conflict && showSources && !result && !sourceRefresh && (
           <div className="om-panel-card om-conflict-notice" role={space.conflict.active ? undefined : 'alert'}>
             <div className="om-section-header">
               <span className="om-section-title">约定冲突提醒</span>
@@ -498,7 +517,7 @@ function Chapter({
             </p>
           </div>
         )}
-        {stageKey === 'draft' ? (
+        {sourceRefresh ? null : stageKey === 'draft' ? (
           <div className="om-panel-card">
             <span className="om-section-title">掌握账本</span>
             <p className="om-muted-note">
@@ -650,7 +669,7 @@ function Chapter({
             }}
           />
         )}
-        {result ? (
+        {sourceRefresh && !space.practice ? null : result ? (
           <ResultsReview space={space} result={result} pending={isPending} study={mutate} />
         ) : space.practice || showPracticeQueue ? (
           space.practice ? (
@@ -802,7 +821,7 @@ function Chapter({
             )}
           </article>
         )}
-        {showReading && !space.quiz_pending && (
+        {!sourceRefresh && showReading && !space.quiz_pending && (
           <PersonalHistory space={space} pending={isPending} study={mutate} />
         )}
         {showTutor && (
@@ -815,7 +834,10 @@ function Chapter({
   )
 
   return (
-    <Privacy value={{ preview: previewHost, sync: syncHost, offline, jumpToCenter }}>
+    <Privacy value={{
+      preview: previewHost, previewToken, setPreviewToken,
+      sync: syncHost, offline, staleSources: !!sourceRefresh, jumpToCenter,
+    }}>
       <div className="om-topbar-wrap">
         <div className="om-topbar">
           <div className="om-topbar-left">
@@ -1029,7 +1051,7 @@ function Chapter({
             </button>
           </section>
         ) : (
-          sprintOpen &&
+          sprintOpen && !sourceRefresh &&
           (!space.reading_only || card) && (
             <div className="om-inline-bar">
               <div className="om-inline-bar-inner">
@@ -1068,9 +1090,16 @@ function Chapter({
         data-right-collapsed={rightCollapsed}
         data-mobile-pane={mobilePane}
       >
-        {(offlineError || error) && (
+        {(sourceRefresh || offlineError || error) && (
           <div className="om-workspace-alerts">
-            {offlineError && (
+            {sourceRefresh === 'pending' ? (
+              <p role="status" className="om-offline-alert">正在刷新学习资料…</p>
+            ) : sourceRefresh === 'failed' ? (
+              <div role="alert" className="om-offline-alert">
+                资料已变更，暂时无法刷新学习内容。
+                <button onClick={refreshSources}>重试刷新</button>
+              </div>
+            ) : offlineError && (
               <p role="alert" className="om-offline-alert">
                 离线作答中，连接恢复后可重试保存。
               </p>
@@ -1086,7 +1115,7 @@ function Chapter({
         <aside id="om-pane-left" className="om-pane-left" aria-label="资料与目录">
           {showSources ? (
             <section className="om-pane-section">
-              <Materials workbench={space} />
+              <Materials workbench={space} refresh={refreshSources} />
             </section>
           ) : (
             <section className="om-pane-section">
@@ -1136,7 +1165,7 @@ function Chapter({
               </nav>
             </section>
           )}
-          {!card && result && (
+          {!sourceRefresh && !card && result && (
             <section className="om-pane-section">
               <div className="om-section-header">
                 <h2 className="om-section-title">

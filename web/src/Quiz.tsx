@@ -12,10 +12,7 @@ import {
   type Workbench,
 } from './api'
 import { localDraft, unsavedSheet } from './storage'
-import { SyncStatus } from './Privacy'
-
-const pendingSync = '尚未保存到服务器，本机已保留草稿。'
-const storageError = '尚未保存，本机存储不可用。请保留页面并重试。'
+import { pendingSync, storageError, SyncStatus } from './Privacy'
 
 function preview(question: Question, raw = '') {
   const value = raw
