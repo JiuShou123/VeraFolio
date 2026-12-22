@@ -14,14 +14,14 @@ export function Conventions({
   return (
     <section className="@container om-conflict-card wrap-anywhere" aria-label="教材约定冲突">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2>资料中 rear 的定义不一致</h2>
+        <h2>各资料对 rear 的定义不一致</h2>
         <p aria-live="polite" className="m-0">
           <span className={conflict.active ? 'om-badge om-badge-ok' : 'om-badge om-badge-err'}>
             {conflict.active ? '已采用' + definitions[conflict.active] : '相关题目暂停计分'}
           </span>
         </p>
       </div>
-      <p className="text-sm text-[var(--ink-muted)]">选择约定后，只会重新判定当前空间中涉及该约定的题目。</p>
+      <p className="text-sm text-[var(--ink-muted)]">确认生效约定后，仅对当前学习空间内的相关题目重新判分。</p>
       <div className="grid gap-3 @md:grid-cols-2">
         {(['tail', 'next_slot'] as const).map((key) => {
           const citation = conflict[key]

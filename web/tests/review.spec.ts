@@ -99,7 +99,7 @@ test('T05 suspends the three affected questions, then regrades the same answers 
     await openPane(page, '学习主区')
     await expect(length).toContainText('标准答案 C · 4')
     await expect(length).toContainText('6、7、0、1')
-    await length.getByText('看下标回绕图').click()
+    await length.getByText('查看下标回绕图').click()
     await expect(length.getByRole('figure')).toContainText('队长 4')
     await length.scrollIntoViewIfNeeded()
     await page.screenshot({ path: info.outputPath('tail.png') })

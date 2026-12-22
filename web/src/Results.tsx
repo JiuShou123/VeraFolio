@@ -71,7 +71,7 @@ export function ResultsLedger({
       <div className="om-stat-pair">
         <div className="om-stat-box">
           <div className="om-stat-num">
-            {retest.total ? `${retest.passed}/${retest.total}` : '—'}
+            {retest.total ? `${retest.passed}/${retest.total}` : '不适用'}
           </div>
           <div className="om-stat-cap">新题独立通过率</div>
         </div>
@@ -147,14 +147,14 @@ export function ResultsLedger({
           </table>
         </>
       )}
-      <h3>新题独立通过率</h3>
+      <h3>补弱后新题独立通过率</h3>
       {retest.total ? (
         <>
           <strong>
             独立通过 {retest.passed}/{retest.total}
           </strong>
           <p className="om-muted-note">
-            首道新题 · 复测题供给 {retest.total - retest.missing}/{retest.total}
+            已提供首道新题 {retest.total - retest.missing}/{retest.total}
           </p>
           <p className="om-muted-note">
             未开始 {retest.not_started} · 辅助完成 {retest.assisted} · 缺题 {retest.missing} · 放弃{' '}
@@ -173,7 +173,7 @@ export function ResultsLedger({
       >
         重新作答
       </button>
-      <p className="om-muted-note">重做原题不会增加独立正确记录。</p>
+      <p className="om-muted-note">重复作答原题不增加掌握证据。</p>
     </section>
   )
 }
@@ -327,13 +327,13 @@ export function ResultsReview({
             {grade?.diagram_type === 'circular_queue' && result.diagram && (
               <>
                 <details>
-                  <summary>看下标回绕图</summary>
+                  <summary>查看下标回绕图</summary>
                   <Queue key={result.conflict?.active} {...result.diagram} />
                 </details>
                 <details>
-                  <summary>为什么要加 N</summary>
+                  <summary>取模前加 N 的作用</summary>
                   <p>
-                    跨过下标 0 后，rear 比 front 小。加上一整圈 N，把负差转回非负的步数。未跨界时，多加的一圈会被取模消去。
+                    跨越下标 0 时，rear 与 front 的差可能为负。取模前加 N 可使差值非负，且不改变对 N 取模的结果。
                   </p>
                 </details>
               </>

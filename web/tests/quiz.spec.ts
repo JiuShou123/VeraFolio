@@ -590,7 +590,7 @@ test('confirmed blanks have no retest denominator and can inspect the source and
   await expect(page.getByRole('region', { name: '原文证据' })).toContainText('第 2 页')
   await page.getByRole('button', { name: '收起原文' }).press('Enter')
   await expect(last).toBeFocused()
-  await page.getByText('看下标回绕图').click()
+  await page.getByText('查看下标回绕图').click()
   await expect(page.getByRole('figure')).toContainText('6 → 7 → 0')
   await openRightTab(page, '掌握账本')
   await page.getByRole('button', { name: '重新作答' }).click()

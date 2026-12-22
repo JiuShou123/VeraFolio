@@ -531,15 +531,15 @@ function Chapter({
         {space.conflict && showSources && !result && !sourceRefresh && (
           <div className="om-panel-card om-conflict-notice" role={space.conflict.active ? undefined : 'alert'}>
             <div className="om-section-header">
-              <span className="om-section-title">约定冲突提醒</span>
+              <span className="om-section-title">教材约定冲突</span>
               <span className={space.conflict.active ? 'om-badge om-badge-ok' : 'om-badge om-badge-err'}>
-                {space.conflict.active ? '已锁定约定' : '相关考点暂停计分'}
+                {space.conflict.active ? '约定已生效' : '相关考点暂停计分'}
               </span>
             </div>
             <p className="om-muted-note">
               {space.conflict.active
-                ? '已按当前生效约定判定涉及 rear 的考点。'
-                : '资料中存在 rear 定义冲突，确认生效约定前相关考点暂不自动计分。'}
+                ? '涉及 rear 的题目按生效约定判分。'
+                : '各资料对 rear 的定义不一致。确认生效约定后恢复计分。'}
             </p>
           </div>
         )}
@@ -547,7 +547,7 @@ function Chapter({
           <div className="om-panel-card">
             <span className="om-section-title">掌握账本</span>
             <p className="om-muted-note">
-              当前测验尚未交卷，确认交卷后将通过事件重放更新考点掌握状态与补弱队列。
+              交卷后，系统将重放作答记录，更新考点掌握状态与补弱队列。
             </p>
           </div>
         ) : result ? (
@@ -608,8 +608,8 @@ function Chapter({
             <p className="om-muted-note">
               阅读位置 · 第 {position + 1} / {cards.length} 张
             </p>
-            {!space.practice && space.reading_only && <p className="om-muted-note">待补题 · 回看原文不计独立复测。</p>}
-            {!space.reading_only && <p className="om-muted-note">本章已有试题，可直接测验或逐题练习。</p>}
+            {!space.practice && space.reading_only && <p className="om-muted-note">待补题 · 阅读原文不计入独立复测。</p>}
+            {!space.reading_only && <p className="om-muted-note">本章已有题目，可选择「直接测」或「逐题练」。</p>}
             {deferred}
           </section>
         ) : (
@@ -619,7 +619,7 @@ function Chapter({
               <span className="om-badge">待测验</span>
             </div>
             <p className="om-muted-note">
-              完成本轮测验后，系统将根据有效作答、提示记录与异议状态重放推导各考点掌握状态。
+              交卷后，系统根据有效作答、提示使用情况和题目异议计算考点掌握状态。
             </p>
             {!space.reading_only && (
               <button

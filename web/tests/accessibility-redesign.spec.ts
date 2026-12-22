@@ -407,7 +407,7 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
       await openPane(page, '证据与账本')
       await page.getByRole('tablist', { name: '右栏功能切换' }).getByRole('tab', { name: '掌握账本' }).click()
       const ledger = page.getByRole('tabpanel', { name: '掌握账本' })
-      await expect(ledger.getByRole('alert')).toContainText('约定冲突提醒')
+      await expect(ledger.getByRole('alert')).toContainText('教材约定冲突')
       await expect(ledger.getByRole('alert')).toContainText('相关考点暂停计分')
       await expect(ledger.getByRole('alert')).toHaveCSS('border-radius', '11px')
       await openPane(page, '学习主区')
