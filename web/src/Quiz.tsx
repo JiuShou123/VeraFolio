@@ -224,6 +224,10 @@ export function Quiz({ space, pending, study }: QuizProps) {
         })
         if (version.current === editNumber) {
           await localDraft(space.id, { space: { ...space, draft: saved.current }, pending: false })
+          await client.refetchQueries({
+            predicate: ({ queryKey, state }) =>
+              state.status === 'error' && (queryKey[0] === 'spaces' || queryKey[0] === 'space'),
+          })
           if (version.current === editNumber) setStatus('已保存')
         }
       })

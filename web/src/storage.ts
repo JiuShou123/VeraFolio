@@ -48,10 +48,12 @@ export async function useServer(address: string, token: string) {
 }
 
 export function localDraft(id: string, value?: LocalDraft | null) {
+  // Same-origin drafts from before connection settings were keyed by Space ID alone.
+  const key = server === webOrigin ? id : [server, id]
   return transaction<LocalDraft>('drafts', value === undefined ? 'readonly' : 'readwrite', (store) => {
-    if (value === undefined) return store.get(id)
-    if (value === null) store.delete(id)
-    else store.put(value, id)
+    if (value === undefined) return store.get(key)
+    if (value === null) store.delete(key)
+    else store.put(value, key)
   })
 }
 
@@ -60,7 +62,10 @@ export function removeMissingDrafts(catalog: Space[]) {
   return transaction('drafts', 'readwrite', (store) => {
     const keys = store.getAllKeys()
     keys.onsuccess = () => {
-      for (const key of keys.result) if (!ids.has(String(key))) store.delete(key)
+      for (const key of keys.result) {
+        const [owner, id] = Array.isArray(key) ? key : [webOrigin, key]
+        if (owner === server && !ids.has(String(id))) store.delete(key)
+      }
     }
   })
 }
