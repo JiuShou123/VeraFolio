@@ -1722,7 +1722,9 @@ async def test_sprint_does_not_replace_the_first_displayed_retest_after_a_hint(c
     assert (rate["total"], rate["assisted"], rate["passed"]) == (1, 1, 0)
 
 
-async def test_sprint_started_from_walkthrough_preserves_first_retest_after_reopening_results(client):
+async def test_sprint_started_from_walkthrough_preserves_first_retest_after_reopening_results(
+    client,
+):
     url, token, _ = await graded_quiz(client, "A,B,D,C,D")
     await client.patch(url, json={"study_mode": "learn_then_test"})
     start = {"start_sprint": {"brief": True, "focus": "循环队列长度"}}

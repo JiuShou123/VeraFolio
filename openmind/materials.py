@@ -28,11 +28,14 @@ class Paste(Supplement):
     name: str = Field(min_length=1, max_length=255)
 
 
-class Draft(BaseModel):
+class Exclusions(BaseModel, extra="forbid"):
+    excluded_pages: list[StrictInt]
+
+
+class Draft(Exclusions):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     chapter: Heading
     topics: list[Heading]
-    excluded_pages: list[StrictInt]
 
 
 class FollowUp(BaseModel, extra="forbid", str_strip_whitespace=True):
@@ -126,9 +129,12 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
         )
 
     @router.patch("/documents/{document_id}", status_code=204)
-    async def save_draft(space_id: UUID, document_id: UUID, draft: Draft, state: State):
+    async def save_draft(
+        space_id: UUID, document_id: UUID, draft: Draft | Exclusions, state: State
+    ):
         if (
-            state.material_space
+            isinstance(draft, Draft)
+            and state.material_space
             and state.quiz_pending
             and any(
                 q["citation"]["document_id"] == str(document_id)
@@ -138,7 +144,10 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
             )
         ):
             raise HTTPException(409, "请先交卷，再修改本轮测验涉及的章节与考点。")
-        await vault.revise(space_id, document_id, **draft.model_dump())
+        if isinstance(draft, Draft):
+            await vault.revise(space_id, document_id, **draft.model_dump())
+        else:
+            await vault.revise(space_id, document_id, None, None, draft.excluded_pages)
 
     @router.post("/search")
     async def search(

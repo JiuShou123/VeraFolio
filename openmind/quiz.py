@@ -690,12 +690,14 @@ async def quiz_help(db, state, action: Doubt | ConfirmAid):
     )
 
 
-async def pending_quiz(db, space_id: UUID) -> list[dict]:
+async def pending_quiz(db, space_id: UUID):
     submitted = select(batches.c.id).where(
         batches.c.space_id == space_id, batches.c.batch_token == drafts.c.batch_token
     )
-    pending = select(drafts.c.questions).where(drafts.c.space_id == space_id, ~submitted.exists())
-    return await db.scalar(pending) or []
+    pending = select(drafts.c.batch_token, drafts.c.questions).where(
+        drafts.c.space_id == space_id, ~submitted.exists()
+    )
+    return (await db.execute(pending)).first()
 
 
 async def delete_history(db, space_id: UUID):

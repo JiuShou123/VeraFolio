@@ -537,7 +537,9 @@ async def test_structured_generation_sends_only_approved_fields_and_checks_the_k
         assert not (await client.get(url)).json()["personal_history"]
 
 
-async def test_reworded_template_parameters_and_reordered_choices_are_not_a_new_variant(database_url):
+async def test_reworded_template_parameters_and_reordered_choices_are_not_a_new_variant(
+    database_url,
+):
     proposal = {
         "prompt": "首项=8，公差=3，第二项是多少？",
         "options": ["4", "11", "7", "13"],

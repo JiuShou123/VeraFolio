@@ -178,6 +178,11 @@ class Question(TypedDict):
     options: list[str]
 
 
+class PausedQuiz(TypedDict):
+    batch_token: UUID
+    pages: dict[str, tuple[UUID, int]]
+
+
 class Workbench(SpaceSummary):
     tutor_available: bool
     outbound_consent: bool
@@ -193,6 +198,7 @@ class Workbench(SpaceSummary):
     diagram: QueueDiagram | None = None
     questions: list[Question] = []
     quiz_pending: bool
+    paused_quiz: PausedQuiz | None = None
     doubts: dict[str, list[str]] = {}
     assistance: dict[str, Assistance] = {}
     draft: DraftSubmission | None = None
@@ -305,8 +311,21 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
     if not curated and pending:
         state.practice = None
         state.candidate_topics = []
-    if state.practice and any(
-        q["topic"] == state.practice.topic and not q.get("solution_viewed") for q in pending
+        if not state.draft:
+            state.paused_quiz = {
+                "batch_token": pending.batch_token,
+                "pages": {
+                    q["id"]: (UUID(q["citation"]["document_id"]), q["citation"]["page"])
+                    for q in pending.questions
+                },
+            }
+    if (
+        state.practice
+        and pending
+        and any(
+            q["topic"] == state.practice.topic and not q.get("solution_viewed")
+            for q in pending.questions
+        )
     ):
         state.practice.hints = [
             "先列出已知条件和要求的量。",

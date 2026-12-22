@@ -705,8 +705,8 @@ class KnowledgeVault:
         self,
         space_id: UUID,
         document_id: UUID,
-        chapter: str,
-        topics: list[str],
+        chapter: str | None,
+        topics: list[str] | None,
         excluded_pages: list[int],
     ):
         if any(type(page) is not int or not 1 <= page <= 2**31 - 1 for page in excluded_pages):
@@ -715,7 +715,8 @@ class KnowledgeVault:
             await self._changing_materials(db, space_id)
             changed = await db.execute(
                 text("""
-                UPDATE source_documents SET chapter = :chapter, topics = :topics,
+                UPDATE source_documents SET chapter = COALESCE(:chapter, chapter),
+                    topics = COALESCE(:topics, topics),
                     excluded_pages = :excluded
                 WHERE space_id = :space AND id = :id AND page_count >= :last
                 RETURNING id

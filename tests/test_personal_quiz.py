@@ -34,7 +34,9 @@ async def test_personal_rear_definition_after_preview_cutoff_requires_a_compatib
         url + "/documents/" + source,
         json={"chapter": "数列", "topics": ["队尾"], "excluded_pages": []},
     )
-    await client.post(url + "/documents", json={"name": "乙", "text": "数列\nrear 指向下一写入位。"})
+    await client.post(
+        url + "/documents", json={"name": "乙", "text": "数列\nrear 指向下一写入位。"}
+    )
     item = dict(
         other,
         document_id=source,
@@ -174,6 +176,33 @@ async def test_exclusion_and_deletion_remove_dependent_items_and_keep_other_unsu
     )
     assert result.status_code == 200 and second["prompt"] not in result.text
     assert result.json()["deleted_source_topics"] == ["公比"]
+
+
+async def test_paused_personal_quiz_can_exclude_a_page_without_revealing_or_replacing_topics(
+    client, personal
+):
+    url, first = personal
+    second = dict(first, topic="公比", page=2, prompt="等比数列 2、4、8 的公比是多少？")
+    for item in [first, second]:
+        await client.post(url + "/questions", json=item)
+    quiz = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    paused = (await client.patch(url, json={"study_mode": "learn_then_test"})).json()
+    assert "公差" not in str(paused) and "公比" not in str(paused)
+    ids = [q["id"] for q in quiz["questions"]]
+    assert paused["paused_quiz"] == {
+        "batch_token": quiz["draft"]["batch_token"],
+        "pages": {qid: [first["document_id"], i] for i, qid in enumerate(ids, 1)},
+    }
+    path = url + "/documents/" + first["document_id"]
+    assert (await client.patch(path, json={"excluded_pages": [1]})).status_code == 204
+    updated = (await client.get(url)).json()["paused_quiz"]
+    assert list(updated["pages"]) == ids[1:]
+    assert updated["batch_token"] != quiz["draft"]["batch_token"]
+    restored = (await client.patch(url, json={"study_mode": "direct_test"})).json()
+    assert restored["questions"] == quiz["questions"][1:]
+    batch = {**restored["draft"], "sheet": "B", "confirm_submission": True}
+    assert (await client.post(url + "/submissions", json=batch)).status_code == 200
+    assert (await client.get(path.rsplit("/", 1)[0])).json()[0]["topics"] == ["公差", "公比"]
 
 
 async def test_personal_single_practice_and_sprints_use_only_the_imported_question_pool(
