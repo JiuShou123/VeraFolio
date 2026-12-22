@@ -247,3 +247,32 @@ test('reject removing history during a sprint and preserve its hidden quiz answe
   await button('回到讲解').click()
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
+
+test('a practice selection survives server storage failure and retries without submission', async ({ page }) => {
+  await page.goto('/')
+  await switchServer(page, server)
+  await page.getByRole('button', { name: '练一题看一题' }).click()
+  const card = page.getByRole('region', { name: '变式练习' })
+  const option = card.getByRole('radio').nth(2)
+  await expect(option).toBeVisible()
+  await page.route(server + '/api/spaces/*', async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue()
+    await route.fulfill({
+      status: 503,
+      headers: { 'Access-Control-Allow-Origin': new URL(page.url()).origin },
+    })
+  })
+  await option.check()
+  await expect(card.getByRole('status')).toContainText('尚未保存')
+  await expect(option).toBeChecked()
+  await page.reload()
+  await expect(option).toBeChecked()
+  await expect(card.getByRole('status')).toContainText('尚未保存')
+  await page.unroute(server + '/api/spaces/*')
+  await card.getByRole('button', { name: '重试保存' }).click()
+  await expect(card.getByRole('status')).toContainText('已保存')
+  await page.reload()
+  await expect(option).toBeChecked()
+  await expect(card.getByRole('button', { name: '提交这题' })).toBeEnabled()
+  await expect(card.getByText(/标准答案/)).toHaveCount(0)
+})

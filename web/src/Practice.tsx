@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AttemptGrade } from './AttemptGrade'
 import type { Action, Attempt, Workbench, PracticeCard, VariantOrigin } from './api'
 import { Reading } from './Reading'
+import { practiceSelection } from './storage'
 import { Tutor } from './Tutor'
 
 export function variantLabel(origin: VariantOrigin, status: Attempt['verification_status']) {
@@ -33,7 +34,15 @@ export function MissingVariant({ topic, space, pending, study }: PracticeProps &
 
 export function Practice({ card, space, study, pending }: PracticeProps & { card: PracticeCard }) {
   const { batch_token: practice_token, topic, hints, attempt, feedback } = card
-  const [sheet, setSheet] = useState(card.sheet)
+  const [selection, setSheet] = useState<string>()
+  const sheet = selection ?? card.sheet
+  const unsaved = !pending && sheet !== card.sheet
+  useEffect(() => {
+    if (attempt) return
+    practiceSelection(space.id, practice_token)
+      .then((local) => setSheet((current) => current ?? local))
+      .catch(() => {})
+  }, [space.id, practice_token, attempt])
   const article = useRef<HTMLElement>(null)
   useEffect(() => {
     article.current?.focus({ preventScroll: true })
@@ -153,9 +162,11 @@ export function Practice({ card, space, study, pending }: PracticeProps & { card
               </button>
             </div>
           </fieldset>
-          <p role="status">
+          <p role="status" className={unsaved ? 'unsaved' : ''}>
+            {sheet && (sheet === '?' ? '不会' : sheet === '跳' ? '跳过' : '已选 ' + sheet) + ' · '}
             {pending ? '正在保存…' : sheet !== card.sheet ? '尚未保存' : sheet ? '已保存' : '请选择一个选项'}
           </p>
+          {unsaved && <button onClick={() => pick(sheet)}>重试保存</button>}
           <div className="flex flex-wrap gap-2">
             {[1, 2].map((step) => (
               <button

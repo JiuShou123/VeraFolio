@@ -17,7 +17,7 @@ import { createRoot } from 'react-dom/client'
 import { AccessDenied, request, type Action, type Space, type Workbench } from './api'
 import { Connection } from './Connection'
 import { Conventions } from './Conventions'
-import { localDraft, removeMissingDrafts, server, storageUnavailable } from './storage'
+import { localDraft, practiceSelection, removeDrafts, server, storageUnavailable } from './storage'
 import { Materials, Remove } from './Materials'
 import { Reading } from './Reading'
 import { Quiz } from './Quiz'
@@ -238,7 +238,17 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
   const { position, cards, questions } = space
   const { mutate, isPending, error } = useMutation({
     networkMode: 'always',
-    mutationFn: (action: Action) => request<Workbench>('/' + space.id, 'PATCH', action),
+    mutationFn: async (action: Action) => {
+      if ('selection' in action) {
+        await practiceSelection(space.id, action.practice_token, action.selection).catch(() => {
+          throw new Error('本机存储不可用。请保留页面并重试。')
+        })
+      }
+      const updated = await request<Workbench>('/' + space.id, 'PATCH', action)
+      if ('practice_token' in action && !('hint' in action))
+        await practiceSelection(space.id, action.practice_token, null).catch(() => {})
+      return updated
+    },
     onSuccess: (updated) => client.setQueryData(['space', updated.id], updated),
     onError: (_, action) => {
       if ('start_sprint' in action) void client.invalidateQueries({ queryKey: ['space', space.id] })
@@ -345,7 +355,7 @@ function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
           name={space.subject + ' · ' + space.chapter}
           path={'/' + space.id}
           onRemoved={async () => {
-            await localDraft(space.id, null).catch(() => {})
+            await removeDrafts((id) => id === space.id).catch(() => {})
             window.location.replace('/')
           }}
         />
@@ -574,7 +584,8 @@ function Workspace() {
     queryKey: ['spaces'],
     queryFn: async () => {
       const spaces = await request<Space[]>('')
-      await removeMissingDrafts(spaces).catch(() => {})
+      const ids = new Set(spaces.map(({ id }) => id))
+      await removeDrafts((id) => !ids.has(id)).catch(() => {})
       return spaces
     },
   })

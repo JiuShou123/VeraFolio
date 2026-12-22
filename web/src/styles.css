@@ -82,7 +82,7 @@ button:disabled { opacity: .45; cursor: default; }
 .question-index h3, .question-index label { margin-top: 8px; font-weight: 600; }
 .question-index textarea { width: 100%; border: 1px solid #afc3ba; border-radius: 10px; padding: 9px 12px; resize: vertical; font-size: 17px; }
 .question-index p:not([role=alert]) { color: var(--muted); font-size: 14px; line-height: 1.65; }
-.question-index p[role=status].unsaved { color: #834119; background: #fff1de; padding: 10px 12px; border-radius: 8px; }
+.panel p[role=status].unsaved { color: #834119; background: #fff1de; padding: 10px 12px; border-radius: 8px; }
 .question-index a { border: 1px solid var(--line); border-radius: 10px; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; min-height: 44px; color: var(--green); }
 .question-index .blank { color: #a63024; background: #fff5f1; border-color: #f1d1c9; }
 .question-index [role=alert] { font-weight: 600; }
