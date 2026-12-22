@@ -94,6 +94,7 @@ test('T04 · two hints and new independent passes preserve the first retest and 
 })
 
 test('viewing a solution and guessing leave honest pending work when the pool runs out', async ({ page }) => {
+  await page.clock.install()
   await page.goto('/')
   await button(page, '直接测').click()
   await page.getByRole('textbox', { name: '批量作答' }).fill('跳,B?,?,跳,跳')
@@ -106,7 +107,13 @@ test('viewing a solution and guessing leave honest pending work when the pool ru
   await expect(practice).toContainText('标准答案 B · 7')
   await button(page, '再做一道新题').click()
   await practice.getByRole('radio', { name: 'D · 2' }).check()
+  await expect(practice.getByRole('status')).toHaveText('已选 D · 已保存')
+  await page.clock.pauseAt(new Date(Date.now() + 1000))
   await button(page, '不确定').click()
+  await expect(button(page, '提交这题')).toBeDisabled()
+  await expect(practice.getByRole('status')).toHaveText('已选 D? · 正在保存…')
+  await expect(button(page, '重试保存')).toHaveCount(0)
+  await page.clock.resume()
   await button(page, '提交这题').click()
   await expect(practice).toContainText('答对但不确定')
   await expect(practice).toContainText('待独立验证')

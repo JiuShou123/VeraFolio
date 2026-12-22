@@ -237,6 +237,7 @@ function SpacePicker({ id, catalog }: { id: string; catalog: Space[] }) {
 function Chapter({ space, catalog }: { space: Workbench; catalog: Space[] }) {
   const { position, cards, questions } = space
   const { mutate, isPending, error } = useMutation({
+    mutationKey: ['study', space.id],
     networkMode: 'always',
     mutationFn: async (action: Action) => {
       if ('selection' in action) {
