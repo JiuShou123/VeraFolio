@@ -46,6 +46,7 @@ h1, .panel { overflow-wrap: anywhere; }
 .settings p { margin-top: 12px; color: var(--muted); font-size: 14px; line-height: 1.7; }
 .connection p { margin: 0; line-height: 1.6; }
 .connection p[role=alert] { color: #a63024; }
+.connection input[type=checkbox] { width: 16px; min-height: 16px; flex-shrink: 0; accent-color: var(--green); }
 .mode { display: grid; grid-template-columns: 1fr 1fr; margin-top: 15px; padding: 4px; border-radius: 12px; background: #eef2ef; }
 .mode button { border: none; border-radius: 8px; padding-inline: 4px; }
 .mode button:last-child { grid-column: 1 / -1; }

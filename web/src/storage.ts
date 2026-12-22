@@ -39,7 +39,7 @@ export function tokenForServer() {
   }
 }
 
-export async function useServer(address: string, token: string) {
+export async function saveConnection(address: string, token: string) {
   await transaction('settings', 'readwrite', (store) => store.put(address, 'server'))
   sessionStorage.removeItem('openmind:' + server)
   if (token) sessionStorage.setItem('openmind:' + address, token)

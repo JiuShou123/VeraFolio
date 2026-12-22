@@ -40,6 +40,48 @@ test('connection settings recover from a failed start and check credentials befo
   await expect(address).toHaveValue(server)
 })
 
+test('reject unsafe addresses and require trust for each plaintext token destination', async ({
+  page,
+  baseURL,
+}, info) => {
+  await page.goto('/')
+  await page.getByText('连接设置', { exact: true }).click()
+  const address = page.getByLabel('Server URL')
+  const token = page.getByLabel('ACCESS_TOKEN')
+  const connect = page.getByRole('button', { name: '检查并连接' })
+  const lan = 'http://study.test:8000'
+  const checked: string[] = []
+  await page.route('**/api/health', async (route) => {
+    checked.push(route.request().url())
+    await route.fulfill({
+      status: 307,
+      headers: { 'Access-Control-Allow-Origin': baseURL!, location: baseURL + '/api/health' },
+    })
+  })
+  for (const value of ['file:///local', 'https://account@server.test', lan + '?key=test', lan + '/path']) {
+    await address.fill(value)
+    await connect.click()
+    await expect(page.getByRole('alert')).toContainText('请填写 http 或 https 服务器地址')
+  }
+  await address.fill(lan)
+  await token.fill('temporary')
+  await expect(connect).toBeDisabled()
+  const trust = page.getByRole('checkbox', { name: /明文/ })
+  await trust.check()
+  await expect(connect).toBeEnabled()
+  await address.fill('http://other.test')
+  await expect(token).toHaveValue('')
+  await address.fill(lan)
+  await token.fill('temporary')
+  await expect(trust).not.toBeChecked()
+  await trust.check()
+  await page.screenshot({ path: info.outputPath('plaintext-warning.png') })
+  await connect.click()
+  await expect(page.getByRole('alert')).toContainText('连接失败')
+  expect(checked).toEqual([lan + '/api/health'])
+  await expect(page.getByRole('banner')).toContainText('408')
+})
+
 test('step explanations and tutor answers both stream from the private server', async ({ page, request }) => {
   const headers = { Authorization: 'Bearer ' + process.env.OPENMIND_TEST_AUTH_TOKEN }
   const created = await request.post(server + '/api/spaces', {
