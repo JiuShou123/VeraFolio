@@ -1,9 +1,22 @@
 import { expect, test, type Page } from '@playwright/test'
+import { openPane, openRightTab, openSprint } from './nav'
 
 const server = 'http://127.0.0.1:' + process.env.OPENMIND_AUTH_PORT
 
+async function openConnection(page: Page) {
+  const tablist = page.getByRole('tablist', { name: '右栏功能切换' })
+  const mobileSwitcher = page.getByRole('group', { name: '工作区切换' })
+  const summary = page.getByText('连接设置', { exact: true }).filter({ visible: true })
+  await expect(tablist.or(mobileSwitcher).or(summary)).toBeVisible()
+  if ((await tablist.count()) > 0 || (await mobileSwitcher.count()) > 0) {
+    await openRightTab(page, '模型与隐私')
+  } else if (!(await page.getByLabel('Server URL').isVisible())) {
+    await summary.click()
+  }
+}
+
 async function switchServer(page: Page, address: string) {
-  await page.getByText('连接设置', { exact: true }).click()
+  await openConnection(page)
   await page.getByLabel('Server URL').fill(address)
   const token = page.getByLabel('ACCESS_TOKEN')
   await expect(token).toHaveValue('')
@@ -36,8 +49,32 @@ test('connection settings recover from a failed start and check credentials befo
   expect((await catalog).ok()).toBe(true)
   await page.reload()
   await expect(page.getByRole('banner')).toContainText('408')
-  await page.getByText('连接设置', { exact: true }).click()
+  await openConnection(page)
   await expect(address).toHaveValue(server)
+})
+
+test('desktop distinguishes a local server from a remote one without opening settings', async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  test.skip(page.viewportSize()!.width < 1100, 'Desktop server indicator')
+  await page.goto('/')
+  const top = page.locator('.om-topbar')
+  const remote = 'https://study.test'
+  await page.route(remote + '/api/**', async (route) => {
+    const response = await request.get(new URL(route.request().url()).pathname)
+    await route.fulfill({ response, headers: { 'Access-Control-Allow-Origin': baseURL! } })
+  })
+  for (const [address, label] of [[server, '本地服务'], [remote, '远端服务']]) {
+    await switchServer(page, address)
+    await expect(top.getByText(label)).toBeInViewport()
+    await expect(page.getByLabel('Server URL')).not.toBeVisible()
+    expect((await top.boundingBox())!.height).toBe(52)
+    await openConnection(page)
+    await expect(page.getByRole('region', { name: '后端连接与同步' })).toContainText(label)
+    await openRightTab(page, '证据与图示')
+  }
 })
 
 test('reject unsafe addresses and require trust for each plaintext token destination', async ({
@@ -45,7 +82,7 @@ test('reject unsafe addresses and require trust for each plaintext token destina
   baseURL,
 }, info) => {
   await page.goto('/')
-  await page.getByText('连接设置', { exact: true }).click()
+  await openConnection(page)
   const address = page.getByLabel('Server URL')
   const token = page.getByLabel('ACCESS_TOKEN')
   const connect = page.getByRole('button', { name: '检查并连接' })
@@ -129,9 +166,16 @@ test('step explanations and tutor answers both stream from the private server', 
     const tutor = page.getByRole('region', { name: 'AI 辅导' })
     await tutor.getByLabel('向 AI 追问').fill('队列长度')
     await tutor.getByRole('button', { name: '预览外发' }).click()
+    await openRightTab(page, '模型与隐私')
+    const pending = page.getByRole('region', { name: '待外发片段' })
+    await expect(pending).toContainText('队列长度可用下标差表示。')
+    await openPane(page, '学习主区')
     const reply = page.waitForResponse('**/tutor/stream')
     await tutor.getByRole('button', { name: '授权并发送' }).click()
     expect((await reply).url()).toBe(space + '/tutor/stream')
+    await openRightTab(page, '模型与隐私')
+    await expect(pending).toHaveCount(0)
+    await openPane(page, '学习主区')
     await expect(tutor).toContainText('根据原文，队列长度可用下标差表示。')
   } finally {
     await request.delete(space, { headers })
@@ -166,6 +210,7 @@ test('different servers with the same Space ID isolate offline drafts and catalo
   await expect(fresh.getByLabel('批量作答')).toHaveCount(0)
   await fresh.close()
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
   await page.route(server + '/api/spaces', async (route) => {
     await route.fulfill({ response: await route.fetch(), json: [] })
@@ -183,6 +228,7 @@ test('different servers with the same Space ID isolate offline drafts and catalo
   await expect(page.getByRole('status')).toHaveText('已保存')
   await expect(page.getByText(/离线作答中/)).toHaveCount(0)
   await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
@@ -196,13 +242,16 @@ test('remove only confirmed study history while preserving the current draft', a
   await button('确认交卷').click()
   const summary = page.getByRole('region', { name: '交卷摘要' })
   await expect(summary).toContainText('共 5 题')
+  await openPane(page, '资料与目录')
   await button('删除学习记录').press('Enter')
   await expect(page.getByText(/保留资料和未交卷草稿/)).toBeVisible()
   await button('取消删除').press('Enter')
+  await openRightTab(page, '掌握账本')
   await expect(summary).toContainText('共 5 题')
   await button('重新作答').click()
   await sheet.fill('A，B?，C')
   await expect(page.getByRole('status')).toHaveText('已保存')
+  await openPane(page, '资料与目录')
   await button('删除学习记录').click()
   const confirm = button('永久删除学习记录')
   await confirm.scrollIntoViewIfNeeded()
@@ -210,20 +259,25 @@ test('remove only confirmed study history while preserving the current draft', a
   await confirm.press('Enter')
   await expect(confirm).toHaveCount(0)
   await expect(page.getByText('已删除本空间的学习记录。')).toBeVisible()
+  await openPane(page, '学习主区')
   await expect(sheet).toHaveValue('A，B?，C')
   await page.reload()
   await expect(sheet).toHaveValue('A，B?，C')
   await sheet.fill('A,B,D,C,B')
   await button('确认交卷').click()
   await expect(summary).toContainText('共 5 题')
+  await openPane(page, '学习主区')
   await expect(page.getByText('查看往期作答')).toHaveCount(0)
+  await openPane(page, '资料与目录')
   await button('删除学习记录').click()
   await confirm.press('Enter')
+  await openPane(page, '学习主区')
   await expect(sheet).toHaveValue('')
   await page.reload()
   await expect(sheet).toHaveValue('')
   await expect(summary).toHaveCount(0)
   await button('回到讲解').click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
@@ -235,23 +289,27 @@ test('reject removing history during a sprint and preserve its hidden quiz answe
   const sheet = page.getByLabel('批量作答')
   await sheet.fill('B,A,跳')
   await expect(page.getByRole('status')).toHaveText('已保存')
+  await openSprint(page)
   await button('还剩 10 分钟').click()
   await button('开始冲刺').click()
   await expect(button('退出冲刺')).toBeVisible()
+  await openPane(page, '资料与目录')
   await button('删除学习记录').click()
   await button('永久删除学习记录').click()
   await expect(page.getByRole('alert')).toContainText('请先退出冲刺')
   await button('取消删除').click()
   await button('退出冲刺').click()
+  await openPane(page, '学习主区')
   await expect(sheet).toHaveValue('B,A,跳')
   await button('回到讲解').click()
+  await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
 })
 
 test('a practice selection survives server storage failure and retries without submission', async ({ page }) => {
   await page.goto('/')
   await switchServer(page, server)
-  await page.getByRole('button', { name: '练一题看一题' }).click()
+  await page.getByRole('button', { name: '逐题练' }).click()
   const card = page.getByRole('region', { name: '变式练习' })
   const option = card.getByRole('radio').nth(2)
   await expect(option).toBeVisible()
@@ -268,9 +326,19 @@ test('a practice selection survives server storage failure and retries without s
   await page.reload()
   await expect(option).toBeChecked()
   await expect(card.getByRole('status')).toContainText('尚未保存')
+  await openRightTab(page, '模型与隐私')
+  const panel = page.getByRole('region', { name: '后端连接与同步' })
+  await expect(panel).toContainText('本地服务')
+  await expect(panel).toContainText('练习 · 未同步')
+  await panel.getByRole('button', { name: '返回练习重试' }).click()
+  await expect(card.getByRole('button', { name: '重试保存' })).toBeFocused()
+  await expect(card.getByRole('button', { name: '重试保存' })).toBeInViewport()
   await page.unroute(server + '/api/spaces/*')
   await card.getByRole('button', { name: '重试保存' }).click()
   await expect(card.getByRole('status')).toContainText('已保存')
+  await openRightTab(page, '模型与隐私')
+  await expect(panel).toContainText('练习 · 已同步')
+  await expect(panel.getByRole('button', { name: '返回练习重试' })).toHaveCount(0)
   await page.reload()
   await expect(option).toBeChecked()
   await expect(card.getByRole('button', { name: '提交这题' })).toBeEnabled()

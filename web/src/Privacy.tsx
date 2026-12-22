@@ -1,0 +1,37 @@
+import { createContext, useContext } from 'react'
+import { createPortal } from 'react-dom'
+
+export const Privacy = createContext<{
+  preview: HTMLElement | null
+  sync: HTMLElement | null
+  offline: boolean
+  jumpToCenter: (id: string) => void
+} | null>(null)
+
+export function SyncStatus({ label, status, conflict, local }: {
+  label: string
+  status: string
+  conflict?: boolean
+  local?: boolean
+}) {
+  const panel = useContext(Privacy)
+  if (!panel?.sync) return null
+  const unsaved = status.startsWith('尚未保存')
+  const state = unsaved
+    ? panel.offline && local ? '离线暂存' : '未同步'
+    : status === '已保存' ? '已同步' : status
+  return createPortal(
+    <>
+      <p aria-live="polite">{label} · {state}</p>
+      {unsaved && (
+        <>
+          <p className="om-muted-note">{status}</p>
+          <button className="self-start" onClick={() => panel.jumpToCenter('sync-action')}>
+            返回{label}{conflict ? '核对' : '重试'}
+          </button>
+        </>
+      )}
+    </>,
+    panel.sync,
+  )
+}
