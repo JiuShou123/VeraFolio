@@ -381,7 +381,11 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     if (method === 'POST') return restore(db,body as {file: File; confirmed: string[]},repair)
     throw new Error('Invalid archive operation')
   }
-  if (path === '/sync' && method === 'POST') return fastApiSync(db, body as Hub, repair)
+  if (path === '/sync' && method === 'POST') {
+    if (body) return fastApiSync(db, body as Hub, repair)
+    const {webDavS3Sync} = await import('./storageSync')
+    return webDavS3Sync(db, undefined, repair)
+  }
   if (path === '/sync' && method === 'GET') return snapshot(db)
   if (path === '/sync' && method === 'PUT') return mergeArchive(db, body as Archive, repair)
   if (!path) {

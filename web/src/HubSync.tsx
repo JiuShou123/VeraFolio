@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { serverURL } from './Connection'
 import { useLanguage } from './language'
 import { server } from './storage'
+import { StorageSettings } from './StorageSettings'
 import { ArchiveSettings } from './ArchiveSettings'
 import type { Space } from './api'
 
@@ -65,6 +66,7 @@ export function HubSync({catalog}: {catalog:Space[]}) {
         </button>
       </fieldset>
     </form>
+    <StorageSettings />
     <ArchiveSettings catalog={catalog} />
   </div>
 }

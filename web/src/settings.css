@@ -57,3 +57,12 @@
   display: flex; align-items: center; gap: 10px; min-height: 44px;
 }
 .om-transfer :is(label, input, select) { min-width: 0; max-width: 100%; }
+
+@media (max-width: 1099px) {
+  .om-topbar-row:has(.om-sync-badge) { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .om-topbar-row .om-sync-badge { grid-column: 3; grid-row: 1; }
+}
+@media (min-width: 780px) and (max-width: 1099px) {
+  .om-topbar-row:has(.om-sync-badge) { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+  .om-topbar-row .om-sync-badge { grid-column: 4; }
+}
