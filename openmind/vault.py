@@ -1,3 +1,5 @@
+import asyncio
+import base64
 import hashlib
 import json
 import re
@@ -9,12 +11,12 @@ from typing import Literal, Protocol
 from uuid import UUID, uuid4
 
 import jieba
-import pymupdf
 from httpx import AsyncClient, HTTPError
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from .ingestion import extract_figures, parse
 from .vectors import (
     InvalidMaterial,
     PgVectorAdapter,
@@ -167,6 +169,8 @@ class Citation(BaseModel):
     document_id: UUID
     document: str
     page: int
+    label: str
+    figure_hashes: list[str]
     page_text: str
     passage: str
 
@@ -228,29 +232,13 @@ _SEARCH = text("""
         SELECT DISTINCT ON (document_id, page_no) * FROM fused
         ORDER BY document_id, page_no, score DESC, start_pos
     )
-    SELECT b.document_id, d.name AS document, b.page_no AS page, p.page_text,
+    SELECT b.document_id, d.name AS document, b.page_no AS page, p.page_text, p.label, p.figure_hashes,
         substr(p.page_text, b.start_pos + 1, b.end_pos - b.start_pos) AS passage
     FROM best b JOIN source_pages p USING (document_id, page_no)
         JOIN source_documents d ON d.space_id = p.space_id AND d.id = b.document_id
     WHERE p.space_id = :space
     ORDER BY b.score DESC, b.document_id, b.page_no LIMIT 5
 """)
-
-
-def _pdf_pages(content: bytes) -> list[str]:
-    try:
-        with pymupdf.open(stream=content, filetype="pdf") as pdf:
-            if not pdf.is_pdf or pdf.needs_pass:
-                raise InvalidMaterial("请上传未加密的 PDF")
-            pages = []
-            for page in pdf:
-                try:
-                    pages.append(page.get_text().replace("\x00", "").strip())
-                except RuntimeError:
-                    pages.append("")
-            return pages
-    except RuntimeError:
-        raise InvalidMaterial("无法打开 PDF，请检查文件或粘贴文字") from None
 
 
 def _passages(pages):
@@ -274,6 +262,10 @@ class SourceDocument(BaseModel):
     chapter: str
     topics: list[str]
     page_count: int
+    unit_labels: list[str]
+    figure_hashes: list[list[str]]
+    indexed_chunks: int
+    figure_count: int
     scan_pages: list[int]
     excluded_pages: list[int]
 
@@ -298,7 +290,7 @@ class KnowledgeVault:
         async with self.engine.connect() if connection is None else nullcontext(connection) as db:
             rows = await db.execute(
                 text("""
-                SELECT p.document_id, d.name AS document, p.page_no AS page, p.page_text
+                SELECT p.document_id, d.name AS document, p.page_no AS page, p.page_text, p.label, p.figure_hashes
                 FROM source_pages p JOIN source_documents d
                     ON p.space_id = d.space_id AND p.document_id = d.id
                 LEFT JOIN (
@@ -384,6 +376,25 @@ class KnowledgeVault:
                 parse_status text GENERATED ALWAYS AS
                     (CASE WHEN page_text = '' THEN 'scan_empty' ELSE 'ok' END) STORED,
                 PRIMARY KEY (space_id, document_id, page_no),
+                FOREIGN KEY (space_id, document_id) REFERENCES source_documents ON DELETE CASCADE
+            )
+        """)
+        )
+        await db.execute(
+            text("""
+            ALTER TABLE source_pages ADD COLUMN IF NOT EXISTS label text,
+                ADD COLUMN IF NOT EXISTS figure_hashes text[] NOT NULL DEFAULT '{}'
+        """)
+        )
+        await db.execute(
+            text("UPDATE source_pages SET label='Page ' || page_no WHERE label IS NULL")
+        )
+        await db.execute(text("ALTER TABLE source_pages ALTER COLUMN label SET NOT NULL"))
+        await db.execute(
+            text("""
+            CREATE TABLE IF NOT EXISTS source_figures (
+                space_id uuid, document_id uuid, digest text, mime text NOT NULL, data bytea NOT NULL,
+                PRIMARY KEY (space_id, document_id, digest),
                 FOREIGN KEY (space_id, document_id) REFERENCES source_documents ON DELETE CASCADE
             )
         """)
@@ -632,8 +643,7 @@ class KnowledgeVault:
                 committed = await self._settings(db, space_id)
                 await self._purge_slots(db, space_id, UUID(committed["version"]))
 
-    async def _index(self, db, space_id, document_id, pages, consent):
-        chunks = list(_passages(pages))
+    async def _index(self, db, space_id, document_id, chunks, consent):
         if not chunks:
             return
         settings = await self._settings(db, space_id)
@@ -720,7 +730,7 @@ class KnowledgeVault:
         pages = await connection.execute(
             text("""
                 SELECT d.chapter, d.topics, p.document_id, d.name AS document, p.page_no AS page,
-                       p.page_text, left(p.page_text, 400) AS passage
+                       p.page_text, p.label, p.figure_hashes, left(p.page_text, 400) AS passage
                 FROM source_pages p JOIN source_documents d
                     ON d.space_id = p.space_id AND d.id = p.document_id
                 WHERE p.space_id = :space AND d.chapter = ANY(:chapters)
@@ -810,7 +820,20 @@ class KnowledgeVault:
                     SELECT page_no FROM source_pages p
                     WHERE p.space_id = d.space_id AND p.document_id = d.id
                         AND parse_status = 'scan_empty' ORDER BY page_no
-                ) AS scan_pages
+                ) AS scan_pages, ARRAY(
+                    SELECT label FROM source_pages p
+                    WHERE p.space_id = d.space_id AND p.document_id = d.id ORDER BY page_no
+                ) AS unit_labels, (
+                    SELECT json_agg(CASE WHEN page_no = ANY(d.excluded_pages)
+                        THEN '{}'::text[] ELSE figure_hashes END ORDER BY page_no)
+                    FROM source_pages p WHERE p.space_id=d.space_id AND p.document_id=d.id
+                ) AS figure_hashes, (
+                    SELECT count(*) FROM source_chunks c
+                    WHERE c.space_id=d.space_id AND c.document_id=d.id AND indexed_version IS NOT NULL
+                ) AS indexed_chunks, (
+                    SELECT sum(cardinality(figure_hashes)) FROM source_pages p
+                    WHERE p.space_id=d.space_id AND p.document_id=d.id
+                ) AS figure_count
                 FROM source_documents d WHERE d.space_id = :space ORDER BY name, id
             """),
                 {"space": space_id},
@@ -942,6 +965,43 @@ class KnowledgeVault:
             {"space": space_id, "state": json.dumps(data)},
         )
 
+    async def page(self, space_id: UUID, document_id: UUID, page: int) -> Citation:
+        async with self.engine.connect() as db:
+            rows = await db.execute(
+                text("""
+                    SELECT p.document_id, d.name AS document, p.page_no AS page,
+                        p.label, p.figure_hashes, p.page_text, p.page_text AS passage
+                    FROM source_pages p JOIN source_documents d
+                        ON d.space_id=p.space_id AND d.id=p.document_id
+                    WHERE p.space_id=:space AND p.document_id=:id AND p.page_no=:page
+                        AND NOT (p.page_no = ANY(d.excluded_pages))
+                """),
+                {"space": space_id, "id": document_id, "page": page},
+            )
+            row = rows.mappings().one_or_none()
+        if row is None:
+            raise MissingMaterial("找不到可用的资料页")
+        return Citation(**row)
+
+    async def figure(self, space_id: UUID, document_id: UUID, page: int, digest: str) -> str:
+        async with self.engine.connect() as db:
+            row = (
+                await db.execute(
+                    text("""
+                    SELECT f.mime, f.data FROM source_figures f
+                    JOIN source_pages p USING (space_id, document_id)
+                    JOIN source_documents d ON d.space_id=p.space_id AND d.id=p.document_id
+                    WHERE f.space_id=:space AND f.document_id=:id AND p.page_no=:page
+                        AND f.digest=:digest AND f.digest = ANY(p.figure_hashes)
+                        AND NOT (p.page_no = ANY(d.excluded_pages))
+                """),
+                    {"space": space_id, "id": document_id, "page": page, "digest": digest},
+                )
+            ).one_or_none()
+        if row is None:
+            raise MissingMaterial("找不到可用的插图")
+        return f"data:{row.mime};base64,{base64.b64encode(row.data).decode()}"
+
     async def ingest(
         self,
         space_id: UUID,
@@ -949,16 +1009,20 @@ class KnowledgeVault:
         content: str | bytes,
         *,
         consent: OutboundConsent | None = None,
+        stages: asyncio.Queue | None = None,
     ) -> SourceDocument:
         name = name.strip()
         if not re.fullmatch(r"[^\x00-\x1f\x7f]{1,255}", name):
             raise InvalidMaterial("请填写有效的资料名称")
-        if isinstance(content, bytes):
-            pages = _pdf_pages(content)
-        else:
-            pages = [p.strip() for p in re.split(r"\f|\r?\n[ \t]*\r?\n", content) if p.strip()]
-        if not pages or any("\x00" in page for page in pages):
-            raise InvalidMaterial("请提供非空的有效正文")
+        if stages is not None:
+            stages.put_nowait("parsing")
+        units = await asyncio.to_thread(parse, name, content)
+        if stages is not None:
+            stages.put_nowait("extracting")
+        anchors, figures = await asyncio.to_thread(extract_figures, units)
+        if stages is not None:
+            stages.put_nowait("chunking")
+        pages = [unit.text for unit in units]
         headings = []
         for page in pages:
             if page:
@@ -966,13 +1030,20 @@ class KnowledgeVault:
                 headings.extend(first[:1] if headings else first[:2])
         headings = [re.sub(r"[\x00-\x1f\x7f]", " ", line).strip()[:80].strip() for line in headings]
         chapter = headings[0] if headings else (name.removesuffix(".pdf") or name)[:80]
-        topics = list(dict.fromkeys(headings[1:] or headings))
+        topics = list(dict.fromkeys(headings if units[0].branch else headings[1:] or headings))
+        chunks = await asyncio.to_thread(list, _passages(enumerate(pages, 1)))
+        if stages is not None:
+            stages.put_nowait("indexing")
         document = SourceDocument(
             id=uuid4(),
             name=name,
             chapter=chapter,
             topics=topics,
             page_count=len(pages),
+            unit_labels=[u.label for u in units],
+            figure_hashes=anchors,
+            indexed_chunks=len(chunks),
+            figure_count=sum(map(len, anchors)),
             excluded_pages=[],
             scan_pages=[i for i, page in enumerate(pages, 1) if not page],
         )
@@ -990,15 +1061,39 @@ class KnowledgeVault:
                 raise MissingMaterial("学习空间不存在")
             await db.execute(
                 text("""
-                INSERT INTO source_pages (space_id, document_id, page_no, page_text)
-                VALUES (:space, :id, :page, :body)
+                INSERT INTO source_pages (space_id, document_id, page_no, page_text, label, figure_hashes)
+                VALUES (:space, :id, :page, :body, :label, :hashes)
             """),
                 [
-                    {"space": space_id, "id": document.id, "page": number, "body": page}
+                    {
+                        "space": space_id,
+                        "id": document.id,
+                        "page": number,
+                        "body": page,
+                        "label": document.unit_labels[number - 1],
+                        "hashes": anchors[number - 1],
+                    }
                     for number, page in enumerate(pages, 1)
                 ],
             )
-            await self._index(db, space_id, document.id, enumerate(pages, 1), consent)
+            if figures:
+                await db.execute(
+                    text("""
+                        INSERT INTO source_figures (space_id, document_id, digest, mime, data)
+                        VALUES (:space, :id, :digest, :mime, :data)
+                    """),
+                    [
+                        {
+                            "space": space_id,
+                            "id": document.id,
+                            "digest": digest,
+                            "mime": mime,
+                            "data": data,
+                        }
+                        for digest, (mime, data) in figures.items()
+                    ],
+                )
+            await self._index(db, space_id, document.id, chunks, consent)
         return document
 
     async def supplement(
@@ -1024,7 +1119,9 @@ class KnowledgeVault:
             )
             if changed.first() is None:
                 raise InvalidMaterial("只能补录当前资料中尚未解析的页")
-            await self._index(db, space_id, document_id, [(page, body.strip())], consent)
+            await self._index(
+                db, space_id, document_id, list(_passages([(page, body.strip())])), consent
+            )
 
     async def revise(
         self,

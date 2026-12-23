@@ -1,9 +1,11 @@
+import asyncio
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Response, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
+from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, Json, StrictInt
 
 from .vault import (
@@ -70,6 +72,11 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
                 update={
                     "chapter": state.chapter if document.chapter == state.chapter else "",
                     "topics": topics,
+                    "unit_labels": [
+                        f"{label.partition(' ')[0]} {n}"
+                        for n, label in enumerate(document.unit_labels, 1)
+                    ],
+                    "figure_hashes": [[] for _ in document.unit_labels],
                 }
             )
         return document
@@ -122,6 +129,36 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
         )
         return visible_document(document, state)
 
+    @router.post("/documents/stream", response_class=EventSourceResponse)
+    async def stream_import(
+        space_id: UUID,
+        file: UploadFile,
+        state: State,
+        embedding_consent: Annotated[Json[OutboundConsent] | None, Form()] = None,
+    ):
+        yield ServerSentEvent(event="stage", data="reading")
+        stages = asyncio.Queue()
+        task = asyncio.create_task(
+            vault.ingest(
+                space_id, file.filename, await file.read(), consent=embedding_consent, stages=stages
+            )
+        )
+        task.add_done_callback(lambda _: stages.put_nowait(None))
+        try:
+            while (stage := await stages.get()) is not None:
+                yield ServerSentEvent(event="stage", data=stage)
+            document = await task
+        except ConsentRequired as error:
+            yield ServerSentEvent(event="approval", data=jsonable_encoder(error.preview))
+        except (InvalidMaterial, MissingMaterial) as error:
+            yield ServerSentEvent(event="failed", data=str(error))
+        else:
+            yield ServerSentEvent(event="ready", data=visible_document(document, state))
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
     @router.put("/documents/{document_id}/pages/{page}", status_code=204)
     async def supplement(space_id: UUID, document_id: UUID, page: int, material: Supplement):
         await vault.supplement(
@@ -149,16 +186,27 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
         else:
             await vault.revise(space_id, document_id, None, None, draft.excluded_pages)
 
-    @router.post("/search")
+    async def allow_reading(response: Response, state: State):
+        if state.quiz_pending:
+            raise HTTPException(409, "请先交卷，再查看资料")
+        response.headers["Cache-Control"] = "no-store"
+
+    @router.get("/documents/{document_id}/pages/{page}", dependencies=[Depends(allow_reading)])
+    async def page_citation(space_id: UUID, document_id: UUID, page: int) -> Citation:
+        return await vault.page(space_id, document_id, page)
+
+    @router.get(
+        "/documents/{document_id}/pages/{page}/figures/{digest}",
+        dependencies=[Depends(allow_reading)],
+    )
+    async def figure(space_id: UUID, document_id: UUID, page: int, digest: str) -> str:
+        return await vault.figure(space_id, document_id, page, digest)
+
+    @router.post("/search", dependencies=[Depends(allow_reading)])
     async def search(
         space_id: UUID,
         question: Search,
-        response: Response,
-        state: State,
     ) -> list[Citation]:
-        if state.quiz_pending:
-            raise HTTPException(409, "请先交卷，再追问资料")
-        response.headers["Cache-Control"] = "no-store"
         return await vault.search(space_id, question.query, consent=question.embedding_consent)
 
     app.include_router(router)

@@ -1,4 +1,4 @@
-import type { Action, Attempt, BatchResult, Card, Citation, DraftSubmission, Question, Space, SprintRequest, Workbench } from './api'
+import type { Action, Attempt, BatchResult, Card, Citation, DraftSubmission, Question, SourceDocument, IngestionStage, Space, SprintRequest, Workbench } from './api'
 import { convention, demo, lesson, permits, rearTopics, type LocalQuestion } from './demo'
 import { planSprint, replay, submit } from './ledger'
 import {
@@ -6,10 +6,19 @@ import {
 } from './providers'
 import { inventory, purgeDocument, purgeSlots, configure, indexDocument, search, retrieval, type IndexState, type Unit, type Selection, type Approval } from './retrieval'
 import { openSQLite, type LocalVaultPort } from './sqlite'
+import { parseDocument } from './parseDocument'
 
-type Document = {
-  id: string; name: string; chapter: string; topics: string[]; page_count: number
-  scan_pages: number[]; excluded_pages: number[]
+type Document = Omit<SourceDocument, 'unit_labels' | 'figure_hashes' | 'figure_count' | 'indexed_chunks'>
+type Upload = Approval & { file: File; stage: (name: IngestionStage) => Promise<void> }
+
+function describe(doc: Document, { units, session }: Workspace): SourceDocument {
+  const pages = units.filter(u => u.document_id === doc.id)
+  const pending = session.batch && !session.batch.submitted
+  return { ...doc, topics: pending ? [] : doc.topics,
+    unit_labels: pages.map(u => pending ? u.label.split(' ')[0] + ' ' + u.page : u.label),
+    figure_hashes: pages.map(u => pending || doc.excluded_pages.includes(u.page) ? [] : u.figure_hashes),
+    figure_count: pages.reduce((count, u) => count + u.figure_hashes.length, 0),
+    indexed_chunks: pages.filter(u => u.point).length }
 }
 
 type Batch = DraftSubmission & { ids: string[]; submitted: boolean; doubts: Workbench['doubts']; aids: string[] }
@@ -41,14 +50,17 @@ async function openVault() {
   await db.execute(`CREATE TABLE IF NOT EXISTS qdrant_slots(
     space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE, version TEXT NOT NULL,
     endpoint TEXT NOT NULL, PRIMARY KEY(space_id,version))`)
-  for (const table of tables) {
+  const stored = [...tables, 'figures']
+  for (const table of stored) {
     await db.execute(`CREATE TABLE IF NOT EXISTS ${table}(
       space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
       id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(space_id,id))`)
   }
+  const [schema] = await db.select<{ user_version: number }>('PRAGMA user_version')
+  if (schema.user_version < 2) await db.execute('DROP TRIGGER IF EXISTS apply_writes')
   // SQLx may route separate calls to different connections. One SQLite statement commits the full edit.
   await db.execute(`CREATE TRIGGER IF NOT EXISTS apply_writes AFTER UPDATE OF writes ON spaces BEGIN
-    ${tables.map(table => `
+    ${stored.map(table => `
       DELETE FROM ${table} WHERE space_id = NEW.id AND id IN
         (SELECT key FROM json_each(NEW.writes, '$.${table}') WHERE value IS NULL);
       INSERT INTO ${table} (space_id,id,body)
@@ -56,11 +68,15 @@ async function openVault() {
         ON CONFLICT(space_id,id) DO UPDATE SET body=excluded.body;`).join('')}
     UPDATE spaces SET writes=NULL WHERE id=NEW.id AND NEW.writes IS NOT NULL;
   END`)
-  const [schema] = await db.select<{ user_version: number }>('PRAGMA user_version')
   if (!schema.user_version) {
     await db.execute('INSERT OR IGNORE INTO spaces(id,subject,chapter,session) VALUES (?,?,?,?)',
       [demoId, demo.subject, demo.chapter, JSON.stringify(start(demo.coverage))])
     await db.execute('PRAGMA user_version=1')
+  }
+  if (schema.user_version < 2) {
+    await db.execute(`UPDATE units SET body=json_set(body,'$.label','Page ' || json_extract(body,'$.page'),
+      '$.figure_hashes',json_array()) WHERE json_type(body,'$.label') IS NULL`)
+    await db.execute('PRAGMA user_version=2')
   }
   return db
 }
@@ -77,8 +93,9 @@ async function load(db: LocalVaultPort, id: string) {
     prior.set(table, new Map(rows.map(r => [r.id, r.body])))
     space[table] = rows.map(r => JSON.parse(r.body))
   }
-  async function commit() {
+  async function commit(figures?: Record<string, string | null>) {
     const writes: Record<string, Record<string, string | null>> = {}
+    if (figures) writes.figures = figures
     for (const table of tables) {
       const changes: Record<string, string | null> = {}
       const before = prior.get(table)!
@@ -99,10 +116,11 @@ async function load(db: LocalVaultPort, id: string) {
 function cardsFor(space: Workspace): Card[] {
   const cards: Card[] = []
   for (const doc of space.documents) {
-    for (const { document_id, page, text } of space.units) {
-      if (document_id !== doc.id || doc.excluded_pages.includes(page)) continue
-      const citation: Citation = { document_id, document: doc.name, page, page_text: text, passage: text }
-      cards.push({ title: doc.name + ' · 第 ' + page + ' 页', topic: doc.name + ' · 第 ' + page + ' 页', topics: doc.topics,
+    for (const { document_id, page, text, label, figure_hashes } of space.units) {
+      if (document_id !== doc.id || doc.excluded_pages.includes(page) || doc.scan_pages.includes(page)) continue
+      const citation: Citation = { document_id, document: doc.name, page, label, figure_hashes, page_text: text, passage: text }
+      const title = doc.name + ' · ' + (label === 'Page ' + page ? '第 ' + page + ' 页' : label)
+      cards.push({ title, topic: title, topics: doc.topics,
         body: text, formula: '', citation })
     }
   }
@@ -124,7 +142,7 @@ function recall(citation: Citation, topic: string): LocalQuestion[] {
     return {
       id: document_id + ':' + page + (variant ? ':prefix' : ':suffix'), topic, citation, variant,
       verification_status: 'rule_verified', options: ['√', '×'], answer: claim === first + last ? '√' : '×',
-      prompt: '《' + document + '》第 ' + page + ' 页，' +
+      prompt: '《' + document + '》' + citation.label + '，' +
         (variant ? '「' + last + '」之前' : '「' + first + '」之后') + '紧接的是「' + proposed + '」。',
       hints: ['先回忆这一段在讲什么。', '按原文顺序把两部分连起来，核对语意是否一致。'],
       explanation: '原文为「' + page_text + '」。',
@@ -271,10 +289,12 @@ function study(space: Workspace, action: Action) {
     session.sprint = null
     session.sprint_started_at = null
     session.sprint_done = []
-  } else if ('study_mode' in action || 'confirm_walkthrough' in action || 'restart_batch' in action) {
+  } else if ('study_mode' in action || 'confirm_walkthrough' in action || 'restart_batch' in action || 'quiz_document' in action) {
+    const document = 'quiz_document' in action ? action.quiz_document : undefined
+    if (document && batch && !batch.submitted) throw new Error('请先完成进行中的测验。')
     session.study_mode = 'study_mode' in action ? action.study_mode : 'direct_test'
-    if (session.study_mode === 'direct_test' && (!batch || 'restart_batch' in action)) {
-      const ids = questions.filter(q => !q.variant).map(q => q.id)
+    if (session.study_mode === 'direct_test' && (!batch || document || 'restart_batch' in action)) {
+      const ids = questions.filter(q => !q.variant && (!document || q.citation.document_id === document)).map(q => q.id)
       if (!ids.length) throw new Error('请先导入资料或录入试题。')
       session.batch = { batch_token: crypto.randomUUID(), ids, sheet: '', revision: 0, submitted: false, doubts: {}, aids: [] }
     }
@@ -355,7 +375,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
       [id, subject, chapter, JSON.stringify(session)])
     return view({ id, subject, chapter, session, documents: [], units: [], questions: [], attempts: [], disputes: [] })
   }
-  const [, id, resource, key] = path.split('/')
+  const [, id, resource, key, pages, number, figures, hash] = path.split('/')
   const { space, commit } = await load(db, id)
   if (!resource && method === 'DELETE') {
     await purgeSlots(db, id, true)
@@ -453,26 +473,65 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     return
   }
   if (resource === 'documents') {
-    if (method === 'GET') return space.documents
-    if (method === 'POST' && !key) {
-      const { name, text } = body as { name: string; text: string }
-      if (!name.trim() || !text.trim()) throw new Error('请填写资料名称和正文')
-      const pages = text.trim().split(/\r?\n\s*\r?\n/)
-      const doc: Document = { id: crypto.randomUUID(), name, chapter: space.chapter, topics: [space.chapter],
-        page_count: pages.length, scan_pages: [], excluded_pages: [] }
+    if (method === 'GET' && !key) return space.documents.map(doc => describe(doc, space))
+    if (method === 'POST' && (!key || key === 'stream')) {
+      const upload = key === 'stream' ? body as Upload : undefined
+      const paste = body as { name: string; text: string }
+      const name = upload ? upload.file.name : paste.name
+      if (!name.trim() || (!upload && !paste.text.trim())) throw new Error('请填写资料名称和正文')
+      const { units, topics } = upload
+        ? await parseDocument(upload.file, upload.stage)
+        : { units: paste.text.trim().split(/\r?\n\s*\r?\n/).map((text, i) => ({
+          text, label: 'Page ' + (i + 1), figures: [],
+        })), topics: [space.chapter] }
+      await upload?.stage('chunking')
+      const doc: Document = { id: crypto.randomUUID(), name, chapter: space.chapter,
+        topics: topics.length ? topics : [space.chapter], page_count: units.length, scan_pages: [], excluded_pages: [] }
       space.documents.push(doc)
-      for (const [i, text] of pages.entries()) {
+      for (const [i, { text, label, figures }] of units.entries()) {
         const page = i + 1
-        space.units.push({ document_id: doc.id, page, text, id: doc.id + ':' + page })
-        if (id !== demoId) space.questions.push(...recall(
-          { document_id: doc.id, document: name, page, page_text: text, passage: text }, name + ' · 第 ' + page + ' 页'))
+        if (!text.trim()) doc.scan_pages.push(page)
+        space.units.push({ document_id: doc.id, page, text, label, figure_hashes: figures.map(f => f.hash),
+          id: doc.id + ':' + page })
       }
+      if (id !== demoId) {
+        for (const card of cardsFor(space)) {
+          if (card.citation!.document_id === doc.id) space.questions.push(...recall(card.citation!, card.topic))
+        }
+      }
+      await upload?.stage('indexing')
       await indexDocument(db, space, body as Approval, doc.id)
-      await commit()
-      return doc
+      await commit(Object.fromEntries(units.flatMap(u => u.figures.map(f => [f.hash, f.data_url]))))
+      return describe(doc, space)
     }
     const doc = space.documents.find(doc => doc.id === key)
     if (!doc) throw new Error('资料不存在')
+    if (pages === 'pages') {
+      const page = Number(number)
+      const unit = space.units.find(u => u.document_id === key && u.page === page)
+      if (!unit || doc.excluded_pages.includes(page)) throw new Error('原文已移除或排除。')
+      if (method === 'PUT' && !figures) {
+        const text = (body as { text: string }).text.trim()
+        if (!text || text.includes('\0') || !doc.scan_pages.includes(page)) throw new Error('请为未解析的单元补录有效正文。')
+        unit.text = text
+        doc.scan_pages = doc.scan_pages.filter(p => p !== page)
+        if (id !== demoId) {
+          const card = cardsFor(space).find(c => c.citation!.document_id === key && c.citation!.page === page)!
+          space.questions.push(...recall(card.citation!, card.topic))
+        }
+        await indexDocument(db, space, body as Approval, key)
+        await commit()
+        return
+      }
+      if (method !== 'GET' || (space.session.batch && !space.session.batch.submitted))
+        throw new Error('当前无法查看原文。')
+      if (!figures) return { document_id: key, document: doc.name, page, label: unit.label,
+        figure_hashes: unit.figure_hashes, passage: unit.text, page_text: unit.text }
+      if (figures !== 'figures' || !unit.figure_hashes.includes(hash)) throw new Error('本页没有这幅插图。')
+      const [row] = await db.select<{ body: string }>('SELECT body FROM figures WHERE space_id=? AND id=?', [id, hash])
+      return row.body
+    }
+    const removed: Record<string, null> = {}
     if (method === 'PATCH') {
       const { excluded_pages, chapter, topics } = body as Document
       if (excluded_pages.some(p => !Number.isInteger(p) || p < 1 || p > doc.page_count))
@@ -482,7 +541,10 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     } else if (method === 'DELETE') {
       await purgeDocument(space, key)
       space.documents = space.documents.filter(d => d.id !== key)
+      for (const unit of space.units) if (unit.document_id === key)
+        for (const hash of unit.figure_hashes) removed[hash] = null
       space.units = space.units.filter(u => u.document_id !== key)
+      for (const unit of space.units) for (const hash of unit.figure_hashes) delete removed[hash]
       space.questions = space.questions.filter(q => q.citation.document_id !== key)
     } else throw new Error('无效的资料操作')
     const { session } = space
@@ -507,7 +569,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
         session.study_mode = 'learn_then_test'
       }
     }
-    await commit()
+    await commit(removed)
     return
   }
   throw new Error('本机不支持此操作')

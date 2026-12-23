@@ -6,6 +6,8 @@ from uuid import UUID
 
 class Citation(TypedDict):
     document_id: NotRequired[UUID]
+    label: NotRequired[str]
+    figure_hashes: NotRequired[list[str]]
     document: str
     page: int
     page_text: str

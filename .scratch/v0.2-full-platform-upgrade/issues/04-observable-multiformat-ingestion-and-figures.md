@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: LocalVault Standalone Storage & Cross-Language LearningLedger Parity, 03: Pluggable VectorStorePort & EmbedderPort, Versioned Index Fingerprints & WorkspaceManifest
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Uploading one or multiple files displays real-time stage progression and completion counts (`units`, `figures`, `indexed chunks`) in normal document flow inside the Left Pane, with immediate jump buttons into reading or assessment (Seam 4 and Seam 5).
 - [ ] `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.md`, `.epub`, and mindmaps (`.xmind`, `.mm`, `.opml`) parse deterministically in both standalone **LocalVault** and FastAPI hub modes, preserving exact unit labels as **Citation** locators and mindmap branches as candidate **Topic** hierarchies (Seam 2).

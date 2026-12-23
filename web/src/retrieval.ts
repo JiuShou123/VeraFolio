@@ -25,7 +25,7 @@ export type Retrieval = WorkspaceManifest & {
 }
 export type IndexState = Pick<Retrieval, 'active' | 'target' | 'version' | 'external'>
 export type Unit = {
-  id: string; document_id: string; page: number; text: string
+  id: string; document_id: string; page: number; text: string; label: string; figure_hashes: string[]
   point?: { id: string; version: string; values: number[] }
 }
 type Space = {
@@ -133,7 +133,7 @@ export async function indexDocument(db: LocalVaultPort, space: Space, approval: 
   const rebuild = document === undefined
   const target = rebuild ? index.target : index.active
   const version = rebuild ? crypto.randomUUID() : index.version
-  const units = eligible(space).filter(u => rebuild || u.document_id === document)
+  const units = eligible(space).filter(u => rebuild || (u.document_id === document && !u.point))
   if (units.length) {
     const batch = await vectors(space, target, units.map(unit => unit.text), approval)
     const points = batch.map(values => ({ id: crypto.randomUUID(), version, values }))
@@ -162,7 +162,7 @@ export async function search(space: Space, query: string, approval: Approval): P
     const match = unit.text.toLowerCase().includes(query.toLowerCase())
     return { unit, score: (match ? 1 : 0) + (score ?? 0) }
   }).filter(hit => hit.score > 0).sort((a,b) => b.score - a.score).slice(0,5)
-    .map(({ unit: { document_id, page, text } }) => ({
-      document_id, document: documents.get(document_id)!, page, page_text: text, passage: text,
+    .map(({ unit: { document_id, page, text, label, figure_hashes } }) => ({
+      document_id, document: documents.get(document_id)!, page, label, figure_hashes, page_text: text, passage: text,
     }))
 }
