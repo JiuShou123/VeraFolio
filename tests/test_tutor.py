@@ -952,7 +952,10 @@ async def test_a_selected_convention_cannot_send_an_out_of_scope_textbook(databa
         preview = await client.post(url + "/tutor/preview", json={"topic": topic})
         assert preview.status_code == 409 and "私密定义" not in preview.text
 
-async def test_middleware_probes_before_switching_and_binds_model_and_language_to_consent(database_url):
+
+async def test_middleware_probes_before_switching_and_binds_model_and_language_to_consent(
+    database_url,
+):
     calls = []
     key = token_urlsafe()
 
@@ -971,18 +974,28 @@ async def test_middleware_probes_before_switching_and_binds_model_and_language_t
         return Response(200, json={"choices": [{"message": {"content": "OK"}}]})
 
     async with (
-        AsyncClient(base_url="https://api.example.test/v1/", transport=MockTransport(provider),
-                    headers={"Authorization": "Bearer " + key}) as http,
-        workbench_client(database_url, llm=OpenAICompatibleLLM(http, "study"),
-                         sandbox=LocalDeterministicSandboxAdapter()) as client,
+        AsyncClient(
+            base_url="https://api.example.test/v1/",
+            transport=MockTransport(provider),
+            headers={"Authorization": "Bearer " + key},
+        ) as http,
+        workbench_client(
+            database_url,
+            llm=OpenAICompatibleLLM(http, "study"),
+            sandbox=LocalDeterministicSandboxAdapter(),
+        ) as client,
     ):
         url, _ = await notes(client)
         other, _ = await notes(client)
         path = url + "/middleware"
         before = (await client.get(path)).json()
         assert before["readiness"] == {
-            "reading": "ready", "vector": "local_fallback", "tutor": "ready",
-            "vision": "blocked", "sandbox": "ready", "sync": "blocked"
+            "reading": "ready",
+            "vector": "local_fallback",
+            "tutor": "ready",
+            "vision": "blocked",
+            "sandbox": "ready",
+            "sync": "blocked",
         }
         assert not calls
         options = {"main": "large", "task": "fast", "embedding": "embed"}
@@ -995,21 +1008,29 @@ async def test_middleware_probes_before_switching_and_binds_model_and_language_t
         bad = await client.put(path, json={**options, "task": "unreachable"})
         assert bad.status_code == 502
         assert (await client.get(path)).json()["models"] == options
-        assert (await client.put(path, json={**options, "endpoint": "http://localhost"})).status_code == 422
+        assert (
+            await client.put(path, json={**options, "endpoint": "http://localhost"})
+        ).status_code == 422
         preview = url + "/tutor/preview"
         body = {"query": "指数极限", "output_language": "en-US", "model_role": "task"}
-        assert (await client.post(preview, json={**body, "output_language": "other"})).status_code == 422
+        assert (
+            await client.post(preview, json={**body, "output_language": "other"})
+        ).status_code == 422
         calls.clear()
         data = (await client.post(preview, json=body)).json()
         assert data["model"] == "fast" and not calls
-        reply = await client.post(url + "/tutor/stream", json={"confirm": True, "token": data["token"]})
+        reply = await client.post(
+            url + "/tutor/stream", json={"confirm": True, "token": data["token"]}
+        )
         assert events(reply)[-1][0] == "done"
         assert calls[0]["model"] == "fast"
         assert "English" in calls[0]["messages"][0]["content"]
         default = (await client.post(preview, json={"query": "指数极限"})).json()
         assert default["model"] == "large" and not default["granted"]
         assert (await client.put(path, json={**options, "main": "new"})).status_code == 200
-        stale = await client.post(url + "/tutor/stream", json={"confirm": True, "token": default["token"]})
+        stale = await client.post(
+            url + "/tutor/stream", json={"confirm": True, "token": default["token"]}
+        )
         assert stale.status_code == 409
 
 
@@ -1023,3 +1044,171 @@ async def test_readiness_without_hub_provider_never_grants_access_to_local_crede
     assert not response.json()["editable"]
     assert (await client.put(path, json={"main": "a", "task": "b"})).status_code == 409
     assert (await client.put(path, json={"main": "", "task": "b"})).status_code == 422
+
+
+async def test_workspace_manifest_inventory_has_authority_without_a_matching_passage(database_url):
+    outbound = []
+
+    def provider(request):
+        outbound.append(json.loads(request.content))
+        return Response(
+            200, text='data: {"choices":[{"delta":{"content":"7"}}]}\n\ndata: [DONE]\n\n'
+        )
+
+    async with (
+        AsyncClient(base_url="https://model.test/v1/", transport=MockTransport(provider)) as http,
+        workbench_client(database_url, llm=OpenAICompatibleLLM(http, "study")) as client,
+    ):
+        url, _ = await notes(client)
+        for i in range(6):
+            await client.post(url + "/documents", json={"name": f"{i}.md", "text": "private"})
+        path = url + "/tutor"
+        ask = {"query": "How many files did I upload?"}
+        preview = (await client.post(path + "/preview", json=ask)).json()
+        facts = preview["manifest"]
+        assert facts["count"] == 7 and preview["passages"] == []
+        assert not outbound
+        response = await client.post(
+            path + "/stream", json={"token": preview["token"], "confirm": True}
+        )
+        assert events(response)[-1][0] == "done"
+        prompt = outbound[0]["messages"][0]["content"]
+        assert "WorkspaceManifest" in prompt and "5.md" in prompt
+        assert "private" not in prompt
+
+
+async def test_retrieval_switch_publishes_only_a_complete_approved_embedding_version(database_url):
+    calls = []
+    broken = False
+
+    def provider(request):
+        body = json.loads(request.content)
+        if "input" not in body:
+            return Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+        calls.append(body)
+        dimension = 1 if broken else 3 if body["model"] == "new" else 2
+        return Response(
+            200,
+            json={
+                "data": [
+                    {"index": i, "embedding": [1] * dimension} for i, _ in enumerate(body["input"])
+                ]
+            },
+        )
+
+    async with (
+        AsyncClient(base_url="https://model.test/v1/", transport=MockTransport(provider)) as http,
+        workbench_client(database_url, llm=OpenAICompatibleLLM(http, "study")) as client,
+    ):
+        url, doc = await notes(client, "Alpha\n\nExcluded")
+        await client.patch(doc, json={"excluded_pages": [2]})
+        path = url + "/retrieval"
+        original = (await client.get(path)).json()
+        assert original["active"]["provider"] == "local"
+        models = {"main": "study", "task": "fast", "embedding": "new"}
+        assert (await client.put(url + "/middleware", json=models)).status_code == 200
+        pending = (await client.get(path)).json()
+        assert pending["index_health"] == "needs_reindex"
+        assert pending["active"] == original["active"] and pending["version"] == original["version"]
+        assert pending["target"]["dimension"] == 3
+        assert (await client.post(url + "/search", json={"query": "Alpha"})).json()[0]["page"] == 1
+        preview = (await client.post(path, json={})).json()["preview"]
+        assert preview["passages"] == ["数列", "Alpha"] and calls[0]["input"] == ["OK"]
+        assert len(calls) == 1
+        broken = True
+        approved = {"embedding_consent": preview}
+        assert (await client.post(path, json=approved)).status_code == 422
+        assert (await client.get(path)).json() == pending
+        broken = False
+        published = (await client.post(path, json=approved)).json()
+        assert published["version"] != original["version"]
+        assert published["active"] == pending["target"]
+        assert published["index_health"] == "ready"
+        assert (await client.get(url + "/middleware")).json()["readiness"]["vector"] == "ready"
+        assert (
+            await client.post("/api/spaces/00000000-0000-4000-8000-000000000102/retrieval", json={})
+        ).status_code == 404
+        search = url + "/search"
+        ask = {"query": "unrelated"}
+        query = (await client.post(search, json=ask)).json()["preview"]
+        result = await client.post(search, json={**ask, "embedding_consent": query})
+        assert [c["page"] for c in result.json()] == [1]
+        assert not any("Excluded" in call["input"] for call in calls)
+        await client.put(url + "/middleware", json={**models, "embedding": "small"})
+        changed = (await client.get(path)).json()
+        assert changed["index_health"] == "needs_reindex" and changed["target"]["dimension"] == 2
+        assert changed["version"] == published["version"]
+        await client.put(path, json={"backend": "pgvector", "provider": "local"})
+        assert (await client.post(path, json={})).json()["active"] == original["active"]
+
+
+async def test_qdrant_scopes_remote_points_before_ranking_and_purges_space(database_url):
+    points = []
+    removed = []
+    broken = True
+
+    def qdrant(request):
+        assert "authorization" not in request.headers
+        if request.method == "GET":
+            return Response(200, json={"result": {"collections": []}})
+        if request.method == "DELETE":
+            removed.append(request.url.path)
+            return Response(200, json={"result": True})
+        body = json.loads(request.content)
+        if request.url.path.endswith("/points"):
+            if broken:
+                return Response(503)
+            points.extend(body["points"])
+            return Response(200, json={"result": {"status": "completed"}})
+        if request.url.path.endswith("/points/search"):
+            tenant, allowed = body["filter"]["must"]
+            assert tenant == {"key": "space_id", "match": {"value": space}}
+            assert set(allowed["has_id"]) == {p["id"] for p in points[:2]}
+            return Response(200, json={"result": [{"id": p["id"], "score": 0.9} for p in points]})
+        assert body["vectors"]["size"] == 1024
+        return Response(200, json={"result": True})
+
+    async with (
+        AsyncClient(base_url="https://vector.test", transport=MockTransport(qdrant)) as http,
+        workbench_client(database_url, qdrant=http) as client,
+    ):
+        url, doc = await notes(client, "Alpha\n\nBeta")
+        space = url.split("/")[-1]
+        path = url + "/retrieval"
+        pending = await client.put(path, json={"backend": "qdrant", "provider": "local"})
+        assert pending.json()["index_health"] == "needs_reindex"
+        preview = (await client.post(path, json={})).json()["preview"]
+        assert not points and "vector.test" in preview["provider"]
+        assert (await client.post(path, json={"embedding_consent": preview})).status_code == 422
+        assert (await client.get(path)).json()["active"]["backend"] == "pgvector"
+        assert len(removed) == 1
+        removed.clear()
+        broken = False
+        result = (await client.post(path, json={"embedding_consent": preview})).json()
+        assert result["active"]["backend"] == "qdrant" and len(points) == 3
+        assert "Alpha" not in str(points)
+        await client.patch(doc, json={"excluded_pages": [2]})
+        ask = {"query": "different"}
+        query = (await client.post(url + "/search", json=ask)).json()["preview"]
+        hits = await client.post(url + "/search", json={**ask, "embedding_consent": query})
+        assert [hit["page"] for hit in hits.json()] == [1]
+        assert (await client.delete(url)).status_code == 204
+        assert len(removed) == 1 and result["version"] in removed[0]
+
+
+async def test_changed_deployment_embedding_marks_existing_space_for_rebuild(database_url):
+    from openmind.vault import OpenAICompatibleEmbedder
+
+    async with workbench_client(database_url) as client:
+        url, _ = await notes(client)
+        manifest = (await client.get(url + "/retrieval")).json()
+    async with (
+        AsyncClient(base_url="https://models.test/") as http,
+        workbench_client(
+            database_url, embedder=OpenAICompatibleEmbedder(http, "embed", 768)
+        ) as client,
+    ):
+        changed = (await client.get(url + "/retrieval")).json()
+        assert changed["index_health"] == "needs_reindex"
+        assert changed["active"] == manifest["active"]
+        assert changed["target"]["dimension"] == 768

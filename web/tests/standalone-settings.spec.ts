@@ -128,6 +128,7 @@ test('standalone Main and Task send only approved passages, with independent out
     const body = calls.at(-1)!
     expect(body.model).toBe(model)
     expect(body.messages[0].content).toContain('English')
+    expect(body.messages[0].content).toContain('WorkspaceManifest')
     expect(JSON.parse(body.messages[1].content)).toEqual({ query, passages })
   }
   expect(calls).toHaveLength(2)

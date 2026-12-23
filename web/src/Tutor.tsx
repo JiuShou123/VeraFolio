@@ -136,6 +136,13 @@ function TutorSession({ space, prefill, doubt, topic, draft, setDraft }: TutorPr
       <p>{t('服务提供方 ·', 'Provider ·')} {data.provider}</p>
       <p>{t('模型 ·', 'Model ·')} {data.model}</p>
       <p className="whitespace-pre-wrap">{topic ? t('生成变式', 'Generate variant') : t('问题', 'Question')} · {preview.variables}</p>
+      <details>
+        <summary>{t('资料清单', 'Source inventory')} · {data.manifest.count} · {data.manifest.index_health === 'ready'
+          ? t('索引就绪', 'Index ready') : t('需要重建索引', 'Rebuild needed')}</summary>
+        {data.manifest.documents.map(({ name, units, scan_pages }, i) =>
+          <p key={i}>{name} · {units} {t('个单元', 'units')} · {scan_pages.length
+            ? t('未解析页 ', 'Unparsed pages ') + scan_pages.join(', ') : t('已解析', 'Parsed')}</p>)}
+      </details>
       {data.passages.map((source, index) => (
         <div key={index}>
           <h3>{source.document} · {t(`第 ${source.page} 页`, `Page ${source.page}`)}</h3>

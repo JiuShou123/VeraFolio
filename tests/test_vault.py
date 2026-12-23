@@ -365,3 +365,36 @@ async def test_rank_fusion_combines_lexical_and_dense_candidates_inside_live_spa
             assert {hit.page for hit in hits} == {1, 2, 3}
             await vault.delete_space(CURATED_ID)
             assert await vault.search(CURATED_ID, "已删除的空间") == []
+
+
+def test_retrieval_evaluation_counts_distinct_relevant_passages_and_full_first_rank():
+    from openmind.vault import evaluate_retrieval
+
+    golden = {"formula": {"a", "b"}, "proof": {"c"}, "absent": {"d"}}
+    results = {"formula": ["a", "a", "b"], "proof": ["x", "y", "c"], "absent": []}
+    metrics = evaluate_retrieval(golden, results, k=2)
+    assert metrics["Recall@2"] == pytest.approx(1 / 6)
+    assert metrics["MRR"] == pytest.approx(4 / 9)
+    with pytest.raises(ValueError):
+        evaluate_retrieval(golden, results, k=0)
+
+
+async def test_workspace_manifest_lists_every_source_including_scans_outside_top_k(vault):
+    scan = await vault.ingest(CURATED_ID, "Z.pdf", lecture_pdf())
+    for i in range(6):
+        await vault.ingest(CURATED_ID, str(i), "Alpha")
+    manifest = await vault.manifest(CURATED_ID)
+    assert manifest["count"] == 7
+    assert manifest["documents"][-1] == {
+        "name": "Z.pdf",
+        "units": 3,
+        "scan_pages": [2],
+        "parse_status": "partial",
+    }
+    assert manifest["index_health"] == "ready"
+    assert manifest["active"]["backend"] == "pgvector"
+    assert manifest["active"]["provider"] == "local"
+    await vault.supplement(CURATED_ID, scan.id, 2, "Beta")
+    assert (await vault.manifest(CURATED_ID))["documents"][-1]["parse_status"] == "ok"
+    await vault.delete_document(CURATED_ID, scan.id)
+    assert (await vault.manifest(CURATED_ID))["count"] == 6

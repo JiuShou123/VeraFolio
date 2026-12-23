@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: LocalVault Standalone Storage & Cross-Language LearningLedger Parity, 02: Collapsible Corner Profile/Settings Hub, ReadinessMatrix, Main/Task Models & Dual-Axis i18n
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] `VectorStorePort` supports local SQLite vector search (default standalone), PostgreSQL `pgvector` (hub mode), and Qdrant-compatible HTTP endpoints behind one retrieval contract that enforces **Space** isolation and **ExcludedPage** pre-filtering (`ADR-0004`, Seam 2).
 - [ ] `EmbedderPort` defaults to a deterministic zero-config local lexical-vector fallback when no external Embedding API is configured, and switches cleanly to OpenAI-compatible Embedding endpoints when configured.

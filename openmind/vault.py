@@ -5,7 +5,7 @@ import unicodedata
 from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import cache
-from typing import Literal
+from typing import Literal, Protocol
 from uuid import UUID, uuid4
 
 import jieba
@@ -15,11 +15,26 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from .vectors import (
+    InvalidMaterial,
+    PgVectorAdapter,
+    QdrantHttpAdapter,
+    VectorStorePort,
+)
 from .workflow import checkpointer
 
 
-class InvalidMaterial(ValueError):
-    pass
+def evaluate_retrieval(
+    golden: dict[str, set[str]], results: dict[str, list[str]], k: int
+) -> dict[str, float]:
+    if k < 1 or not golden or not all(golden.values()):
+        raise ValueError("Provide a positive cutoff and at least one relevant passage per query")
+    recall = reciprocal = 0.0
+    for query, relevant in golden.items():
+        ranked = results[query]
+        recall += len(relevant.intersection(ranked[:k])) / len(relevant)
+        reciprocal += next((1 / i for i, hit in enumerate(ranked, 1) if hit in relevant), 0)
+    return {f"Recall@{k}": recall / len(golden), "MRR": reciprocal / len(golden)}
 
 
 class MissingMaterial(LookupError):
@@ -76,22 +91,37 @@ class ConsentRequired(PermissionError):
         self.preview = preview
 
 
+class EmbedderPort(Protocol):
+    provider: str
+    endpoint: str
+    model: str
+    dimension: int
+
+    async def embed(self, space_id: UUID, passages: list[str], consent: OutboundConsent | None): ...
+
+
 class _Embedding(BaseModel):
     model_config = ConfigDict(strict=True, allow_inf_nan=False)
     index: int
-    embedding: list[float] = Field(min_length=1024, max_length=1024)
+    embedding: list[float] = Field(min_length=1, max_length=16000)
 
 
 class OpenAICompatibleEmbedder:
-    def __init__(self, client: AsyncClient, model: str):
+    provider = "openai"
+
+    @property
+    def endpoint(self):
+        return str(
+            self.client.base_url.copy_with(username=None, password=None, query=None, fragment=None)
+        )
+
+    def __init__(self, client: AsyncClient, model: str, dimension: int = 1024):
+        self.dimension = dimension
         self.client = client
         self.model = model
 
     async def embed(self, space_id: UUID, passages: list[str], consent: OutboundConsent | None):
-        provider = self.client.base_url.copy_with(
-            username=None, password=None, query=None, fragment=None
-        )
-        preview = OutboundConsent(space_id, str(provider), self.model, tuple(passages))
+        preview = OutboundConsent(space_id, self.endpoint, self.model, tuple(passages))
         if consent != preview:
             raise ConsentRequired(preview)
         try:
@@ -101,7 +131,7 @@ class OpenAICompatibleEmbedder:
                 json={
                     "model": self.model,
                     "input": passages,
-                    "dimensions": 1024,
+                    "dimensions": self.dimension,
                 },
             )
             response.raise_for_status()
@@ -109,19 +139,26 @@ class OpenAICompatibleEmbedder:
             rows.sort(key=lambda row: row.index)
             if [row.index for row in rows] != list(range(len(passages))):
                 raise ValueError
+            if any(len(row.embedding) != self.dimension for row in rows):
+                raise ValueError
             return [row.embedding for row in rows]
         except (HTTPError, TypeError, ValueError, KeyError):
             raise InvalidMaterial("向量服务暂不可用或返回数据无效，请重试") from None
 
 
-class HashFakeEmbedder:
+class LexicalHashEmbedder:
+    provider = "local"
+    model = "jieba-blake2s-v1"
+    dimension = 1024
+    endpoint = "local"
+
     async def embed(self, space_id: UUID, passages: list[str], consent: OutboundConsent | None):
         vectors = []
         for passage in passages:
-            vector = [0.0] * 1024
+            vector = [0.0] * self.dimension
             for token in search_terms(passage):
                 digest = hashlib.blake2s(token.encode(), digest_size=2).digest()
-                vector[int.from_bytes(digest) % 1024] += 1
+                vector[int.from_bytes(digest) % self.dimension] += 1
             vectors.append(vector)
         return vectors
 
@@ -179,8 +216,9 @@ _SEARCH = text("""
         FROM eligible WHERE words @@ to_tsquery('simple', :terms)
     ), dense AS (
         SELECT document_id, page_no, start_pos, end_pos,
-            dense_rank() OVER (ORDER BY embedding <=> CAST(:vector AS vector)) AS rank
-        FROM eligible WHERE embedding <=> CAST(:vector AS vector) < 0.65
+            dense_rank() OVER (ORDER BY score DESC) AS rank
+        FROM eligible JOIN unnest(CAST(:points AS uuid[]), CAST(:scores AS float8[]))
+            AS hits(point_id, score) USING (point_id)
     ), fused AS (
         SELECT document_id, page_no, start_pos, end_pos, sum(1.0 / (60 + rank)) AS score
         FROM (SELECT * FROM lexical UNION ALL SELECT * FROM dense) candidates
@@ -241,9 +279,18 @@ class SourceDocument(BaseModel):
 
 
 class KnowledgeVault:
-    def __init__(self, engine: AsyncEngine, embedder: HashFakeEmbedder | OpenAICompatibleEmbedder):
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        embedder: EmbedderPort,
+        model_client: AsyncClient | None,
+        qdrant: AsyncClient | None,
+    ):
         self.engine = engine
         self.embedder = embedder
+        self.model_client = model_client
+        self.qdrant = qdrant
+        self.qdrant_url = str(qdrant.base_url) if qdrant else None
 
     async def convention_conflict(
         self, space_id: UUID, *, connection: AsyncConnection | None = None
@@ -354,7 +401,7 @@ class KnowledgeVault:
             text("""
             CREATE TABLE IF NOT EXISTS source_chunks (
                 space_id uuid, document_id uuid, page_no int, start_pos int, end_pos int NOT NULL,
-                words tsvector NOT NULL, embedding vector(1024) NOT NULL,
+                words tsvector NOT NULL,
                 PRIMARY KEY (space_id, document_id, page_no, start_pos),
                 FOREIGN KEY (space_id, document_id, page_no) REFERENCES source_pages ON DELETE CASCADE
             )
@@ -376,23 +423,230 @@ class KnowledgeVault:
         )
         await db.execute(
             text("""
-            CREATE INDEX IF NOT EXISTS source_vectors ON source_chunks USING hnsw (embedding vector_cosine_ops)
+            ALTER TABLE source_chunks ADD COLUMN IF NOT EXISTS point_id uuid DEFAULT gen_random_uuid() NOT NULL,
+                ADD COLUMN IF NOT EXISTS indexed_version uuid
         """)
         )
+        await db.execute(
+            text("""
+            CREATE UNIQUE INDEX IF NOT EXISTS chunk_ids ON source_chunks(space_id, point_id)
+        """)
+        )
+        await db.execute(
+            text("""
+            CREATE TABLE IF NOT EXISTS chunk_vectors (
+                space_id uuid, version uuid, point_id uuid, embedding vector NOT NULL,
+                PRIMARY KEY(space_id, version, point_id),
+                FOREIGN KEY(space_id, point_id) REFERENCES source_chunks(space_id, point_id) ON DELETE CASCADE
+            )
+        """)
+        )
+        await db.execute(
+            text("""
+            CREATE TABLE IF NOT EXISTS retrieval_state (
+                space_id uuid PRIMARY KEY REFERENCES spaces ON DELETE CASCADE,
+                settings jsonb NOT NULL
+            )
+        """)
+        )
+        await db.execute(
+            text("""
+            CREATE TABLE IF NOT EXISTS qdrant_slots (
+                space_id uuid, version uuid, endpoint text NOT NULL,
+                PRIMARY KEY(space_id, version)
+            )
+        """)
+        )
+        # Legacy vectors have no provider fingerprint. Preserve them for rollback, never mix them with new points.
+        await db.execute(
+            text("""
+            DO $$ BEGIN
+                IF EXISTS (SELECT FROM pg_attribute WHERE attrelid='source_chunks'::regclass
+                    AND attname='embedding' AND NOT attisdropped) THEN
+                    INSERT INTO chunk_vectors SELECT space_id, space_id, point_id, embedding FROM source_chunks;
+                    ALTER TABLE source_chunks DROP COLUMN embedding;
+                END IF;
+            END $$
+        """)
+        )
+
+    @staticmethod
+    def _fingerprint(embedder):
+        return {
+            "provider": embedder.provider,
+            "endpoint": embedder.endpoint,
+            "model": embedder.model,
+            "dimension": embedder.dimension,
+        }
+
+    async def _settings(self, db, space_id):
+        settings = await db.scalar(
+            text("SELECT settings FROM retrieval_state WHERE space_id=:space"), {"space": space_id}
+        )
+        default = self._fingerprint(self.embedder)
+        if settings is not None:
+            if settings["use_default"]:
+                settings["target"] = dict(default, backend="pgvector")
+                settings["external"] = default if default["provider"] == "openai" else None
+            return settings
+        active = dict(default, backend="pgvector")
+        return {
+            "active": active,
+            "use_default": True,
+            "target": active,
+            "version": str(space_id),
+            "external": default if default["provider"] == "openai" else None,
+        }
+
+    async def _save_settings(self, db, space_id, settings):
+        await db.execute(
+            text("""
+            INSERT INTO retrieval_state VALUES (:space, CAST(:settings AS jsonb))
+            ON CONFLICT(space_id) DO UPDATE SET settings=excluded.settings
+        """),
+            {"space": space_id, "settings": json.dumps(settings)},
+        )
+
+    async def configure_retrieval(self, db, space_id, *, provider, external=None, backend=None):
+        await self._changing_materials(db, space_id)
+        settings = await self._settings(db, space_id)
+        settings["use_default"] = False
+        if external:
+            settings["external"] = self._fingerprint(external)
+        embed = (
+            self._fingerprint(LexicalHashEmbedder())
+            if provider == "local"
+            else settings["external"]
+        )
+        if not embed:
+            raise InvalidMaterial("请先检查并保存嵌入模型")
+        target = dict(embed, backend=backend or settings["target"]["backend"])
+        if target["backend"] == "qdrant":
+            if not self.qdrant:
+                raise InvalidMaterial("请先在服务器配置 Qdrant")
+            await QdrantHttpAdapter(self.qdrant).collections()
+            target["store_endpoint"] = self.qdrant_url
+        settings["target"] = target
+        if settings["active"]["backend"] != "qdrant" and not await db.scalar(
+            text("SELECT 1 FROM source_chunks WHERE space_id=:space LIMIT 1"), {"space": space_id}
+        ):
+            settings["active"] = target
+        await self._save_settings(db, space_id, settings)
+
+    def _embedder(self, index) -> EmbedderPort:
+        if index["provider"] == "local":
+            return LexicalHashEmbedder()
+        if self.embedder.provider == "openai" and index["endpoint"] == self.embedder.endpoint:
+            client = self.embedder.client
+        else:
+            client = self.model_client
+        if client is None:
+            raise InvalidMaterial("请先配置嵌入服务")
+        embedder = OpenAICompatibleEmbedder(client, index["model"], index["dimension"])
+        if embedder.endpoint != index["endpoint"]:
+            raise InvalidMaterial("服务已变化，请重建索引")
+        return embedder
+
+    def _store(self, db, index) -> VectorStorePort:
+        if index["backend"] == "pgvector":
+            return PgVectorAdapter(db)
+        if index["store_endpoint"] != self.qdrant_url:
+            raise InvalidMaterial("请恢复原 Qdrant 服务地址以清理旧索引")
+        return QdrantHttpAdapter(self.qdrant)
+
+    async def _embed(self, space_id, index, passages, consent):
+        if index["backend"] == "qdrant":
+            provider = f"{index['endpoint']} · Qdrant {index['store_endpoint']}"
+            preview = OutboundConsent(space_id, provider, index["model"], tuple(passages))
+            if preview != consent:
+                raise ConsentRequired(preview)
+            consent = OutboundConsent(space_id, index["endpoint"], index["model"], tuple(passages))
+        return await self._embedder(index).embed(space_id, passages, consent)
+
+    async def _publish(self, db, space_id, index, version, passages, consent):
+        if not passages:
+            return
+        vectors = await self._embed(space_id, index, list(passages.values()), consent)
+        if index["backend"] == "qdrant":
+            # Journal independently so a lost acknowledgement or rolled-back publish remains purgeable.
+            async with self.engine.begin() as journal:
+                await journal.execute(
+                    text("""
+                    INSERT INTO qdrant_slots VALUES (:space, :version, :endpoint) ON CONFLICT DO NOTHING
+                """),
+                    {"space": space_id, "version": version, "endpoint": index["store_endpoint"]},
+                )
+        await self._store(db, index).publish(
+            space_id, version, dict(zip(passages, vectors, strict=True))
+        )
+        await db.execute(
+            text("""
+            UPDATE source_chunks SET indexed_version=:version WHERE space_id=:space AND point_id = ANY(:ids)
+        """),
+            {"version": version, "space": space_id, "ids": list(passages)},
+        )
+
+    async def _purge_slots(self, db, space_id, keep):
+        slots = await db.execute(
+            text("""
+            DELETE FROM qdrant_slots WHERE space_id=:space AND version IS DISTINCT FROM CAST(:keep AS uuid)
+            RETURNING version, endpoint
+        """),
+            {"space": space_id, "keep": keep},
+        )
+        for version, endpoint in slots:
+            if endpoint != self.qdrant_url:
+                raise InvalidMaterial("请恢复原 Qdrant 地址以清理旧索引")
+            await QdrantHttpAdapter(self.qdrant).purge(space_id, version)
+
+    async def reindex(self, space_id, consent):
+        try:
+            async with self.engine.begin() as db:
+                await self._changing_materials(db, space_id)
+                settings = await self._settings(db, space_id)
+                version = uuid4()
+                rows = await db.execute(
+                    text("""
+                    SELECT c.point_id, substr(p.page_text, c.start_pos+1, c.end_pos-c.start_pos)
+                    FROM source_chunks c JOIN source_pages p USING(space_id,document_id,page_no)
+                    JOIN source_documents d ON c.space_id=d.space_id AND d.id=c.document_id
+                    WHERE c.space_id=:space AND NOT (c.page_no = ANY(d.excluded_pages))
+                    ORDER BY d.name, c.document_id, c.page_no, c.start_pos
+                """),
+                    {"space": space_id},
+                )
+                await self._publish(
+                    db, space_id, settings["target"], version, dict(rows.all()), consent
+                )
+                if settings["active"]["backend"] == "pgvector":
+                    await PgVectorAdapter(db).purge(space_id, UUID(settings["version"]))
+                settings.update(active=settings["target"], version=str(version))
+                await self._save_settings(db, space_id, settings)
+                return await self.manifest(space_id, connection=db)
+        finally:
+            # Re-read the committed pointer under the space lock, including after a failed commit.
+            async with self.engine.begin() as db:
+                await db.execute(
+                    text("SELECT id FROM spaces WHERE id=:space FOR UPDATE"), {"space": space_id}
+                )
+                committed = await self._settings(db, space_id)
+                await self._purge_slots(db, space_id, UUID(committed["version"]))
 
     async def _index(self, db, space_id, document_id, pages, consent):
         chunks = list(_passages(pages))
         if not chunks:
             return
-        vectors = await self.embedder.embed(
-            space_id, [passage for _, _, _, passage in chunks], consent
+        settings = await self._settings(db, space_id)
+        await self._save_settings(db, space_id, settings)
+        excluded = await db.scalar(
+            text("SELECT excluded_pages FROM source_documents WHERE space_id=:space AND id=:id"),
+            {"space": space_id, "id": document_id},
         )
-        await db.execute(
-            text("""
-            INSERT INTO source_chunks
-            VALUES (:space, :id, :page, :start, :end, to_tsvector('simple', :terms), CAST(:vector AS vector))
-        """),
-            [
+        passages = {}
+        params = []
+        for page, start, end, passage in chunks:
+            point = uuid4()
+            params.append(
                 {
                     "space": space_id,
                     "id": document_id,
@@ -400,10 +654,20 @@ class KnowledgeVault:
                     "start": start,
                     "end": end,
                     "terms": " ".join(search_terms(passage)),
-                    "vector": str(vector),
+                    "point": point,
                 }
-                for (page, start, end, passage), vector in zip(chunks, vectors, strict=True)
-            ],
+            )
+            if page not in excluded:
+                passages[point] = passage
+        await db.execute(
+            text("""
+            INSERT INTO source_chunks(space_id,document_id,page_no,start_pos,end_pos,words,point_id)
+            VALUES (:space, :id, :page, :start, :end, to_tsvector('simple', :terms), :point)
+        """),
+            params,
+        )
+        await self._publish(
+            db, space_id, settings["active"], UUID(settings["version"]), passages, consent
         )
 
     async def search(
@@ -420,27 +684,35 @@ class KnowledgeVault:
         if not terms:
             return []
         async with self.engine.connect() if connection is None else nullcontext(connection) as db:
-            remote = isinstance(self.embedder, OpenAICompatibleEmbedder)
-            if remote and not local_only:
-                live = await db.scalar(
+            await db.execute(
+                text("SELECT id FROM spaces WHERE id=:space FOR SHARE"), {"space": space_id}
+            )
+            settings = await self._settings(db, space_id)
+            index = settings["active"]
+            params = {
+                "space": space_id,
+                "chapters": chapters,
+                "terms": " | ".join(terms),
+                "version": UUID(settings["version"]),
+            }
+            scores = {}
+            if not local_only or (index["provider"] == "local" and index["backend"] == "pgvector"):
+                eligible = await db.scalars(
                     text("""
-                    SELECT 1 FROM source_documents WHERE space_id = :space LIMIT 1 FOR KEY SHARE
+                    SELECT c.point_id FROM source_chunks c JOIN source_documents d
+                        ON d.space_id = c.space_id AND d.id = c.document_id
+                    WHERE c.space_id = :space AND c.indexed_version = :version AND NOT (c.page_no = ANY(d.excluded_pages))
+                        AND (CAST(:chapters AS text[]) IS NULL OR d.chapter = ANY(:chapters))
                 """),
-                    {"space": space_id},
+                    params,
                 )
-                if not live:
-                    return []
-            vector = None
-            if not (local_only and remote):
-                (vector,) = await self.embedder.embed(space_id, [query], consent)
+                if ids := eligible.all():
+                    (vector,) = await self._embed(space_id, index, [query], consent)
+                    scores = await self._store(db, index).search(
+                        space_id, UUID(settings["version"]), ids, vector
+                    )
             rows = await db.execute(
-                _SEARCH,
-                {
-                    "space": space_id,
-                    "terms": " | ".join(terms),
-                    "vector": str(vector) if vector is not None else None,
-                    "chapters": chapters,
-                },
+                _SEARCH, dict(params, points=list(scores), scores=list(scores.values()))
             )
             return [Citation(**row) for row in rows.mappings()]
 
@@ -494,8 +766,44 @@ class KnowledgeVault:
             if (card := sources.get((q.document_id, q.page_no))) and q.topic in card["topics"]
         ]
 
-    async def documents(self, space_id: UUID) -> list[SourceDocument]:
-        async with self.engine.connect() as db:
+    async def manifest(self, space_id: UUID, *, connection: AsyncConnection | None = None):
+        async with self.engine.connect() if connection is None else nullcontext(connection) as db:
+            documents = await self.documents(space_id, connection=db)
+            entries = [
+                {
+                    "name": doc.name,
+                    "units": doc.page_count,
+                    "scan_pages": doc.scan_pages,
+                    "parse_status": "scan_empty"
+                    if len(doc.scan_pages) == doc.page_count
+                    else "partial"
+                    if doc.scan_pages
+                    else "ok",
+                }
+                for doc in documents
+            ]
+            settings = await self._settings(db, space_id)
+            pending = settings["active"] != settings["target"] or await db.scalar(
+                text("""
+                SELECT 1 FROM source_chunks c JOIN source_documents d
+                    ON d.space_id=c.space_id AND d.id=c.document_id
+                WHERE c.space_id=:space AND NOT (c.page_no = ANY(d.excluded_pages))
+                    AND c.indexed_version IS DISTINCT FROM :version LIMIT 1
+            """),
+                {"space": space_id, "version": UUID(settings["version"])},
+            )
+            return dict(
+                settings,
+                count=len(entries),
+                documents=entries,
+                qdrant=self.qdrant_url,
+                index_health="needs_reindex" if pending else "ready",
+            )
+
+    async def documents(
+        self, space_id: UUID, *, connection: AsyncConnection | None = None
+    ) -> list[SourceDocument]:
+        async with self.engine.connect() if connection is None else nullcontext(connection) as db:
             rows = await db.execute(
                 text("""
                 SELECT d.*, ARRAY(
@@ -512,6 +820,18 @@ class KnowledgeVault:
     async def delete_document(self, space_id: UUID, document_id: UUID):
         async with self.engine.begin() as db:
             await self._changing_materials(db, space_id)
+            settings = await self._settings(db, space_id)
+            if settings["active"]["backend"] == "qdrant":
+                version = UUID(settings["version"])
+                points = await db.scalars(
+                    text("""
+                    SELECT point_id FROM source_chunks WHERE space_id=:space AND document_id=:id
+                        AND indexed_version=:version
+                """),
+                    {"space": space_id, "id": document_id, "version": version},
+                )
+                if ids := points.all():
+                    await self._store(db, settings["active"]).remove(space_id, version, ids)
             removed = await db.execute(
                 text("""
                 DELETE FROM source_documents WHERE space_id = :space AND id = :id RETURNING id
@@ -524,6 +844,8 @@ class KnowledgeVault:
 
     async def delete_space(self, space_id: UUID):
         async with self.engine.begin() as db:
+            await self._changing_materials(db, space_id)
+            await self._purge_slots(db, space_id, None)
             removed = await db.execute(
                 text("DELETE FROM spaces WHERE id = :space RETURNING id"), {"space": space_id}
             )
@@ -536,7 +858,10 @@ class KnowledgeVault:
     @staticmethod
     async def _changing_materials(db, space_id):
         # Serialize source changes with review, dispatch and final generated-card writes.
-        await db.execute(text("SELECT id FROM spaces WHERE id = :id FOR UPDATE"), {"id": space_id})
+        if not await db.scalar(
+            text("SELECT id FROM spaces WHERE id = :id FOR UPDATE"), {"id": space_id}
+        ):
+            raise MissingMaterial("学习空间不存在")
         await db.execute(text("DELETE FROM tutor_requests WHERE space_id = :id"), {"id": space_id})
 
     @staticmethod

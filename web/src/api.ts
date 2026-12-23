@@ -10,6 +10,7 @@ export type Citation = {
   passage: string
 }
 export type TutorPreview = {
+  manifest: import('./retrieval').WorkspaceManifest
   token: string
   provider: string
   model: string

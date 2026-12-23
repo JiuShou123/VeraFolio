@@ -10,11 +10,12 @@ from .tutor import DeterministicFakeLLM, OpenAICompatibleLLM
 from .vault import OpenAICompatibleEmbedder
 
 
-async def serve(llm, embedder):
+async def serve(llm, embedder, qdrant):
     app = create_app(
         os.environ["OPENMIND_DATABASE_URL"],
         llm=llm,
         embedder=embedder,
+        qdrant=qdrant,
         access_token=os.getenv("ACCESS_TOKEN", ""),
         web_origin=os.getenv("OPENMIND_WEB_ORIGIN", ""),
     )
@@ -41,14 +42,17 @@ async def main():
         ):
             raise ValueError("模型地址需使用 HTTPS 或本机 HTTP，不得包含账号、密钥或查询参数")
         key = os.getenv(prefix + "_API_KEY")
+        headers = {"api-key": key} if adapter is None else {"Authorization": f"Bearer {key}"}
         client = await stack.enter_async_context(
             AsyncClient(
                 base_url=endpoint,
-                headers={"Authorization": f"Bearer {key}"} if key else {},
+                headers=headers if key else {},
                 timeout=45,
                 trust_env=False,
             )
         )
+        if adapter is None:
+            return client
         return adapter(client, os.environ[prefix + "_MODEL"])
 
     async with AsyncExitStack() as stack:
@@ -58,7 +62,11 @@ async def main():
             llm = DeterministicFakeLLM(fail_once=fake == "fail_once", delay=2.3)
         else:
             llm = await provider("OPENMIND_LLM", OpenAICompatibleLLM)
-        await serve(llm, await provider("OPENMIND_EMBEDDING", OpenAICompatibleEmbedder))
+        await serve(
+            llm,
+            await provider("OPENMIND_EMBEDDING", OpenAICompatibleEmbedder),
+            await provider("OPENMIND_QDRANT", None),
+        )
 
 
 # On Windows, psycopg needs a selector loop instead of the default proactor.

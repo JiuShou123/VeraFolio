@@ -1,0 +1,86 @@
+import { useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { EmbeddingApproval, request } from './api'
+import { useLanguage } from './language'
+import type { Fingerprint, Retrieval, Selection } from './retrieval'
+import { server } from './storage'
+
+export function RetrievalSettings({ space, data }: { space: string; data: Retrieval }) {
+  const { t } = useLanguage()
+  const path = '/' + space + '/retrieval'
+  const [backend, setBackend] = useState<string>()
+  const cache = useQueryClient()
+  const queryKey = ['retrieval', space]
+  const update = useMutation({
+    networkMode: 'always', gcTime: 0,
+    mutationFn: (change: HTMLFormElement | { embedding_consent?: EmbeddingApproval['preview'] }) => {
+      if (!(change instanceof HTMLFormElement)) return request<Retrieval>(path, 'POST', change)
+      const data = new FormData(change)
+      const selection: Selection = { provider: data.get('provider') as Selection['provider'], backend: data.get('backend') as Selection['backend'] }
+      if (!server && selection.backend === 'qdrant') {
+        selection.address = String(data.get('address'))
+        selection.secret = String(data.get('key'))
+        const key = change.elements.namedItem('key') as HTMLInputElement
+        key.value = ''
+      }
+      return request<Retrieval>(path, 'PUT', selection)
+    },
+    onSuccess: data => {
+      cache.setQueryData(queryKey, data)
+      void cache.invalidateQueries({ queryKey: ['middleware',space] })
+    },
+  })
+  const { active, target, count, index_health, external } = data
+  const fingerprint = (value: Fingerprint) =>
+    [value.backend === 'sqlite' ? 'LocalSqliteVec' : value.backend, value.model, value.dimension, value.endpoint, value.store_endpoint].filter(Boolean).join(' · ')
+  const pending = index_health === 'needs_reindex'
+  const preview = update.error instanceof EmbeddingApproval && update.error.preview
+  const heading = t('检索索引', 'Search index')
+  return (
+    <section aria-label={heading} className="wrap-anywhere">
+      <h3>{heading}</h3>
+      <p>{t('当前索引', 'Current index')} · {fingerprint(active)}</p>
+      <p>{t(`共 ${count} 份资料`, `${count} sources`)} <span className={'om-badge om-badge-' + (pending ? 'warn' : 'ok')}>
+        {pending ? t('需要重建索引', 'Rebuild needed') : t('索引就绪', 'Index ready')}
+      </span></p>
+      {pending && <p>{t('目标索引', 'Next index')} · {fingerprint(target)}</p>}
+      <form key={fingerprint(target)} onChange={() => update.reset()} onSubmit={event => {
+        event.preventDefault()
+        update.mutate(event.currentTarget)
+      }}>
+        <fieldset disabled={update.isPending}>
+          <div className="om-preferences">
+            <label>{t('向量数据库', 'Vector database')}
+              <select name="backend" value={backend ?? target.backend} onChange={event => setBackend(event.target.value)}>
+                {server ? <option value="pgvector">pgvector</option> : <option value="sqlite">LocalSqliteVec</option>}
+                <option value="qdrant" disabled={!!server && !data.qdrant}>Qdrant</option>
+              </select>
+            </label>
+            <label>{t('向量提供方', 'Embedding provider')}
+              <select name="provider" defaultValue={target.provider}>
+                <option value="local">{t('本地词项向量', 'Local lexical vectors')}</option>
+                <option value="openai" disabled={!external}>{external?.model ?? 'OpenAI-compatible'}</option>
+              </select>
+            </label>
+            {(backend ?? target.backend) === 'qdrant' && !server && <>
+              <label>{t('Qdrant 地址', 'Qdrant URL')}<input name="address" type="url" required defaultValue={target.store_endpoint}
+                onChange={event => { (event.target.form!.elements.namedItem('key') as HTMLInputElement).value = '' }} /></label>
+              <label>{t('Qdrant 密钥', 'Qdrant key')}<input name="key" type="password" autoComplete="new-password"
+                placeholder={t('同一地址可留空复用', 'Leave blank to reuse at same URL')} /></label>
+            </>}
+          </div>
+          {server && <p className="om-muted-note">{data.qdrant ?? t('可在服务器配置 Qdrant 地址。', 'Configure a Qdrant URL on the hub.')}</p>}
+          <button>{t('应用检索设置', 'Apply search settings')}</button>
+          {pending && !preview && <button type="button" className="primary" onClick={() => update.mutate({})}>{t('重建索引', 'Rebuild index')}</button>}
+        </fieldset>
+      </form>
+      {preview ? <div className="detail">
+        <p>{t('外发预览', 'Request preview')} · {preview.provider} · {preview.model}</p>
+        {preview.passages.map((text,i) => <blockquote key={i}>{text}</blockquote>)}
+        <button onClick={() => update.reset()}>{t('取消外发', 'Cancel')}</button>
+        <button className="primary" onClick={() => update.mutate({ embedding_consent: preview })}>{t('授权并重建', 'Approve and rebuild')}</button>
+      </div> : update.isError && <p role="alert">{t('操作失败，旧索引已保留。请检查服务地址和模型维度。', 'Update failed. Previous index retained. Check the endpoint and dimensions.')}</p>}
+      {update.isPending && <p>{t('正在更新索引…', 'Updating index…')}</p>}
+    </section>
+  )
+}
