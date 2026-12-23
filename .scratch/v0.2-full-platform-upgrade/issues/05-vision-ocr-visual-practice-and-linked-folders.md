@@ -4,9 +4,9 @@
 
 **Blocked by:** 04: Observable Multi-Format Ingestion, Embedded Figure Extraction & Single-File Recovery
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Importing `.png`/`.jpg`/`.webp` or scanned PDF pages runs local OCR fallback offline and offers multimodal Vision extraction only after displaying an **OutboundConsent** preview of the target provider and image payload (Seam 2 and Seam 4).
-- [ ] Recognized text and LaTeX formulas open in an editable confirmation preview before final indexing so OCR slips never silently pollute **Citation** passages.
-- [ ] **VisualPractice** cards bind to one or two verified **SourceDocument** figures (`SHA-256` hash checked), detect visible answer cues so cue-leaking pages count as guided reading rather than independent **MasteryEvidence**, and degrade cleanly to `ungraded` when source pixels change or lack verification (Seam 1 and Seam 2).
-- [ ] Linking a local folder or Obsidian directory in Windows desktop mode scans non-hidden supported documents, skips `.obsidian` / system dotfiles, and incrementally indexes only added or hash-changed files on manual or scheduled refresh without duplicating unchanged records (Seam 2).
+- [x] Importing `.png`/`.jpg`/`.webp` or scanned PDF pages runs local OCR fallback offline and offers multimodal Vision extraction only after displaying an **OutboundConsent** preview of the target provider and image payload (Seam 2 and Seam 4).
+- [x] Recognized text and LaTeX formulas open in an editable confirmation preview before final indexing so OCR slips never silently pollute **Citation** passages.
+- [x] **VisualPractice** cards bind to one or two verified **SourceDocument** figures (`SHA-256` hash checked), detect visible answer cues so cue-leaking pages count as guided reading rather than independent **MasteryEvidence**, and degrade cleanly to `ungraded` when source pixels change or lack verification (Seam 1 and Seam 2).
+- [x] Linking a local folder or Obsidian directory in Windows desktop mode scans non-hidden supported documents, skips `.obsidian` / system dotfiles, and incrementally indexes only added or hash-changed files on manual or scheduled refresh without duplicating unchanged records (Seam 2).

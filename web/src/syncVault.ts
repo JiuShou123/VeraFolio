@@ -2,6 +2,7 @@ import type { Workspace } from './localVault'
 import type { LocalVaultPort } from './sqlite'
 import { indexDocument, purgeSlots, purgeDocument } from './retrieval'
 import { revoke } from './providers'
+import { forgetFolder } from './folders'
 import { tables, start, tick, mergeSync, project, type SyncEnvelope } from './syncEngine'
 
 type Writes = Record<string, Record<string, string | null>>
@@ -58,7 +59,7 @@ async function write(db: LocalVaultPort, batch: Archive, hlc: Clock, edits: Edit
   await db.execute('INSERT INTO sync_commit VALUES(?)', [JSON.stringify({ ...batch, hlc, edits, purge, cursors })])
 }
 
-export async function digest(bytes: ArrayBuffer) {
+export async function digest(bytes: BufferSource) {
   const hash = await crypto.subtle.digest('SHA-256', bytes)
   return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('')
 }
@@ -235,7 +236,10 @@ export async function mergeArchive(db: LocalVaultPort, incoming: Archive, repair
     for (const table of tables) writes[table] = Object.fromEntries(space[table].map(row => [row.id,JSON.stringify(row)]))
     edits.push({id,subject:space.subject,chapter:space.chapter,session:JSON.stringify(space.session),writes,replace:true})
   }
-  for (const id of deleted) await purgeSlots(db,id,true)
+  for (const id of deleted) {
+    await purgeSlots(db,id,true)
+    await forgetFolder(id)
+  }
   const needed = new Set(changes.flatMap(e => e.blob_hashes))
   const additions = Object.fromEntries(Object.entries(blobs).filter(([key]) => needed.has(key)))
   await write(db,{events:changes,blobs:additions},hlc,edits,cursor ? [cursor] : [])

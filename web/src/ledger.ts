@@ -172,3 +172,18 @@ export function planSprint(estimates: Record<string, number>, summary: Summary,
   }
   return { covered, deferred, minutes, brief, page_keys: null, review_minutes: covered.length && left !== null && left >= 2 ? 2 : 0 }
 }
+
+type Caption = { page_text: string; figure_hashes: string[] }
+export type VisualCard = Caption & { answer: string }
+
+export function visualPractice(card: VisualCard, source: Caption, recognized: string | null) {
+  const hashes = source.figure_hashes
+  if (!card.answer.trim() || !source.page_text.includes(card.answer) || recognized === null ||
+    card.page_text !== source.page_text || !hashes.length || hashes.length > 2 ||
+    hashes.length !== card.figure_hashes.length || new Set(hashes).size !== hashes.length ||
+    hashes.some((hash, i) => !/^[a-f0-9]{64}$/.test(hash) || hash !== card.figure_hashes[i])) return 'ungraded'
+  const compact = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
+  const text = compact(recognized)
+  return /正确|答案|解析|解答|answer|solution|[✔✓☑√]/i.test(text + compact(source.page_text)) ||
+    text.includes(compact(card.answer)) ? 'guided' : 'independent'
+}

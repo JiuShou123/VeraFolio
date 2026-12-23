@@ -1010,6 +1010,8 @@ class KnowledgeVault:
             ).one_or_none()
         if row is None:
             raise MissingMaterial("找不到可用的插图")
+        if hashlib.sha256(row.data).hexdigest() != digest:
+            raise InvalidMaterial("插图校验失败，请重新导入。")
         return f"data:{row.mime};base64,{base64.b64encode(row.data).decode()}"
 
     async def ingest(

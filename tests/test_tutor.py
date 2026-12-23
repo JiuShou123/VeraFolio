@@ -993,7 +993,7 @@ async def test_middleware_probes_before_switching_and_binds_model_and_language_t
             "reading": "ready",
             "vector": "local_fallback",
             "tutor": "ready",
-            "vision": "blocked",
+            "vision": "local_fallback",
             "sandbox": "ready",
             "sync": "blocked",
         }

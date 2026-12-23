@@ -30,6 +30,7 @@ import {
   storageUnavailable,
   webOrigin,
 } from './storage'
+import { VisualPractice } from './VisualPractice'
 import { Materials, QuestionEntry, Remove } from './Materials'
 import { CitedPage, Figures, locator, Reading, SourceReview } from './Reading'
 import { Selectable } from './Selection'
@@ -262,7 +263,7 @@ function Chapter({
     practice_one_by_one: t('逐题练', 'Practice'),
   }
   const [sourceRefresh, setSourceRefresh] = useState<'pending' | 'history' | 'materials'>()
-  const [review, setReview] = useState<{ path: string; quiz: boolean }>()
+  const [review, setReview] = useState<{ path: string; quiz: boolean | 'visual' }>()
   const [showSummary, setShowSummary] = useState(false)
   async function refreshWorkspace(change: 'history' | 'materials', document?: string, excluded?: number[]) {
     // A failed refetch keeps React Query's previous data, including withdrawn passages.
@@ -443,7 +444,7 @@ function Chapter({
 
   const source = useQuery({
     queryKey: ['unit', review?.path], queryFn: () => request<Citation>(review!.path),
-    enabled: !!review && showSources && !space.quiz_pending, gcTime: 0,
+    enabled: !!review && review.quiz !== 'visual' && showSources && !space.quiz_pending, gcTime: 0,
   })
   const citation = review && !review.quiz && showSources && !source.error ? source.data :
     showReading || (space.material_space && space.sprint && !space.practice) ? card?.citation : null
@@ -702,6 +703,7 @@ function Chapter({
           />
         )}
         {sourceRefresh && !space.practice ? null : review && showSources ? (
+          review.quiz === 'visual' ? <VisualPractice key={review.path} space={space.id} path={review.path} close={() => setReview(undefined)} /> :
           <SourceReview key={review.path + review.quiz} source={source} quiz={review.quiz} close={() => setReview(undefined)} />
         ) : result ? (
           <ResultsReview space={space} result={result} pending={isPending} study={mutate} />
@@ -1150,7 +1152,7 @@ function Chapter({
               <Materials workbench={space} open={(doc, page, quiz) => {
                 const index = cards.findIndex(card => card.citation?.document_id === doc && card.citation.page === page)
                 setMobilePane('center')
-                if (index < 0 || (quiz && (space.reading_only || server))) {
+                if (quiz === 'visual' || index < 0 || (quiz && (space.reading_only || server))) {
                   setReview({ path: `/${space.id}/documents/${doc}/pages/${page}`, quiz })
                 } else if (quiz) mutate({ quiz_document: doc })
                 else mutate({ position: index })

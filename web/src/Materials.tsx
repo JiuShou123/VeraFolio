@@ -1,3 +1,7 @@
+import { ScanPreview } from './ScanPreview'
+import { LinkedFolder } from './LinkedFolder'
+import { windowsDesktop, readLinkedFile, type FolderLink } from './folders'
+import { server } from './storage'
 import { useLanguage } from './language'
 import { Figures, locator } from './Reading'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -7,7 +11,7 @@ import { flushSync } from 'react-dom'
 import { EmbeddingApproval, importDocument, request, stages, type IngestionStage, type Citation, type Workbench, type SourceDocument } from './api'
 
 type Transfer = {
-  file: File
+  file: File | FolderLink
   stage: IngestionStage | 'waiting' | 'failed'
   attempt: number
   reason?: string
@@ -164,7 +168,7 @@ export function QuestionEntry({ space, citation, topics }: {
 }
 
 export function Materials({ workbench, refresh, open }: {
-  open: (doc: string, page: number, quiz: boolean) => void
+  open: (doc: string, page: number, quiz: boolean | 'visual') => void
   workbench: Workbench
   refresh: (document?: string, excluded?: number[]) => Promise<void>
 }) {
@@ -195,11 +199,11 @@ export function Materials({ workbench, refresh, open }: {
     hits: (Citation & { document_id: string })[]
   }>()
 
-  function discard(file: File) {
+  function discard(file: Transfer['file']) {
     setQueue(items => items.filter(item => item.file !== file))
   }
 
-  async function upload(files: File[], embedding_consent?: EmbeddingApproval['preview']) {
+  async function upload(files: Transfer['file'][], embedding_consent?: EmbeddingApproval['preview']) {
     setSaving(true)
     setMessage(undefined)
     setFailure('')
@@ -216,7 +220,10 @@ export function Materials({ workbench, refresh, open }: {
       await progress('reading')
       let doc: SourceDocument
       try {
-        doc = await importDocument(space, file, progress, index === 0 ? embedding_consent : undefined)
+        const consent = index === 0 ? embedding_consent : undefined
+        doc = file instanceof File ? await importDocument(space, file, progress, consent)
+          : await request(path + '/stream', 'POST', { file: await readLinkedFile(space, file), stage: progress,
+            embedding_consent: consent, link: file })
       } catch (error) {
         if (error instanceof EmbeddingApproval) {
           update('waiting')
@@ -239,9 +246,9 @@ export function Materials({ workbench, refresh, open }: {
     setSaving(false)
   }
 
-  function enqueue(files: FileList) {
+  function enqueue(files: FileList | FolderLink[]) {
     if (saving || searching || approval || !files.length) return
-    const batch = Array.from(files)
+    const batch = [...files]
     setQueue(items => [...items, ...batch.map(file => ({ file, stage: 'waiting' as const, attempt: 0 }))])
     void upload(batch)
   }
@@ -336,9 +343,13 @@ export function Materials({ workbench, refresh, open }: {
             {t('或拖放到这里', 'Or drop files here')} · PDF, DOCX, PPTX, XLSX, MD, EPUB, XMind, MM, OPML, PNG, JPG, WebP
           </p>
         </div>
-        {queue.map(({ file, stage, attempt, reason }) => (
-          <div className="source" key={file.name + file.lastModified + file.size} data-stage={stage}>
-            <strong>{file.name}</strong>
+        {windowsDesktop && !server && !quizPending && documents.data &&
+          <LinkedFolder space={space} documents={documents.data} enqueue={enqueue} refresh={refresh} />}
+        {queue.map(({ file, stage, attempt, reason }) => {
+          const name = file instanceof File ? file.name : file.path
+          return (
+          <div className="source" key={file instanceof File ? name + file.lastModified + file.size : file.id} data-stage={stage}>
+            <strong>{name}</strong>
             {stage === 'failed' ? <>
               <p role="alert">{t(`第 ${attempt} 次导入失败`, `Import failed (attempt ${attempt})`)} · {reason}</p>
               <p>{t('可重试此文件，或移除后选择修复的副本。', 'Retry this file, or remove it and choose a repaired copy.')}</p>
@@ -349,10 +360,10 @@ export function Materials({ workbench, refresh, open }: {
             </> : <>
               <span role="status">{labels[stage]}</span>
               <progress className="w-full" max={stages.length + 1} value={stage === 'waiting' ? 0 : stages.indexOf(stage) + 1}
-                aria-label={file.name + ' · ' + labels[stage]} />
+                aria-label={name + ' · ' + labels[stage]} />
             </>}
           </div>
-        ))}
+        )})}
         {pasting && (
           <form
             onSubmit={(event) => {
@@ -398,6 +409,8 @@ export function Materials({ workbench, refresh, open }: {
               {page && !quizPending && <div className="grid grid-cols-2 gap-1">
                 <button onClick={() => open(doc.id, page, false)}>{t('进入精读', 'Read')}</button>
                 <button onClick={() => open(doc.id, page, true)}>{t('直接测验', 'Start quiz')}</button>
+                {!!doc.figure_hashes[page - 1].length && <button className="col-span-2"
+                  onClick={() => open(doc.id, page, 'visual')}>{t('识图练习', 'Visual practice')}</button>}
               </div>}
               {doc.scan_pages.length ? (
                 <p className="scan">{t(`第 ${doc.scan_pages.join('、')} 页未解析，请展开资料补录扫描页文字。`, `Expand this source to enter text for scanned pages ${doc.scan_pages.join(', ')}.`)}</p>
@@ -409,25 +422,8 @@ export function Materials({ workbench, refresh, open }: {
                 : t('已排除 ', 'Excluded ') + doc.excluded_pages.map(label).join(', ')}</p>}
               {editing === doc.id && !quizPending &&
                 doc.scan_pages.filter(n => !doc.excluded_pages.includes(n)).map((page) => (
-                  <form
-                    key={page}
-                    onSubmit={(event) => {
-                      event.preventDefault()
-                      save(
-                        '/' + doc.id + '/pages/' + page,
-                        'PUT',
-                        Object.fromEntries(new FormData(event.currentTarget)),
-                      )
-                    }}
-                  >
-                    <label>
-                      <Figures citation={{ document: doc.name, document_id: doc.id, page, label: label(page),
-                        figure_hashes: doc.figure_hashes[page - 1] }} />
-                      {paginated ? t(`补录第 ${page} 页`, `Enter text for page ${page}`) : t('补录 ', 'Enter text for ') + label(page)}
-                      <textarea name="text" required rows={3} />
-                    </label>
-                    <button>{t('保存补录', 'Save text')}</button>
-                  </form>
+                  <ScanPreview key={page + ':' + doc.figure_hashes[page - 1].join(',')}
+                    doc={doc} page={page} space={space} save={save} />
                 ))}
               {editing === doc.id && (
                 <form
