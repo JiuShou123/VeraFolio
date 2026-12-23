@@ -140,6 +140,61 @@ export function replay(history: Attempt[], batch: string, {
   }
 }
 
+type BriefSource = { topic: string; id: string }
+export type BriefInput = {
+  enabled: boolean
+  mastery: Summary['mastery']
+  attempts: (BriefSource & { correct: boolean | null })[]
+  due: BriefSource[]
+  drift: BriefSource[]
+  related: [string, string][]
+  practice: { topic: string; session: string; seconds: number } | null
+}
+export type ProactiveBrief = {
+  kind: 'opening' | 'repeat' | 'stall' | 'synthesis'
+  reasons: {
+    reason: 'needs_remediation' | 'needs_verification' | 'due' | 'drift' | 'repeat' | 'stall' | 'mastered'
+    topic: string
+    ids: string[]
+  }[]
+}
+
+export function proactiveBrief({
+  enabled, mastery, attempts, due, drift, related, practice,
+}: BriefInput): ProactiveBrief | null {
+  if (!enabled) return null
+  if (practice) {
+    const { topic } = practice
+    const recent = attempts.filter(a => a.topic === topic).slice(-2)
+    if (recent.length === 2 && recent.every(a => a.correct === false))
+      return { kind: 'repeat', reasons: [{ reason: 'repeat', topic, ids: recent.map(a => a.id) }] }
+    if (practice.seconds >= 180)
+      return { kind: 'stall', reasons: [{ reason: 'stall', topic, ids: [practice.session] }] }
+    return null
+  }
+  const pair = related.find(([a, b]) => a !== b &&
+    mastery[a] === 'provisionally_mastered' && mastery[b] === 'provisionally_mastered')
+  if (pair) return {
+    kind: 'synthesis',
+    reasons: pair.map(topic => ({
+      reason: 'mastered', topic,
+      ids: attempts.filter(a => a.topic === topic && a.correct).slice(-2).map(a => a.id),
+    })),
+  }
+  const latest = new Map(attempts.map(a => [a.topic, a.id]))
+  const reasons: ProactiveBrief['reasons'] = []
+  for (const topic of Object.keys(mastery).sort()) {
+    const reason = mastery[topic]
+    if (reason === 'needs_remediation' || reason === 'needs_verification') {
+      const id = latest.get(topic)
+      reasons.push({ reason, topic, ids: id === undefined ? [] : [id] })
+    }
+  }
+  for (const { topic, id } of due) reasons.push({ reason: 'due', topic, ids: [id] })
+  for (const { topic, id } of drift) reasons.push({ reason: 'drift', topic, ids: [id] })
+  return reasons.length ? { kind: 'opening', reasons } : null
+}
+
 const reasons: Record<string, string> = {
   needs_remediation: '答错或不会，先核对关键一步', needs_verification: '待独立验证，换一道新题',
   unverified: '尚未验证', verified_once: '已独立通过一次',

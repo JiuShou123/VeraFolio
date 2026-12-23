@@ -222,6 +222,49 @@ def replay(
     return Replay(dict(counts), mastery, queue, rate, evidence, skipped, mistakes)
 
 
+def proactive_brief(
+    *,
+    enabled: bool,
+    mastery: Mapping[str, str],
+    attempts: Sequence[dict],
+    due: Sequence[dict],
+    drift: Sequence[dict],
+    related: Sequence[tuple[str, str]],
+    practice: dict | None,
+) -> dict | None:
+    if not enabled:
+        return None
+    if practice is not None:
+        topic = practice["topic"]
+        recent = [a for a in attempts if a["topic"] == topic][-2:]
+        if len(recent) == 2 and all(a["correct"] is False for a in recent):
+            ids = [a["id"] for a in recent]
+            return {"kind": "repeat", "reasons": [{"reason": "repeat", "topic": topic, "ids": ids}]}
+        if practice["seconds"] >= 180:
+            stall = {"reason": "stall", "topic": topic, "ids": [practice["session"]]}
+            return {"kind": "stall", "reasons": [stall]}
+        return None
+    for pair in related:
+        if pair[0] != pair[1] and all(mastery.get(t) == "provisionally_mastered" for t in pair):
+            reasons = []
+            for topic in pair:
+                ids = [a["id"] for a in attempts if a["topic"] == topic and a["correct"]][-2:]
+                reasons.append({"reason": "mastered", "topic": topic, "ids": ids})
+            return {"kind": "synthesis", "reasons": reasons}
+    latest = {a["topic"]: a["id"] for a in attempts}
+    reasons = []
+    # Match JavaScript's UTF-16 ordering, including non-BMP topic names.
+    for topic in sorted(mastery, key=lambda t: t.encode("utf-16-be")):
+        reason = mastery[topic]
+        if reason in ("needs_remediation", "needs_verification"):
+            ids = [latest[topic]] if topic in latest else []
+            reasons.append({"reason": reason, "topic": topic, "ids": ids})
+    for reason, sources in (("due", due), ("drift", drift)):
+        for source in sources:
+            reasons.append({"reason": reason, "topic": source["topic"], "ids": [source["id"]]})
+    return {"kind": "opening", "reasons": reasons} if reasons else None
+
+
 @dataclass(frozen=True)
 class SprintItem:
     topic: str
