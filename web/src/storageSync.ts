@@ -7,7 +7,7 @@ import { setSyncState } from './syncStatus'
 
 type Target = {endpoint:string} & ({kind:'WebDAV'}|{kind:'S3';region:string})
 type Access = Target & {account:string; secret:string}
-type Saved = Target & {credential:Credential}
+type Saved = Target & {credential:Credential;revision:string}
 
 const directories = ['segments/', 'blobs/', 'checkpoints/']
 const utf8 = new TextEncoder()
@@ -130,16 +130,17 @@ export async function configure(input:Access|null) {
   } finally {
     await send('DELETE',path)
   }
-  const credential = await seal(JSON.stringify(target),JSON.stringify([account,secret]))
-  await transaction('settings','readwrite',s => s.put({...target,credential},'sync'))
+  const settings = {...target,revision:nonce}
+  const credential = await seal(JSON.stringify(settings),JSON.stringify([account,secret]))
+  await transaction('settings','readwrite',s => s.put({...settings,credential},'sync'))
   setSyncState('pending')
 }
 
 type Checkpoint = Map<string,string[]>
 
-export const webDavS3Sync: SyncTransportPort<void> = async (db, _, repair) => {
+export const webDavS3Sync: SyncTransportPort<string> = async (db, revision, repair) => {
   const target = await readTarget()
-  if (!target) throw new Error('Missing sync endpoint')
+  if (!target || target.revision !== revision) throw new Error('Sync endpoint changed')
   const {credential,...settings} = target
   const [account,secret] = JSON.parse(await unseal(JSON.stringify(settings),credential))
   const {send,list} = store({...settings,account,secret})

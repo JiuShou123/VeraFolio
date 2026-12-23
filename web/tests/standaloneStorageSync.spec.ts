@@ -157,6 +157,29 @@ async function sync(page:Page) {
   await expect(page.getByRole('banner')).toContainText('已同步')
 }
 
+test('sync requires the endpoint shown when the student clicked, even after another tab changes settings', async ({page,context}) => {
+  const first = await service()
+  const second = await service()
+  try {
+    await page.goto('/')
+    await setup(page,first.endpoint,'WebDAV')
+    const tab = await context.newPage()
+    await tab.goto(page.url())
+    const panel = await drawer(tab)
+    await panel.getByLabel('存储地址').fill(second.endpoint)
+    await panel.getByLabel('WebDAV 用户名').fill(account)
+    await panel.getByLabel('应用密码').fill(secret)
+    await panel.getByRole('button',{name:'检查读写并保存'}).click()
+    await expect(panel).toContainText(second.endpoint.slice(0,-1))
+    await expect(page.getByRole('region',{name:'个人设置'})).toContainText(first.endpoint.slice(0,-1))
+    await page.getByRole('button',{name:'立即同步'}).click()
+    await expect(page.getByRole('banner')).toContainText('同步失败',{timeout:3000})
+    expect(second.objects.size).toBe(0)
+    await tab.getByRole('button',{name:'移除本机同步配置'}).click()
+    await expect(page.getByRole('banner')).toContainText('本地独立')
+  } finally {first.close();second.close()}
+})
+
 for (const kind of ['WebDAV','S3'] as const)
 test(kind+' peers converge after concurrent offline attempts, retry bad blobs, and transfer only deltas', async ({page,browser}) => {
   test.setTimeout(60000)

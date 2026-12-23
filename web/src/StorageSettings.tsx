@@ -18,7 +18,7 @@ export function StorageSettings() {
     mutationFn:async (action:'save'|'remove'|'sync') => {
       if (action === 'sync') {
         const {localRequest} = await import('./localVault')
-        await localRequest('/sync','POST')
+        await localRequest('/sync','POST',{revision:saved.data!.revision})
         const selected = new URL(location.href).searchParams.get('space')
         if (selected && !(await localRequest<Space[]>('','GET')).some(s => s.id === selected)) location.replace('/')
         else location.reload()
@@ -30,8 +30,12 @@ export function StorageSettings() {
         endpoint:String(fields.get('endpoint')).trim(),
         account:String(fields.get('account')).trim(), secret:String(fields.get('secret'))})
     },
-    onError:(_,action) => {
-      if (action === 'sync') setSyncState('failed')
+    onError:async (_,action) => {
+      if (action === 'sync') {
+        const current = await saved.refetch()
+        setSyncState(current.data ? 'failed' : null)
+        await client.invalidateQueries({queryKey:['middleware']})
+      }
     },
     onSuccess:async () => {
       form.current?.reset()
@@ -81,7 +85,7 @@ export function StorageSettings() {
       {saved.data && <button type="button" onClick={() => operation.mutate('remove')}>
         {t('移除本机同步配置','Forget on this device')}</button>}
       {operation.isError && <p role="alert">{operation.variables === 'sync'
-        ? t('同步未完成。请检查文件完整性、网络和访问权限后重试。','Check file integrity, network and access before retrying.')
+        ? t('同步未完成。请核对当前地址、文件完整性、网络和权限后重试。','Check the current URL, file integrity, network and access before retrying.')
         : t('读写检查失败。请核对地址、凭据、网络和 CORS 后重试。',
         'Access check failed. Check URL, credentials, network and CORS, then retry.')}</p>}
     </fieldset>
