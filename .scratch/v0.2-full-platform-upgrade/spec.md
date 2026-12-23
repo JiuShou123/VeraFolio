@@ -80,7 +80,21 @@ OpenMind `v0.2.0` delivers the complete upgrade across seven integrated deep-mod
 - **Seam 4 (`TutorWorkflow` & `SyncHub`)**: Middleware probe-before-save & **ReadinessMatrix**, FastAPI + mock WebDAV/S3 delta sync & `.openmind.zip` credential-stripping round-trip, **OutboundConsent** gates (LLM, Vision OCR, **Scratchpad** diagnosis), **StudySummary** drift detection, binary `.apkg` SQLite/ZIP validity, `SKILL.md` routing, and `T01` to `T08` golden eval.
 - **Seam 5 (`WorkbenchUI` Playwright at `1440x900` & `360x800`)**: Zero-server standalone study loop, two-context sync convergence, corner Settings/Readiness drawer, dual-axis i18n (`zh-CN`/`en-US`), upload stage progress bar, synthetic `PointerEvent` (`pointerType: 'pen'`) on **InkLayer** & **Scratchpad**, **MicroTutorThread**, **InteractiveWidget** & **ExecutionTraceDiagram** steppers, **11408** / **Guokao** pack activation, and dismissible **ProactiveBrief**.
 
+## Workbench, review, model reliability and sources (issues 18 to 21)
+
+After #17, implement these four independent slices in separate worktrees. All four block release #15. The linked acceptance criteria form part of this spec.
+
+- [18. Reading and tutoring](issues/18-reading-and-tutoring.md) adapts the workbench to each pane and gives learners control of conversations, reading, memory evidence and proposed revisions.
+- [19. Mistake review and planning](issues/19-mistake-review-and-planning.md) keeps a persistent mistake book, schedules spaced reviews and exports reviews and tasks to calendars.
+- [20. Model reliability and usage](issues/20-model-reliability-and-usage.md) handles provider failures, incomplete responses, tool validation, context budgets and private usage accounting.
+- [21. Retrieval, sources and diagnostics](issues/21-retrieval-sources-and-diagnostics.md) adds textbook retrieval, cited media study, linked sources, research discovery and a command line.
+
+Use `D:/Projects/DeepTutor` only as a read-only reference for architecture and interactions. Adapt the relevant behavior to VeraFolio's existing modules. Keep a single workbench and the subject-independent core. Preserve zero-server **LocalVault** operation on Web, Windows and Android, HLC-ordered **SyncEnvelope** convergence and deterministic **LearningLedger** replay. Enforce **Space** isolation, **ExcludedPage** filters, verifiable **Citation** links and **OutboundConsent** for each external destination. Study data and credentials stay out of logs and screenshots.
+
+Apply Ponytail in full mode and `academic-humanizer` for prose. Use red-green TDD at the five existing seams only. Verify the running bilingual workbench with synthetic data at 1440x900 and 360x800. Capture and inspect actual screenshots, fix defects and recapture affected views. Keep controls accessible with a keyboard and touch, preserve in-flow study actions and respect the mobile safe area. Record tests and visual evidence for each ticket.
+
 ## Out of Scope
 
 - Multi-channel IM chatbot integrations (WeChat/Telegram/Slack bots), parental/guardian account hierarchies, and long-form video streaming players.
+- DeepTutor's 18-platform IM and Partner group chat, RBAC and parental controls, OAuth and SSH tunnels, Classic/Modern dual shells, Electron with bundled Python, and Manim. Imported media in #21 serves timed transcript study.
 - Silent automatic grading of subjective essays (`SL` Shenlun or Politics subjective items provide structured point-by-point rubric critiques and self-confirmed rubric checklists rather than silently minting objective **MasteryEvidence**).
