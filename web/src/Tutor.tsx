@@ -2,7 +2,8 @@ import { useLanguage } from './language'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useContext, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { createPortal } from 'react-dom'
-import { request, tutorStream, type TutorPreview, type Workbench } from './api'
+import { request, tutorStream, type Citation, type TutorPreview, type Workbench } from './api'
+import { Selectable } from './Selection'
 import { Widget } from './Widget'
 import { Figures, locator, Reading } from './Reading'
 import { useDocuments } from './Materials'
@@ -287,17 +288,25 @@ function TutorSession({ space, prefill, doubt, topic, draft, setDraft }: TutorPr
   )
 }
 
-export function WidgetText({ text, space, onPrompt }: {
+export function WidgetText({ text, space, onPrompt, citation, offset, field }: {
   text: string; space: Workbench; onPrompt?: (text: string) => void
+  citation?: Citation; offset?: number; field?: 'source' | 'body'
 }) {
   const { t } = useLanguage()
   const [question, setQuestion] = useState<{ context: string; draft: string }>()
   const draft = question?.context === text ? question.draft : undefined
   const maxWidgets = 8
-  const blocks = text.split(/^```openmind-(\w+)[ \t]*\r?\n([\s\S]*?)^```[ \t]*\r?$/gm)
+  const fence = /^```openmind-(\w+)[ \t]*\r?\n([\s\S]*?)^```[ \t]*\r?$/gm
+  const blocks = text.split(fence)
+  const starts = [0, ...Array.from(text.matchAll(fence), match => match.index + match[0].length)]
   return <>
     {blocks.map((part, index) => {
-      if (index % 3 === 0 && part.trim()) return <p key={index} className="whitespace-pre-wrap">{part}</p>
+      if (index % 3 === 0 && part.trim()) {
+        const prose = <p key={index} className="whitespace-pre-wrap">{part}</p>
+        if (!citation) return prose
+        const start = (offset ?? 0) + Array.from(text.slice(0, starts[index / 3])).length
+        return <Selectable key={index} citation={citation} field={field} offset={start}>{prose}</Selectable>
+      }
       if (index % 3 !== 1) return null
       const ordinal = (index - 1) / 3
       if (ordinal > maxWidgets) return null
