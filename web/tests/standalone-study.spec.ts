@@ -193,3 +193,41 @@ test('LocalVault gates summary and quote records by scope, source fingerprint, s
   })
   expect(result).toEqual({ snapshot: [true, true, true], stale: true, active: 0, quiz: true, quote: true })
 })
+
+test('synced demo formulas retain their threads and flashcards as imported pages change', async ({ page, browser }) => {
+  await page.goto('/')
+  const path = '/src/localVault.ts'
+  const seed = await page.evaluate(async path => {
+    const { localRequest: run } = await import(path)
+    const [{ id }] = await run('', 'GET')
+    const url = '/' + id + '/study'
+    const { id: doc } = await run('/' + id + '/documents', 'POST', { name: 'Notes', text: 'Formula x=1.' })
+    const { outline } = await run(url, 'GET')
+    await run(url, 'PUT', { outline })
+    const { fingerprint } = outline.find((o: { document_id: string; unit_index: number }) =>
+      o.document_id === id && o.unit_index === 2)
+    const anchor = { document_id: id, unit_index: 2, fingerprint, field: 'formula', start: 0, quote: 'rear' }
+    await run(url + '/selection', 'POST', { anchor, query: '指向哪里？', flashcard: true })
+    return { url, doc, anchor, archive: await run('/sync', 'GET') }
+  }, path)
+  const peer = await browser.newPage()
+  await peer.goto(page.url())
+  const result = await peer.evaluate(async ({ path, seed: { url, doc, anchor, archive } }) => {
+    const { localRequest: run } = await import(path)
+    await run('/sync', 'PUT', archive)
+    const { turns, saved } = await run(url + '/selection', 'POST', { anchor })
+    const unit = archive.events.find((e: { entity_kind: string }) => e.entity_kind === 'units')
+    const update = { ...unit, event_id: crypto.randomUUID(), hlc: [Date.now() + 1, 0],
+      payload: { ...unit.payload, text: 'Formula x=2.' } }
+    await run('/sync', 'PUT', { events: [update], blobs: {} })
+    const section = (s: { document_id: string }) => s.document_id === doc
+    const stale = (await run(url, 'GET')).sections.find(section)
+    const refreshed = (await run(url, 'PATCH', { id: stale.id })).sections.find(section)
+    return { saved, queries: turns.map((t: { query: string }) => t.query), stale, refreshed }
+  }, { path, seed })
+  await peer.close()
+  expect(result.saved).toBe(true)
+  expect(result.queries).toEqual(['指向哪里？'])
+  expect(result.stale).toMatchObject({ stale: true, citation: null, blocks: [] })
+  expect(result.refreshed.blocks[0].text).toBe('Formula x=2.')
+})
