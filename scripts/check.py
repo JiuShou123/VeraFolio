@@ -20,7 +20,7 @@ def main():
     )
     args = parser.parse_args()
     os.chdir(Path(__file__).resolve().parents[1])
-    subprocess.run(["docker", "build", "-t", "openmind-verifier:1", "verifier"], check=True)
+    subprocess.run(["docker", "build", "-t", "openmind-verifier:2", "verifier"], check=True)
     os.environ["OPENMIND_TEST_DOCKER"] = "1"
     password = secrets.token_hex(16)
     container = subprocess.check_output(

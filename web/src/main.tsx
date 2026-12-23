@@ -1,3 +1,4 @@
+import { ExecutionTraceDiagram } from './ExecutionTraceDiagram'
 import { InkLayer } from './Ink'
 import { onlineManager, QueryClient, QueryClientProvider, useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
 import { createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
@@ -534,6 +535,7 @@ function Chapter({
             {rightTab === 'evidence' && diagram && (
               <Queue key={space.conflict?.active} {...diagram} />
             )}
+            <ExecutionTraceDiagram key={space.id} space={space.id} />
             {!citation && !diagram && (
               <div className="om-panel-card">
                 <span className="om-section-title">{t('原文证据', 'Citation')}</span>

@@ -52,7 +52,7 @@ test('local readiness and model assignment only change after successful probes',
   const matrix = page.getByRole('list', { name: '能力就绪矩阵' })
   await expect(matrix.getByRole('listitem')).toHaveText([
     /阅读与解析.*就绪/, /向量检索.*本地替代/, /AI 辅导.*未就绪/,
-    /图像提取.*本地替代/, /沙箱核验.*未就绪/, /跨设备同步.*未就绪/,
+    /图像提取.*本地替代/, /沙箱核验.*未就绪/, /C\/C\+\+ 编译.*未就绪.*Docker/, /跨设备同步.*未就绪/,
   ])
   const panel = page.getByRole('region', { name: '个人设置' })
   await panel.getByText('中间件', { exact: true }).click()

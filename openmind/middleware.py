@@ -9,6 +9,7 @@ from sqlalchemy import Column, ForeignKey, Table, Text, Uuid, select
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
 from .quiz import metadata
+from .sandbox import TraceFrame, VerificationSandbox
 from .vault import OpenAICompatibleEmbedder, OutboundConsent
 
 assignments = Table(
@@ -25,6 +26,12 @@ ModelName = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^\S+$")
 class Retrieval(BaseModel, extra="forbid"):
     backend: Literal["pgvector", "qdrant"]
     provider: Literal["openai", "local"]
+
+
+class TraceRequest(BaseModel, extra="forbid", strict=True):
+    language: Literal["c", "cpp", "python"]
+    source: str = Field(min_length=1, max_length=8192)
+    inputs: list[Annotated[int, Field(ge=-(2**31), lt=2**31)]] = Field(max_length=64)
 
 
 class Rebuild(BaseModel, extra="forbid"):
@@ -80,12 +87,30 @@ async def probe(client, models):
         raise HTTPException(502, "模型探测失败，请检查服务和模型名称。") from None
 
 
-def register_middleware(app, vault, spaces, llm, verify_variant):
+def register_middleware(app, vault, spaces, llm, verify_variant, sandbox: VerificationSandbox):
     path = "/api/spaces/{space_id}/middleware"
+    trace_lock = asyncio.Lock()
 
     async def require_space(db, space_id):
         if not await db.scalar(select(spaces.c.id).where(spaces.c.id == space_id)):
             raise HTTPException(404, "学习空间不存在。")
+
+    @app.post("/api/spaces/{space_id}/trace")
+    async def trace(space_id: UUID, body: TraceRequest, response: Response) -> list[TraceFrame]:
+        async with vault.engine.connect() as db:
+            await require_space(db, space_id)
+        response.headers["Cache-Control"] = "no-store"
+        if trace_lock.locked():
+            raise HTTPException(429, "沙箱正在运行，请稍后重试。")
+        async with trace_lock:
+            try:
+                return await asyncio.to_thread(sandbox.trace, body.language, body.source, body.inputs)
+            except TimeoutError:
+                raise HTTPException(408, "执行超时。") from None
+            except OSError:
+                raise HTTPException(503, "需要连接安装了 Docker 核验镜像的服务器。") from None
+            except ValueError:
+                raise HTTPException(422, "请检查代码、输入和资源限制。") from None
 
     @app.get(path)
     async def settings(space_id: UUID, response: Response):
@@ -97,7 +122,15 @@ def register_middleware(app, vault, spaces, llm, verify_variant):
             remote = (
                 index["active"]["provider"] == "openai" or index["active"]["backend"] == "qdrant"
             )
-        sandbox = await asyncio.to_thread(verify_variant, "print(1 + 1)", "2")
+        verified = await asyncio.to_thread(verify_variant, "print(1 + 1)", "2")
+        native = "blocked"
+        if verified == "rule_verified":
+            async with trace_lock:
+                try:
+                    await asyncio.to_thread(sandbox.trace, "cpp", "int main(){\n return 0;\n}", [])
+                    native = "ready"
+                except (OSError, ValueError):
+                    native = "blocked"
         return {
             "provider": llm.provider if llm else None,
             "models": models,
@@ -109,7 +142,8 @@ def register_middleware(app, vault, spaces, llm, verify_variant):
                 else "local_fallback",
                 "tutor": "ready" if llm else "blocked",
                 "vision": "local_fallback",
-                "sandbox": "ready" if sandbox == "rule_verified" else "blocked",
+                "sandbox": "ready" if verified == "rule_verified" else "blocked",
+                "native": native,
                 "sync": "blocked",
             },
         }

@@ -21,6 +21,7 @@ function ReadinessMatrix({ readiness }: Pick<Middleware, 'readiness'>) {
       t('在中间件中检查并保存模型。', 'Check and save models under Middleware.')],
     vision: [t('图像提取', 'Vision extraction'), t('本机识别中英文。外发前请选用支持图像的主模型。', 'Local Chinese and English OCR. Choose a vision-capable main model for external extraction.')],
     sandbox: [t('沙箱核验', 'Sandbox verification'), t('连接已安装核验镜像的服务器。', 'Connect a hub with the verifier image.')],
+    native: [t('C/C++ 编译', 'C/C++ compilation'), t('请连接装有 Docker 核验镜像的 FastAPI 服务器。离线可运行 Python 子集。', 'Connect a FastAPI hub with the Docker verifier. A Python subset runs offline.')],
     sync: [t('跨设备同步', 'Cross-device sync'), t('在同步中配置通道。', 'Configure an endpoint in Sync.')],
   }
   const heading = t('能力就绪矩阵', 'Capability readiness')

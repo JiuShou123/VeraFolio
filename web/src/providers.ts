@@ -6,7 +6,7 @@ import { server, storageUnavailable, transaction } from './storage'
 import { syncReady } from './syncStatus'
 
 export type Models = { main: string; task: string; embedding: string | null }
-type Capability = 'reading' | 'vector' | 'tutor' | 'vision' | 'sandbox' | 'sync'
+type Capability = 'reading' | 'vector' | 'tutor' | 'vision' | 'sandbox' | 'native' | 'sync'
 export type Middleware = {
   provider: string | null
   models: Models | null
@@ -30,7 +30,7 @@ export function localSettings(): Middleware {
     editable: !storageUnavailable,
     readiness: {
       reading: 'ready', vector: 'local_fallback', tutor: saved ? 'ready' : 'blocked',
-      vision: 'local_fallback', sandbox: 'blocked', sync: syncReady() ? 'ready' : 'blocked',
+      vision: 'local_fallback', sandbox: 'blocked', native: 'blocked', sync: syncReady() ? 'ready' : 'blocked',
     },
   }
 }
