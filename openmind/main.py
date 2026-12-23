@@ -84,6 +84,7 @@ from .quiz import (
 )
 from .sandbox import DockerSandboxAdapter, VerificationSandbox
 from .study import register_study
+from .sync import register_sync
 from .tutor import consent_active, register_tutor, requests
 from .vault import (
     ConventionConflict,
@@ -639,6 +640,7 @@ def create_app(
                     return await workbench(db, updated)
             return state
 
+    register_sync(app, engine)
     register_materials(app, vault, read_space)
     register_middleware(app, vault, spaces, llm, verify_variant)
     register_tutor(app, vault, spaces, workbench, llm, verify_variant)

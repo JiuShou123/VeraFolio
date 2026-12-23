@@ -17,6 +17,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AccessDenied, request, type Action, type Citation, type Space, type Workbench } from './api'
+import { HubSync } from './HubSync'
 import { Connection } from './Connection'
 import { Conventions } from './Conventions'
 import {
@@ -1354,6 +1355,7 @@ function Workspace() {
       <main className="om-standalone">
         <h1>{t('新建学习空间', 'Create a space')}</h1>
         <SpaceCreateForm />
+        <HubSync />
         <Connection />
       </main>
     )
