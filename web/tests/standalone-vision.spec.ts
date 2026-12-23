@@ -104,6 +104,16 @@ test('VisualPractice records only cue-free verified attempts and blocks reusing 
   })
   expect(state.personal_history).toHaveLength(1)
   expect(Object.values(state.personal_summary!.mastery)).toEqual(['verified_once'])
+  const refreshed = await page.evaluate(async id => {
+    const { localRequest } = await import('../src/localVault.ts')
+    const { events } = await localRequest<import('../src/syncVault').Archive>('/sync', 'GET')
+    const page = events.filter(e => e.space_id === id && e.entity_kind === 'units').at(-1)!
+    const changed = { ...page, event_id: crypto.randomUUID(), hlc: [Date.now() + 1000, 0],
+      payload: { ...page.payload, figure_hashes: [] }, blob_hashes: [] }
+    await localRequest('/sync', 'PUT', { events: [changed], blobs: {} })
+    return localRequest<import('../src/api').Workbench>('/' + id, 'GET')
+  }, state.id)
+  expect(refreshed.personal_summary!.evidence).toEqual({})
 })
 
 test('a visible answer turns an image question into guided reading', async ({ page }) => {

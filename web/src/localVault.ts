@@ -136,9 +136,13 @@ function pool(space: Workspace) {
   const conflict = convention(pages.map(c => c.citation!), space.session.active)
   const sample = space.id === demoId ? lesson(conflict) : null
   const cards = sample ? sample.cards : pages
-  const active = new Set(pages.map(c => c.citation!.document_id + ':' + c.citation!.page))
-  const originals = sample ? sample.questions : space.questions.filter(q =>
-    active.has(q.citation.document_id + ':' + q.citation.page))
+  const active = new Map(pages.map(c => [c.citation!.document_id + ':' + c.citation!.page, c.citation!]))
+  const originals = sample ? sample.questions : space.questions.filter(({ id, citation }) => {
+    const source = active.get(citation.document_id + ':' + citation.page)
+    if (!source) return false
+    return !id.endsWith(':visual') || (source.page_text === citation.page_text &&
+      JSON.stringify(source.figure_hashes) === JSON.stringify(citation.figure_hashes))
+  })
   const versions = new Map(space.disputes.map(d => [d.id, d]))
   const disputes = new Map<string, Dispute>()
   const questions = originals.map(q => {

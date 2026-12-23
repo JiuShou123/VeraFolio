@@ -36,13 +36,14 @@ export async function visualQuestion(citation: Citation, read: (hash: string) =>
   const answer = terms.at(-1)?.[0] ?? ''
   const anchor = { page_text: citation.page_text, figure_hashes: hashes, answer }
   const images = await Promise.all(hashes.map(read))
-  const text = await recognize(images, AbortSignal.timeout(30000))
+  const text = images.length ? await recognize(images, AbortSignal.timeout(30000)) : null
   const words = terms.map(t => t[0])
   const other = words.find(word => word !== answer)
-  const claim = other && parseInt(hashes[0][0], 16) % 2
+  const claim = other && hashes.length && parseInt(hashes[0][0], 16) % 2
     ? first.slice(0, terms.at(-1)!.index) + other + first.slice(terms.at(-1)!.index! + answer.length) : first
   const key = claim === first ? '√' : '×'
-  const mode = !other || (response && (response.claim !== claim || response.card.answer !== answer)) ? 'ungraded'
+  const mode = text === null || !other || (response && (response.claim !== claim ||
+    response.card.answer !== answer || !['√', '×'].includes(response.choice))) ? 'ungraded'
     : visualPractice(response ? response.card : anchor, anchor, [text, citation.document, citation.label].join('\n'))
   return { images, anchor, claim, key, mode, citation, revealed: false, correct: response?.choice === key,
     batch: response ? response.batch : crypto.randomUUID() }
