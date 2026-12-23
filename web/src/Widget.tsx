@@ -23,19 +23,23 @@ function frameDocument(kind: string, source: string, ui: Language) {
   const html = `<!doctype html><html lang="${ui}"><head><meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
     <style>
-      body{margin:0;color:#18181b;--accent:#1d4ed8;--muted:#57534e;--shade:#eff6ff;
-        font:15px/1.75 Inter,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif;overflow-wrap:anywhere}
+      body{margin:0;color:#131c2e;--accent:#1d4ed8;--muted:#5c6068;--shade:#eff6ff;--border:#cbcbc7;
+        font:15px/1.75 "Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;overflow-wrap:anywhere}
+      @media(prefers-color-scheme:dark){
+        body{color-scheme:dark;color:#f3f4f6;--accent:#60a5fa;--muted:#a9b4c6;--shade:#172943;--border:#47556c}
+        canvas,figure>svg:not(.diagram){background:white;border-radius:7px}
+      }
       form{margin:0;display:flex;align-items:center;justify-content:center;gap:8px 14px;flex-wrap:wrap;padding:6px}
       form>*{max-width:100%}label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-      input,button,select,label{font:inherit;min-height:44px;max-width:100%;accent-color:var(--accent)}
-      button,select{padding:4px 12px;border:1px solid #e5e5e0;border-radius:8px;background:white;color:var(--accent)}
+      input,button,select,label{font:inherit;min-height:44px;min-width:44px;max-width:100%;accent-color:var(--accent)}
+      button,select{padding:4px 12px;border:1px solid var(--border);border-radius:7px;background:transparent;color:var(--accent)}
       output{font:600 18px Consolas,monospace;color:var(--accent)}
       figure{margin:0;width:100%;overflow-x:auto}
       figure>svg{display:block;margin:auto;width:100%;height:auto;max-height:65rem}
       .diagram{fill:currentColor;stroke:currentColor}
       .diagram text{stroke:none}.diagram path,.diagram polyline{fill:none}
       .diagram .accent{color:var(--accent)}.diagram .muted{color:var(--muted)}
-      .diagram .shade{color:var(--shade)}.diagram .ink{color:#18181b}
+      .diagram .shade{color:var(--shade)}.diagram .ink{color:inherit}
       button[aria-pressed=false]{color:var(--muted);text-decoration:line-through}
       @media(forced-colors:active){body{--accent:LinkText;--muted:GrayText;--shade:Canvas}}
       :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
