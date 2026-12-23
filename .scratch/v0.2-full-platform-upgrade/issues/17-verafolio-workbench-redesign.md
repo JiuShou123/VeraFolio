@@ -4,7 +4,9 @@
 
 **Blocked by:** 16: Apply VeraFolio · 知隅 Brand Identity, Pure-Vector Art-Wordmark & Multi-Platform Icon Suite
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+**Implementation plan:** [Six ordered stages and shared acceptance checks](../../verafolio-design-system/spec.md). Keep this issue open until UI-01 through UI-06 and all criteria below pass.
 
 ## Acceptance Criteria
 
