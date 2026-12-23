@@ -1,3 +1,4 @@
+from hashlib import sha256
 from uuid import UUID, uuid4
 
 from fastapi import Depends, HTTPException
@@ -53,13 +54,13 @@ async def vision(vault, llm, space_id, source, images, text, approval=None):
         raise HTTPException(409, "请先配置支持图像的主模型。")
     async with vault.engine.begin() as db:
         model = (await managed_models(db, space_id, llm)).main
-        scope = {**source, "provider": llm.provider, "model": model, "text": text}
+        scope = {**source, "provider": llm.provider, "model": model, "text_hash": sha256(text.encode()).hexdigest()}
         if approval is None:
             token = uuid4()
             values = {"scope": scope, "token": token}
             statement = insert(previews).values(space_id=space_id, **values)
             await db.execute(statement.on_conflict_do_update(index_elements=["space_id"], set_=values))
-            return {**scope, "images": images, "token": token}
+            return {**scope, "images": images, "text": text, "token": token}
         if not approval.confirm:
             raise HTTPException(403, "请先确认图像外发。")
         consume = delete(previews).where(

@@ -17,7 +17,11 @@ async function open() {
 
 const engine = open()
 type Query = { select: boolean; sql: string; args?: (string | number)[] }
-let next: ((query:Query) => void) | undefined
+let next: ((query?: Query) => void) | undefined
+
+// Another tab can request the file immediately, even during a pause between strokes.
+const handoff = new BroadcastChannel('openmind:connection')
+handoff.onmessage = () => next?.()
 
 // Reuse OPFS handles for bursts of input. Each statement still commits before its caller resumes.
 async function serve(first:Query) {
@@ -40,7 +44,7 @@ async function serve(first:Query) {
         self.postMessage({ result:sqlite.changes(db) })
       }
       query = await new Promise<Query | undefined>(resolve => {
-        const idle = setTimeout(() => resolve(undefined), 120)
+        const idle = setTimeout(resolve, 60000)
         next = input => { clearTimeout(idle); resolve(input) }
       })
       next = undefined
@@ -52,6 +56,9 @@ async function serve(first:Query) {
 
 self.onmessage = event => {
   if (next) next(event.data)
-  else navigator.locks.request('openmind:connection', () => serve(event.data))
-    .catch(error => self.postMessage({ error }))
+  else {
+    handoff.postMessage('release')
+    navigator.locks.request('openmind:connection', () => serve(event.data))
+      .catch(error => self.postMessage({ error }))
+  }
 }

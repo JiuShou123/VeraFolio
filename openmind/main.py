@@ -85,8 +85,8 @@ from .quiz import (
     submit_batch,
 )
 from .sandbox import DockerSandboxAdapter, VerificationSandbox
-from .study import register_study
 from .ink import register_ink
+from .study import register_study
 from .sync import register_sync
 from .tutor import consent_active, register_tutor, requests
 from .vault import (

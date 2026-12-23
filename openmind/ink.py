@@ -153,4 +153,3 @@ def register_ink(app, vault, read_space, llm):
         return await vision(vault, llm, current.id, scope, [item.image], instruction, item.approval)
 
     app.include_router(router)
-

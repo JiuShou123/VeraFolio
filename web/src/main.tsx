@@ -768,8 +768,8 @@ function Chapter({
                   </div>
                 </div>
                 <InkLayer citation={space.quiz_pending ? undefined : card.citation}>
-                <WidgetText text={card.body} space={space} onPrompt={showTutor ? text => prefill.current!(text) : undefined}
-                  citation={space.quiz_pending ? undefined : card.citation} field={space.material_space ? 'source' : 'body'} />
+                  <WidgetText text={card.body} space={space} onPrompt={showTutor ? text => prefill.current!(text) : undefined}
+                    citation={space.quiz_pending ? undefined : card.citation} field={space.material_space ? 'source' : 'body'} />
                 </InkLayer>
                 {card.citation && !space.quiz_pending && <Figures citation={card.citation} />}
                 {card.comparison ? (

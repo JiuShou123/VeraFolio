@@ -61,16 +61,16 @@ function Diagnosis({canvas, question, disabled}: {
   </div>
 }
 
-function paint(canvas:HTMLCanvasElement, items:Mark[]) {
+function paint(canvas:HTMLCanvasElement, items:Mark[], append = false) {
   const ctx = canvas.getContext('2d')!
   const {width,height} = canvas
   const scale = width / canvas.getBoundingClientRect().width
-  ctx.clearRect(0,0,width,height)
+  if (!append) ctx.clearRect(0,0,width,height)
   ctx.lineCap = ctx.lineJoin = 'round'
   for (const mark of items) {
     ctx.strokeStyle = mark.color
     ctx.globalAlpha = mark.tool === 'highlighter' ? 0.36 : 1
-    let [x,y] = mark.points[0]
+    const [x,y] = mark.points[0]
     ctx.beginPath()
     ctx.moveTo(x*width,y*height)
     for (const [u,v,pressure] of mark.points) {
@@ -110,12 +110,19 @@ function Surface({target,children}: {target:Target;children?:ReactNode}) {
   const gesture = useRef<Gesture | null>(null)
   const past = useRef<Change[]>([])
   const future = useRef<Change[]>([])
+  const unsaved = useRef<Change[]>([])
   const ink = useQuery({
     queryKey:key, queryFn:() => request<Mark[]>(path+'read','POST',{target}),
     staleTime:Infinity, gcTime:0, networkMode:'always', retry:false,
   })
   const save = useMutation({
-    mutationFn:({add,remove}:Change) => request<void>(path+'edit','POST',{target,add,remove:remove.map(m=>m.id)}),
+    mutationFn:async () => {
+      while (unsaved.current.length) {
+        const {add,remove} = unsaved.current[0]
+        await request<void>(path+'edit','POST',{target,add,remove:remove.map(m=>m.id)})
+        unsaved.current.shift()
+      }
+    },
     scope:{id:JSON.stringify(key)}, networkMode:'always', gcTime:0,
   })
   useLayoutEffect(() => {
@@ -134,10 +141,11 @@ function Surface({target,children}: {target:Target;children?:ReactNode}) {
 
   function apply(change:Change) {
     const removed = new Set(change.remove.map(m=>m.id))
-    const items = ink.data!.filter(m=>!removed.has(m.id)).concat(change.add)
+    const items = client.getQueryData<Mark[]>(key)!.filter(m=>!removed.has(m.id)).concat(change.add)
     client.setQueryData(key,items)
     paint(canvas.current!,items)
-    save.mutate(change)
+    unsaved.current.push(change)
+    save.mutate()
   }
   function commit(change:Change) {
     past.current.push(change)
@@ -157,7 +165,8 @@ function Surface({target,children}: {target:Target;children?:ReactNode}) {
       paint(e.currentTarget,ink.data!.filter(m=>!current.removed.has(m.id)))
     } else {
       current.mark.points.push(p)
-      paint(e.currentTarget,[...ink.data!,current.mark])
+      if (tool === 'pen') paint(e.currentTarget,[{...current.mark,points:current.mark.points.slice(-2)}],true)
+      else paint(e.currentTarget,[...ink.data!,current.mark])
     }
   }
   function start(e:PointerEvent<HTMLCanvasElement>) {
@@ -201,7 +210,7 @@ function Surface({target,children}: {target:Target;children?:ReactNode}) {
         : ink.data && !save.error && t(`已保存 ${ink.data.length} 笔`,`Strokes saved · ${ink.data.length}`)}</span>
     </div>
     {ink.error && <button type="button" onClick={()=>ink.refetch()}>{t('重新加载笔迹','Reload strokes')}</button>}
-    {save.error && <button type="button" onClick={()=>save.mutate(save.variables)}>{t('笔迹未保存，重试','Retry saving strokes')}</button>}
+    {save.error && <button type="button" onClick={()=>save.mutate()}>{t('笔迹未保存，重试','Retry saving strokes')}</button>}
     <div className={scratch ? 'ink-sheet' : 'ink-page'}>
       {children}
       <canvas ref={canvas} aria-label={label} style={{pointerEvents:tool==='pan'?'none':'auto',touchAction:tool==='pan'?'auto':'none'}}
@@ -229,4 +238,3 @@ export function Scratchpad({question}:{question:{id:string;prompt:string}}) {
     {open && <Surface key={question.id} target={{question_id:question.id}}/>}
   </div>
 }
-

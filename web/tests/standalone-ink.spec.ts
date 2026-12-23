@@ -21,6 +21,7 @@ test('LocalVault saves both targets under 50ms, syncs them and purges them with 
     for (let i = 0; i < 11; i++) await draw(target)
     const {questions,draft} = await run('/'+id,'PATCH',{study_mode:'direct_test'})
     const pad = {question_id:questions[0].id}
+    await new Promise(resolve => setTimeout(resolve, 500))
     await draw(pad)
     await run('/'+id+'/submissions','POST',{...draft, sheet:'?,?', confirm_submission:true})
     await run('/'+id,'PATCH',{study_mode:'learn_then_test'})
@@ -41,20 +42,20 @@ test('LocalVault saves both targets under 50ms, syncs them and purges them with 
       (await run('/sync','GET')).events.filter((e:{entity_kind:string})=>e.entity_kind==='strokes').length]
   },{path,url,archive,targets,id,doc})
   expect(counts).toEqual([11,1,0,12,0])
-  const tab = await page.context().newPage()
-  await tab.goto(page.url())
+  const [tab, third] = await Promise.all([page.context().newPage(), page.context().newPage()])
+  await Promise.all([tab.goto(page.url()), third.goto(page.url())])
   const append = (p:import('@playwright/test').Page) => p.evaluate(async ({path,url,target}) => {
     const {localRequest:run} = await import(path)
     const add = [{id:crypto.randomUUID(),tool:'pen',color:'#18181b',width:3,points:[[1,1,0.5]]}]
     await run(url+'edit','POST',{target,add,remove:[]})
   },{path,url,target:targets[0]})
-  await Promise.all([append(page),append(tab)])
+  await Promise.all([page,tab,third,tab,third,page].map(append))
   const shared = await page.evaluate(async ({path,url,target}) => {
     const {localRequest:run} = await import(path)
     return run(url+'read','POST',{target})
   },{path,url,target:targets[0]})
-  expect(shared).toHaveLength(13)
-  await tab.close()
+  expect(shared).toHaveLength(17)
+  await Promise.all([tab.close(), third.close()])
   await peer.close()
 })
 
@@ -164,4 +165,3 @@ test('scratchpad sends only the PNG and stem previewed to the learner', async ({
     {type:'text',text},{type:'image_url',image_url:{url:image}},
   ]}]}])
 })
-

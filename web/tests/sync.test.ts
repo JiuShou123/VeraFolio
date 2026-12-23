@@ -47,4 +47,3 @@ test('offline markup and scratch work merge stroke by stroke and follow source d
   assert.deepEqual(project(mergeSync([...merged,{...erase, entity_kind:'documents',entity_id:'d'}]))!.strokes,[])
   assert.throws(() => mergeSync([{...a,payload:{...a.payload,points:[[0,0,3]]}}]))
 })
-

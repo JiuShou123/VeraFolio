@@ -78,4 +78,3 @@ async def test_diagnosis_requires_exact_preview_once_and_leaves_assessment_untou
             {"type": "image_url", "image_url": {"url": body["image"]}},
         ]}]}]
         assert (await client.get(url)).json()["result"] == result
-
