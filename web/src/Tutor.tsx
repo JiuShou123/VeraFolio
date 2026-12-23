@@ -1,8 +1,9 @@
 import { useLanguage } from './language'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { request, tutorStream, type TutorPreview, type Workbench } from './api'
+import { Widget } from './Widget'
 import { Reading } from './Reading'
 import { useDocuments } from './Materials'
 import { Privacy } from './Privacy'
@@ -39,18 +40,26 @@ export function Consent({ space }: { space: Workbench }) {
   )
 }
 
-type TutorProps = { space: Workbench; doubt?: string; topic?: string }
+type TutorProps = { space: Workbench; prefill?: Ref<(text: string) => void>; initial?: string; doubt?: string; topic?: string }
 
 export function Tutor(props: TutorProps) {
   const { space } = props
-  const [draft, setDraft] = useState('')
+  const [draft, setDraft] = useState(props.initial ?? '')
+  const session = useRef<(text: string) => void>(null)
+  const { t } = useLanguage()
+  useImperativeHandle(props.prefill, () => text => (session.current ?? setDraft)(text))
   const documents = useDocuments(space.id, false)
-  if (useContext(Privacy)?.staleSources || !documents.isSuccess) return null
+  if (useContext(Privacy)?.staleSources) return null
+  if (!documents.isSuccess) return draft ? (
+    <label>{t('资料暂不可用，追问已保留', 'Sources unavailable. Question retained')}
+      <input className="max-w-full" readOnly value={draft} />
+    </label>
+  ) : null
   const version = JSON.stringify([space.coverage, space.position, space.conflict?.active, documents.data])
-  return <TutorSession key={version} {...props} draft={draft} setDraft={setDraft} />
+  return <TutorSession key={version} {...props} prefill={session} draft={draft} setDraft={setDraft} />
 }
 
-function TutorSession({ space, doubt, topic, draft, setDraft }: TutorProps & {
+function TutorSession({ space, prefill, doubt, topic, draft, setDraft }: TutorProps & {
   draft: string
   setDraft: (text: string) => void
 }) {
@@ -107,6 +116,12 @@ function TutorSession({ space, doubt, topic, draft, setDraft }: TutorProps & {
     ? preview.data
     : undefined
   const pending = preview.isPending || generate.isPending
+  function ask(text: string) {
+    setDraft(text)
+    if (generate.isIdle) preview.reset()
+    input.current!.focus()
+  }
+  useImperativeHandle(prefill, () => ask)
   useEffect(() => {
     if (!space.outbound_consent) {
       controller.current?.abort()
@@ -249,7 +264,7 @@ function TutorSession({ space, doubt, topic, draft, setDraft }: TutorProps & {
             </>
           ) : !topic && (
             <>
-              <p className="whitespace-pre-wrap">{answer}</p>
+              <WidgetText text={answer} space={space} onPrompt={doubt ? undefined : ask} />
               {generate.data?.citations.map((source, index) => (
                 <div key={index}>
                   <h3>{source.document} · {t(`第 ${source.page} 页`, `Page ${source.page}`)}</h3>
@@ -262,4 +277,31 @@ function TutorSession({ space, doubt, topic, draft, setDraft }: TutorProps & {
       )}
     </section>
   )
+}
+
+export function WidgetText({ text, space, onPrompt }: {
+  text: string; space: Workbench; onPrompt?: (text: string) => void
+}) {
+  const { t } = useLanguage()
+  const [question, setQuestion] = useState<{ context: string; draft: string }>()
+  const draft = question?.context === text ? question.draft : undefined
+  const maxWidgets = 8
+  const blocks = text.split(/^```openmind-(\w+)[ \t]*\r?\n([\s\S]*?)^```[ \t]*\r?$/gm)
+  return <>
+    {blocks.map((part, index) => {
+      if (index % 3 === 0 && part.trim()) return <p key={index} className="whitespace-pre-wrap">{part}</p>
+      if (index % 3 !== 1) return null
+      const ordinal = (index - 1) / 3
+      if (ordinal > maxWidgets) return null
+      if (ordinal === maxWidgets) return <p key={index} role="alert">
+        {t('每段最多显示 8 个图示，请拆分资料。', 'Split this passage to display more than 8 diagrams.')}
+      </p>
+      return <Widget key={index} kind={part} source={blocks[index + 1]}
+        onPrompt={onPrompt ?? (draft => setQuestion({ context: text, draft }))} />
+    })}
+    {draft && (space.tutor_available && !space.quiz_pending
+      ? <Tutor key={draft} initial={draft} space={space} />
+      : <label>{t('向 AI 追问', 'Ask the tutor')}<input readOnly value={draft} className="max-w-full" />
+        {t('请在设置中配置模型，回到精读页后追问。', 'Configure a model in Settings and return to reading to ask this question.')}</label>)}
+  </>
 }
