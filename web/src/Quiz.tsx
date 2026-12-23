@@ -1,3 +1,4 @@
+import { Scratchpad } from './Ink'
 import { useLanguage, type Translate } from './language'
 import { useMutation, useQueryClient, type UseMutateFunction } from '@tanstack/react-query'
 import { List } from 'lucide-react'
@@ -398,6 +399,7 @@ export function Quiz({
                 </button>
               ))}
             </div>
+            <Scratchpad question={question} />
             <QuizHelp space={space} pending={pending} study={study} id={question.id} />
           </fieldset>
         ))}

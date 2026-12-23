@@ -1,3 +1,4 @@
+import { Scratchpad } from './Ink'
 import { useLanguage, type Translate } from './language'
 import type React from 'react'
 import { useEffect, useRef } from 'react'
@@ -198,6 +199,7 @@ function HistoryRecord({
     <div className="mt-4">
       <p className="eyebrow">{variantLabel(t, record, attempt.verification_status)}</p>
       <p>{prompt}</p>
+      <Scratchpad question={{id:attempt.question_id,prompt}} />
       {independent && <strong>{t('首次独立答对', 'First independent pass')}</strong>}
       <p>{t(`提示 ${attempt.hints_used} 次`, `Hints used · ${attempt.hints_used}`)}</p>
       <AttemptGrade attempt={attempt} grade={feedback} options={options} {...props} />
@@ -312,6 +314,7 @@ export function ResultsReview({
               <span className={masteryBadgeClass(mastery[attempt.topic])}>{masteryLabel(t, mastery[attempt.topic])}</span>
             </h2>
             <p>{question.prompt}</p>
+            <Scratchpad question={question} />
             {result.doubts?.[question.id]?.map((note) => (
               <div key={note} className="grid gap-2">
                 <p className="whitespace-pre-wrap">
@@ -359,6 +362,7 @@ export function ResultsReview({
                   >
                     <h3>{t(`第 ${index + 1} 次作答`, `Attempt ${index + 1}`)}</h3>
                     <p>{p.prompt}</p>
+                    <Scratchpad question={{id:p.attempt.question_id,prompt:p.prompt}} />
                     <AttemptGrade
                       attempt={p.attempt}
                       grade={p.feedback}

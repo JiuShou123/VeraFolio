@@ -12,22 +12,46 @@ async function open() {
     || !('databases' in indexedDB) || (await indexedDB.databases()).some(db => db.name === name)
   const vfs = useIDB ? new IDBBatchAtomicVFS(name, { durability: 'strict' }) : new OriginPrivateFileSystemVFS()
   sqlite.vfs_register(vfs, true)
-  const db = await sqlite.open_v2(name)
-  return { sqlite, db }
+  return { sqlite, name, useIDB }
 }
 
-const connection = open()
+const engine = open()
+type Query = { select: boolean; sql: string; args?: (string | number)[] }
+let next: ((query:Query) => void) | undefined
 
-async function query({ select, sql, args }: { select: boolean, sql: string, args?: (string | number)[] }) {
-  const { sqlite, db } = await connection
-  if (!select) {
-    await sqlite.run(db, sql, args)
-    return sqlite.changes(db)
+// Reuse OPFS handles for bursts of input. Each statement still commits before its caller resumes.
+async function serve(first:Query) {
+  const { sqlite, name, useIDB } = await engine
+  const db = await sqlite.open_v2(name)
+  try {
+    await sqlite.run(db, 'PRAGMA foreign_keys=ON')
+    if (!useIDB) {
+      await sqlite.run(db, 'PRAGMA locking_mode=EXCLUSIVE')
+      await sqlite.run(db, 'PRAGMA journal_mode=PERSIST')
+    }
+    let query:Query | undefined = first
+    while (query) {
+      if (query.select) {
+        const { rows, columns } = await sqlite.execWithParams(db, query.sql, query.args)
+        const result = rows.map(row => Object.fromEntries(columns.map((column, i) => [column, row[i]])))
+        self.postMessage({ result })
+      } else {
+        await sqlite.run(db, query.sql, query.args)
+        self.postMessage({ result:sqlite.changes(db) })
+      }
+      query = await new Promise<Query | undefined>(resolve => {
+        const idle = setTimeout(() => resolve(undefined), 120)
+        next = input => { clearTimeout(idle); resolve(input) }
+      })
+      next = undefined
+    }
+  } finally {
+    await sqlite.close(db)
   }
-  const { rows, columns } = await sqlite.execWithParams(db, sql, args)
-  return rows.map(row => Object.fromEntries(columns.map((column, i) => [column, row[i]])))
 }
 
 self.onmessage = event => {
-  query(event.data).then(result => self.postMessage({ result }), error => self.postMessage({ error }))
+  if (next) next(event.data)
+  else navigator.locks.request('openmind:connection', () => serve(event.data))
+    .catch(error => self.postMessage({ error }))
 }

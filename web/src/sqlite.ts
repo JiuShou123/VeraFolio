@@ -27,7 +27,6 @@ export async function openSQLite(): Promise<LocalVaultPort> {
       worker.postMessage({ select, sql, args })
     }))
   }
-  await query(false, 'PRAGMA foreign_keys = ON')
   return {
     execute: (sql, args) => query<number>(false, sql, args),
     select: <T>(sql: string, args?: Args) => query<T[]>(true, sql, args),

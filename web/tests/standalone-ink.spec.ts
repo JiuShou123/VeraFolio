@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test'
+import { openPane } from './nav'
 
 test('LocalVault saves both targets under 50ms, syncs them and purges them with the source', async ({page,browser}) => {
   await page.goto('/')
+  await expect(page.getByRole('group',{name:'手写批注'})).toContainText('已保存 0 笔')
   const path = '/src/localVault.ts'
   const {id,url,doc,targets,archive,latency} = await page.evaluate(async path => {
     const {localRequest:run} = await import(path)
@@ -10,16 +12,22 @@ test('LocalVault saves both targets under 50ms, syncs them and purges them with 
     const url = '/' + id + '/ink/'
     const target = {document_id:doc.id, unit_index:1, question_id:null}
     const add = () => [{id:crypto.randomUUID(), tool:'pen',color:'#18181b',width:4,points:[[0,0,0.2],[0.4,0.5,1]]}]
-    const begin = performance.now()
-    await run(url+'edit','POST',{target,add:add(),remove:[]})
-    const latency = performance.now() - begin
-    const {questions} = await run('/'+id,'PATCH',{study_mode:'direct_test'})
+    const latency:number[] = []
+    async function draw(anchor:object) {
+      const start = performance.now()
+      await run(url+'edit','POST',{target:anchor,add:add(),remove:[]})
+      latency.push(performance.now() - start)
+    }
+    for (let i = 0; i < 11; i++) await draw(target)
+    const {questions,draft} = await run('/'+id,'PATCH',{study_mode:'direct_test'})
     const pad = {question_id:questions[0].id}
-    await run(url+'edit','POST',{target:pad,add:add(),remove:[]})
+    await draw(pad)
+    await run('/'+id+'/submissions','POST',{...draft, sheet:'?,?', confirm_submission:true})
     await run('/'+id,'PATCH',{study_mode:'learn_then_test'})
     return {id,url,doc,targets:[target,pad,{...target,unit_index:2}],archive:await run('/sync','GET'),latency}
   },path)
-  expect(latency).toBeLessThan(50)
+  console.log('Stroke commits (ms)',latency.map(Math.round))
+  expect(Math.max(...latency)).toBeLessThan(50)
   const peer = await browser.newPage()
   await peer.goto(page.url())
   const counts = await peer.evaluate(async ({path,url,archive,targets,id,doc}) => {
@@ -32,7 +40,128 @@ test('LocalVault saves both targets under 50ms, syncs them and purges them with 
     return [...counts, events.filter((e:{entity_kind:string;op:string})=>e.entity_kind==='strokes' && e.op==='delete').length,
       (await run('/sync','GET')).events.filter((e:{entity_kind:string})=>e.entity_kind==='strokes').length]
   },{path,url,archive,targets,id,doc})
-  expect(counts).toEqual([1,1,0,2,0])
+  expect(counts).toEqual([11,1,0,12,0])
+  const tab = await page.context().newPage()
+  await tab.goto(page.url())
+  const append = (p:import('@playwright/test').Page) => p.evaluate(async ({path,url,target}) => {
+    const {localRequest:run} = await import(path)
+    const add = [{id:crypto.randomUUID(),tool:'pen',color:'#18181b',width:3,points:[[1,1,0.5]]}]
+    await run(url+'edit','POST',{target,add,remove:[]})
+  },{path,url,target:targets[0]})
+  await Promise.all([append(page),append(tab)])
+  const shared = await page.evaluate(async ({path,url,target}) => {
+    const {localRequest:run} = await import(path)
+    return run(url+'read','POST',{target})
+  },{path,url,target:targets[0]})
+  expect(shared).toHaveLength(13)
+  await tab.close()
   await peer.close()
+})
+
+
+async function writeAndErase(surface: import('@playwright/test').Locator) {
+  const button = (name:string) => surface.getByRole('button',{name,exact:true})
+  const canvas = surface.locator('canvas')
+  await button('钢笔').click({timeout:3000})
+  await expect(canvas).toHaveCSS('touch-action','none')
+  const draw = async () => canvas.evaluate(c => {
+    const {x,y,width,height} = c.getBoundingClientRect()
+    for (const [i,type] of ['pointerdown','pointermove','pointermove','pointerup'].entries()) {
+      c.dispatchEvent(new PointerEvent(type, {bubbles:true,pointerType:'pen',pointerId:2,
+        pressure:[0.1,0.2,1,1][i], clientX:x+width*(0.1+i*0.25),clientY:y+height*0.5}))
+    }
+  })
+  await draw()
+  const thickness = () => canvas.evaluate((c: HTMLCanvasElement) => {
+    const ctx = c.getContext('2d')!
+    return [0.2,0.7].map(x => ctx.getImageData(c.width*x,0,1,c.height).data.filter((n,i)=> i%4===3 && !!n).length)
+  })
+  const [thin,thick] = await thickness()
+  expect(thin).toBeGreaterThan(0)
+  expect(thick).toBeGreaterThan(thin)
+  await button('橡皮').click()
+  await draw()
+  expect(await thickness()).toEqual([0,0])
+  await button('撤销').click()
+  expect(await thickness()).toEqual([thin,thick])
+  await button('重做').click()
+  expect(await thickness()).toEqual([0,0])
+  await button('荧光笔').click()
+  await draw()
+  await button('清空').click()
+  expect(await thickness()).toEqual([0,0])
+  await button('撤销').click()
+  await button('滚动').click()
+  await expect(canvas).toHaveCSS('touch-action','auto')
+  await expect(surface).toContainText('已保存 1 笔')
+}
+
+test('passage ink and question scratch work survive reload and attempt review',async ({page}, info) => {
+  await page.goto('/')
+  const layer = page.getByRole('group',{name:'手写批注'})
+  await writeAndErase(layer)
+  await page.reload()
+  await expect(layer).toContainText('已保存 1 笔')
+  await page.getByRole('button',{name:'直接测',exact:true}).click()
+  const pad = page.getByRole('group',{name:'演算草稿纸'}).first()
+  const expand = page.getByRole('button',{name:'演算草稿纸',exact:true}).first()
+  await expand.click()
+  await writeAndErase(pad)
+  await pad.screenshot({path:info.outputPath('ink.png')})
+  await page.reload()
+  await expand.click()
+  await expect(pad).toContainText('已保存 1 笔')
+  await page.getByLabel('批量作答').fill('?,?,?,?,?')
+  await page.getByRole('button',{name:'确认交卷'}).click()
+  await expect(page.getByRole('region',{name:'交卷摘要'})).toBeVisible()
+  await openPane(page,'学习主区')
+  await expand.click()
+  await expect(pad).toContainText('已保存 1 笔')
+  await page.getByRole('button',{name:/^补弱 ·/}).first().click()
+  await page.getByRole('region',{name:'变式练习'}).getByText('演算草稿纸').click()
+  await expect(pad).toContainText('已保存 0 笔')
+})
+
+test('scratchpad sends only the PNG and stem previewed to the learner', async ({page}) => {
+  const sent: unknown[] = []
+  const feedback = '第 2 步，请检查栈顶元素。'
+  await page.route('https://vision.example/**',route => {
+    const body = route.request().postDataJSON()
+    if (body.messages[0].content !== 'Reply OK') sent.push(body)
+    return route.fulfill({json:{choices:[{message:{content:feedback}}]}})
+  })
+  await page.goto('/')
+  await page.getByRole('button',{name:'设置',exact:true}).first().click()
+  const panel = page.getByRole('region',{name:'个人设置'})
+  await panel.getByText('中间件',{exact:true}).click()
+  await panel.getByLabel('服务地址').fill('https://vision.example/v1')
+  await panel.getByLabel('主模型').fill('steps')
+  await panel.getByLabel('任务模型').fill('steps')
+  await panel.getByRole('button',{name:'检查并保存'}).click()
+  await expect(panel.getByRole('status')).toHaveText('连接成功，已保存。')
+  await panel.getByRole('button',{name:'关闭设置'}).click()
+  await page.getByRole('button',{name:'直接测',exact:true}).click()
+  await page.getByRole('button',{name:'演算草稿纸'}).first().click()
+  const pad = page.getByRole('group',{name:'演算草稿纸'})
+  const diagnose = pad.getByRole('button',{name:'诊断手写步骤'})
+  await expect(diagnose).toBeDisabled({timeout:2000})
+  await pad.locator('canvas').click()
+  await diagnose.click()
+  const preview = pad.getByRole('region',{name:'草稿外发预览'})
+  await expect(preview).toContainText('https://vision.example/v1')
+  await expect(preview).toContainText('steps')
+  await preview.getByRole('button',{name:'取消'}).click()
+  await expect(preview).toBeHidden()
+  await diagnose.click()
+  const image = await preview.getByRole('img').getAttribute('src')
+  expect(image).toMatch(/^data:image\/png;base64,/)
+  const text = await preview.locator('pre').textContent()
+  expect(text).toContain('空栈依次压入 甲、乙、丙，随后连续出栈。出栈顺序是？')
+  expect(sent).toHaveLength(0)
+  await preview.getByRole('button',{name:'确认发送草稿'}).click()
+  await expect(pad).toContainText(feedback)
+  expect(sent).toEqual([{model:'steps',messages:[{role:'user',content:[
+    {type:'text',text},{type:'image_url',image_url:{url:image}},
+  ]}]}])
 })
 
