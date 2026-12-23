@@ -759,7 +759,9 @@ async def current_quiz(db, space_id: UUID, review: Review):
         if result is None
         else None,
         "questions": [
-            {"id": q["id"], "prompt": q["prompt"], "options": q["options"]} for q in questions
+            {"id": q["id"], "prompt": q["prompt"], "options": q["options"],
+             **({"verification_status": q["verification_status"]} if q.get("generated") else {})}
+            for q in questions
         ],
     }
 
