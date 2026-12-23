@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from openmind.learning_ledger import plan_sprint, proactive_brief, replay, submit
+from verafolio.learning_ledger import plan_sprint, proactive_brief, replay, submit
 
 
 @pytest.mark.parametrize(

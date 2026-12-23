@@ -6,8 +6,8 @@ import pymupdf
 import pytest
 from conftest import events, workbench_client
 
-from openmind.sandbox import LocalDeterministicSandboxAdapter
-from openmind.tutor import DeterministicFakeLLM
+from verafolio.sandbox import LocalDeterministicSandboxAdapter
+from verafolio.tutor import DeterministicFakeLLM
 
 
 @pytest.fixture
@@ -242,7 +242,7 @@ async def test_only_a_matching_sandbox_result_can_add_evidence(
         "script": script,
     }
     sandbox = (
-        None if os.getenv("OPENMIND_TEST_DOCKER") == "1" else LocalDeterministicSandboxAdapter()
+        None if os.getenv("VERAFOLIO_TEST_DOCKER") == "1" else LocalDeterministicSandboxAdapter()
     )
     async with workbench_client(database_url, candidates=[candidate], sandbox=sandbox) as http:
         start = {"practice": topic, "round_token": batch["batch_token"]}

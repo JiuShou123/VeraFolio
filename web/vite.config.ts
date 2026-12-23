@@ -5,10 +5,10 @@ import tailwindcss from '@tailwindcss/vite'
 
 const server = {
   host: '127.0.0.1',
-  port: Number(process.env.OPENMIND_WEB_PORT ?? 5173),
+  port: Number(process.env.VERAFOLIO_WEB_PORT ?? 5173),
   strictPort: true,
   watch: { ignored: ['**/src-tauri/**'] },
-  proxy: { '/api': 'http://127.0.0.1:' + (process.env.OPENMIND_API_PORT ?? 8000) },
+  proxy: { '/api': 'http://127.0.0.1:' + (process.env.VERAFOLIO_API_PORT ?? 8000) },
 }
 
 export default defineConfig({

@@ -82,7 +82,7 @@ class DockerSandboxAdapter(VerificationSandbox):
         return frames
 
     def _execute(self, data, timeout_ms, options, *args):
-        name = f"openmind-verify-{uuid4().hex}"
+        name = f"verafolio-verify-{uuid4().hex}"
         command = [
             "docker",
             "run",
@@ -104,7 +104,7 @@ class DockerSandboxAdapter(VerificationSandbox):
             "--log-driver=none",
             "--ulimit=cpu=4:4",
             *options,
-            "openmind-verifier:2",
+            "verafolio-verifier:2",
             *args,
         ]
         # A container can write arbitrary bytes to stdout even if its supervisor redirects the child.

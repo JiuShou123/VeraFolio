@@ -1,4 +1,4 @@
-import data from '../../openmind/curated.json' with { type: 'json' }
+import data from '../../verafolio/curated.json' with { type: 'json' }
 import type { Attempt, Card, Citation, ConventionConflict, Question, Workbench } from './api'
 
 export type LocalQuestion = Question & {

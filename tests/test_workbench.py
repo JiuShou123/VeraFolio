@@ -5,9 +5,9 @@ import pytest
 from conftest import events, workbench_client
 from httpx import ASGITransport, AsyncClient
 
-from openmind.curated import QUESTIONS, VARIANTS
-from openmind.main import create_app
-from openmind.sandbox import LocalDeterministicSandboxAdapter
+from verafolio.curated import QUESTIONS, VARIANTS
+from verafolio.main import create_app
+from verafolio.sandbox import LocalDeterministicSandboxAdapter
 
 
 async def test_first_visit_opens_the_curated_stack_and_queue_space(client):

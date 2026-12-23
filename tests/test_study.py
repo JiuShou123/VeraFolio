@@ -44,7 +44,7 @@ async def test_summary_requires_current_outline_and_withdraws_only_affected_clai
 
 async def test_selection_thread_previews_only_the_quote_and_does_not_take_main_consent(database_url):
     from conftest import events, workbench_client
-    from openmind.tutor import DeterministicFakeLLM
+    from verafolio.tutor import DeterministicFakeLLM
 
     llm = DeterministicFakeLLM()
     async with workbench_client(database_url, llm=llm) as client:
@@ -66,7 +66,7 @@ async def test_selection_thread_previews_only_the_quote_and_does_not_take_main_c
         consent = preview.json()["preview"]
         assert consent["quote"] == "v=s/t"
         assert "向东" not in preview.text
-        assert "openmind-test" == consent["model"]
+        assert "verafolio-test" == consent["model"]
         confirm = {**payload, "consent": consent}
         changed = await client.post(url, json={**confirm, "query": "无关"})
         assert changed.status_code == 409

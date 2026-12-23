@@ -212,7 +212,7 @@ async function send(path: string, init: RequestInit, address = server, token = t
     redirect: 'error',
     cache: 'no-store',
   })
-  if (response.status === 401) throw new AccessDenied('访问令牌无效，请检查 ACCESS_TOKEN。')
+  if (response.status === 401) throw new AccessDenied('访问令牌无效，请检查 VERAFOLIO_ACCESS_TOKEN。')
   if (!response.ok) {
     if (response.status >= 500 && path.endsWith('/draft')) throw new Error('服务暂时不可用，请稍后重试。')
     const { detail, preview } = (await response.json().catch(() => null)) ?? {}

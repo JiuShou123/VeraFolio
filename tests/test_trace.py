@@ -2,10 +2,10 @@ import os
 
 import pytest
 
-from openmind.sandbox import DockerSandboxAdapter
+from verafolio.sandbox import DockerSandboxAdapter
 
 
-docker = pytest.mark.skipif(os.getenv("OPENMIND_TEST_DOCKER") != "1", reason="requires Docker")
+docker = pytest.mark.skipif(os.getenv("VERAFOLIO_TEST_DOCKER") != "1", reason="requires Docker")
 
 
 @docker

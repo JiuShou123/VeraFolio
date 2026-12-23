@@ -12,14 +12,14 @@ from .vault import OpenAICompatibleEmbedder
 
 async def serve(llm, embedder, qdrant):
     app = create_app(
-        os.environ["OPENMIND_DATABASE_URL"],
+        os.environ["VERAFOLIO_DATABASE_URL"],
         llm=llm,
         embedder=embedder,
         qdrant=qdrant,
-        access_token=os.getenv("ACCESS_TOKEN", ""),
-        web_origin=os.getenv("OPENMIND_WEB_ORIGIN", ""),
+        access_token=os.getenv("VERAFOLIO_ACCESS_TOKEN") or os.getenv("ACCESS_TOKEN", ""),
+        web_origin=os.getenv("VERAFOLIO_WEB_ORIGIN", ""),
     )
-    server = uvicorn.Server(uvicorn.Config(app, port=int(os.getenv("OPENMIND_API_PORT", "8000"))))
+    server = uvicorn.Server(uvicorn.Config(app, port=int(os.getenv("VERAFOLIO_API_PORT", "8000"))))
     await server.serve()
 
 
@@ -56,16 +56,16 @@ async def main():
         return adapter(client, os.environ[prefix + "_MODEL"])
 
     async with AsyncExitStack() as stack:
-        if fake := os.getenv("OPENMIND_FAKE_LLM"):
+        if fake := os.getenv("VERAFOLIO_FAKE_LLM"):
             if fake not in ("1", "fail_once"):
-                raise ValueError("OPENMIND_FAKE_LLM 仅支持 1 或 fail_once")
+                raise ValueError("VERAFOLIO_FAKE_LLM 仅支持 1 或 fail_once")
             llm = DeterministicFakeLLM(fail_once=fake == "fail_once", delay=2.3)
         else:
-            llm = await provider("OPENMIND_LLM", OpenAICompatibleLLM)
+            llm = await provider("VERAFOLIO_LLM", OpenAICompatibleLLM)
         await serve(
             llm,
-            await provider("OPENMIND_EMBEDDING", OpenAICompatibleEmbedder),
-            await provider("OPENMIND_QDRANT", None),
+            await provider("VERAFOLIO_EMBEDDING", OpenAICompatibleEmbedder),
+            await provider("VERAFOLIO_QDRANT", None),
         )
 
 
