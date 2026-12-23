@@ -1,12 +1,12 @@
 [package]
-name = "openmind"
+name = "verafolio"
 version = "0.2.0"
 description = "VeraFolio · 知隅"
 edition = "2024"
 rust-version = "1.92"
 
 [lib]
-name = "openmind_lib"
+name = "verafolio_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
