@@ -20,6 +20,8 @@
     "@tauri-apps/plugin-fs": "^2.8.0",
     "@tauri-apps/plugin-http": "^2.10.0",
     "@tauri-apps/plugin-sql": "^2.7.0",
+    "@tesseract.js-data/chi_sim": "^1.0.0",
+    "@tesseract.js-data/eng": "^1.0.0",
     "chart.js": "^4.6.3",
     "fflate": "^0.8.4",
     "lucide-react": "^0.560.0",
@@ -28,6 +30,7 @@
     "pdfjs-dist": "^6.5.438",
     "react": "^19",
     "react-dom": "^19",
+    "tesseract.js-core": "^6.1.2",
     "wa-sqlite": "^1.0.0"
   },
   "devDependencies": {

@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, Json, StrictInt
 
+from .vision import register_vision
 from .vault import (
     Citation,
     ConsentRequired,
@@ -48,7 +49,7 @@ class Search(FollowUp):
     embedding_consent: OutboundConsent | None = None
 
 
-def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
+def register_materials(app: FastAPI, vault: KnowledgeVault, read_space, llm):
     async def allow_materials(space_id: UUID):
         state = await read_space(space_id)
         if state.draft:
@@ -209,4 +210,5 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space):
     ) -> list[Citation]:
         return await vault.search(space_id, question.query, consent=question.embedding_consent)
 
+    register_vision(router, vault, llm, allow_reading)
     app.include_router(router)

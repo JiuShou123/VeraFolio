@@ -41,6 +41,7 @@ from .quiz import (
     verify_candidate,
 )
 from .vault import search_terms
+from .vision import previews as vision_previews
 from .workflow import generation
 
 requests = Table(
@@ -316,6 +317,7 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
     @app.delete(prefix + "/consent", status_code=204)
     async def revoke(space_id: UUID):
         async with vault.engine.begin() as db:
+            await db.execute(delete(vision_previews).where(vision_previews.c.space_id == space_id))
             await db.execute(delete(requests).where(requests.c.space_id == space_id))
 
     async def authorize(space_id: UUID, confirmation: Confirmation):

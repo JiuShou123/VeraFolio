@@ -2,16 +2,18 @@ import type { Action, Attempt, BatchResult, Card, Citation, DraftSubmission, Que
 import { convention, demo, lesson, permits, rearTopics, type LocalQuestion } from './demo'
 import { planSprint, replay, submit } from './ledger'
 import {
-  confirmTutor, consentActive, localSettings, previewTutor, revoke, type Confirmation, type TutorRequest,
+  vision, confirmTutor, consentActive, localSettings, previewTutor, revoke, type Confirmation, type TutorRequest,
 } from './providers'
 import { inventory, purgeDocument, purgeSlots, configure, indexDocument, search, retrieval, type IndexState, type Unit, type Selection, type Approval } from './retrieval'
 import { openSQLite, type LocalVaultPort } from './sqlite'
+import { visualQuestion, checkedImage, type VisualAnswer } from './vision'
+import { forgetFolder, planFolder, type FolderEntry, type FolderLink } from './folders'
 import { tables, start } from './syncEngine'
-import { editSpace, installSync, snapshot, mergeArchive, fastApiSync, type Hub, type Archive } from './syncVault'
+import { digest, editSpace, installSync, snapshot, mergeArchive, fastApiSync, type Hub, type Archive } from './syncVault'
 import { parseDocument } from './parseDocument'
 
 type Document = Omit<SourceDocument, 'unit_labels' | 'figure_hashes' | 'figure_count' | 'indexed_chunks'> & {source_hash?: string; source_mime?: string}
-type Upload = Approval & { file: File; stage: (name: IngestionStage) => Promise<void> }
+type Upload = Approval & { link?: FolderLink; file: File; stage: (name: IngestionStage) => Promise<void> }
 
 function describe(doc: Document, { units, session }: Workspace): SourceDocument {
   const pages = units.filter(u => u.document_id === doc.id)
@@ -46,6 +48,9 @@ async function openVault() {
   await db.execute(`CREATE TABLE IF NOT EXISTS qdrant_slots(
     space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE, version TEXT NOT NULL,
     endpoint TEXT NOT NULL, PRIMARY KEY(space_id,version))`)
+  await db.execute(`CREATE TABLE IF NOT EXISTS folder_sources(
+    space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+    path TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(space_id,path))`)
   const stored = [...tables, 'figures']
   for (const table of stored) {
     await db.execute(`CREATE TABLE IF NOT EXISTS ${table}(
@@ -131,9 +136,13 @@ function pool(space: Workspace) {
   const conflict = convention(pages.map(c => c.citation!), space.session.active)
   const sample = space.id === demoId ? lesson(conflict) : null
   const cards = sample ? sample.cards : pages
-  const active = new Set(pages.map(c => c.citation!.document_id + ':' + c.citation!.page))
-  const originals = sample ? sample.questions : space.questions.filter(q =>
-    active.has(q.citation.document_id + ':' + q.citation.page))
+  const active = new Map(pages.map(c => [c.citation!.document_id + ':' + c.citation!.page, c.citation!]))
+  const originals = sample ? sample.questions : space.questions.filter(({ id, citation }) => {
+    const source = active.get(citation.document_id + ':' + citation.page)
+    if (!source) return false
+    return !id.endsWith(':visual') || (source.page_text === citation.page_text &&
+      JSON.stringify(source.figure_hashes) === JSON.stringify(citation.figure_hashes))
+  })
   const versions = new Map(space.disputes.map(d => [d.id, d]))
   const disputes = new Map<string, Dispute>()
   const questions = originals.map(q => {
@@ -270,7 +279,7 @@ function study(space: Workspace, action: Action) {
     if (document && batch && !batch.submitted) throw new Error('请先完成进行中的测验。')
     session.study_mode = 'study_mode' in action ? action.study_mode : 'direct_test'
     if (session.study_mode === 'direct_test' && (!batch || document || 'restart_batch' in action)) {
-      const ids = questions.filter(q => !q.variant && (!document || q.citation.document_id === document)).map(q => q.id)
+      const ids = questions.filter(q => !q.variant && !q.id.endsWith(':visual') && (!document || q.citation.document_id === document)).map(q => q.id)
       if (!ids.length) throw new Error('请先导入资料或录入试题。')
       session.batch = { batch_token: crypto.randomUUID(), ids, sheet: '', revision: 0, submitted: false, doubts: {}, aids: [] }
     }
@@ -389,6 +398,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
   const { space, commit } = await load(db, id)
   if (!resource && method === 'DELETE') {
     await purgeSlots(db, id, true)
+    await forgetFolder(id)
     await commit({}, undefined, true)
     revoke(id)
     return
@@ -482,6 +492,10 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     await commit()
     return
   }
+  if (resource === 'folder') {
+    if (method === 'DELETE') return db.execute('DELETE FROM folder_sources WHERE space_id=?', [id])
+    if (method === 'POST') return planFolder(db, id, (body as { entries: FolderEntry[] }).entries)
+  }
   if (resource === 'documents') {
     if (method === 'GET' && !key) return space.documents.map(doc => describe(doc, space))
     if (method === 'POST' && (!key || key === 'stream')) {
@@ -495,24 +509,53 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
           text, label: 'Page ' + (i + 1), figures: [],
         })), topics: [space.chapter] }
       await upload?.stage('chunking')
-      const doc: Document = { id: crypto.randomUUID(), name, chapter: space.chapter,
-        topics: topics.length ? topics : [space.chapter], page_count: units.length, scan_pages: [], excluded_pages: [] }
-      space.documents.push(doc)
+      const link = upload?.link
+      const old = link && space.documents.find(d => d.id === link.id)
+      const removed: Record<string, null> = {}
+      const previous = space.units
+      if (link) {
+        const records = await db.select('SELECT 1 FROM folder_sources WHERE space_id=? AND path=? AND id=?',
+          [id, link.path, link.id])
+        if (!records.length || !upload || upload.file.name !== link.path.split('/').at(-1) ||
+            link.hash !== await digest(await upload.file.arrayBuffer()))
+          throw new Error('文件已变化，请重新扫描。')
+        if (space.session.batch && !space.session.batch.submitted)
+          throw new Error('请先完成进行中的测验。')
+        if (old) {
+          space.units = previous.filter(u => u.document_id !== old.id)
+          for (const unit of previous) if (unit.document_id === old.id)
+            for (const hash of unit.figure_hashes) removed[hash] = null
+          for (const unit of space.units) for (const hash of unit.figure_hashes) delete removed[hash]
+        }
+      }
+      const doc: Document = { id: link ? link.id : crypto.randomUUID(), name, chapter: old ? old.chapter : space.chapter,
+        topics: old ? old.topics : topics.length ? topics : [space.chapter], page_count: units.length,
+        scan_pages: [], excluded_pages: old ? old.excluded_pages.filter(n => n <= units.length) : [] }
+      if (old) space.documents[space.documents.indexOf(old)] = doc
+      else space.documents.push(doc)
       for (const [i, { text, label, figures }] of units.entries()) {
         const page = i + 1
         if (!text.trim()) doc.scan_pages.push(page)
         space.units.push({ document_id: doc.id, page, text, label, figure_hashes: figures.map(f => f.hash),
           id: doc.id + ':' + page })
       }
+      if (old) {
+        space.questions = space.questions.filter(q => q.citation.document_id !== doc.id)
+        repair(space)
+      }
       if (id !== demoId) {
         for (const card of cardsFor(space)) {
-          if (card.citation!.document_id === doc.id) space.questions.push(...recall(card.citation!, card.topic))
+          if (card.citation!.document_id !== doc.id) continue
+          const questions = recall(card.citation!, card.topic)
+          if (old) for (const q of questions) q.id = crypto.randomUUID()
+          space.questions.push(...questions)
         }
       }
       await upload?.stage('indexing')
       await indexDocument(db, space, body as Approval, doc.id)
-      await commit(Object.fromEntries(units.flatMap(u => u.figures.map(f => [f.hash, f.data_url]))),
-        upload && {documentId:doc.id, file:upload.file})
+      if (old) await purgeDocument({ ...space, units: previous }, old.id)
+      const figures = Object.fromEntries(units.flatMap(u => u.figures.map(f => [f.hash, f.data_url])))
+      await commit({ ...removed, ...figures }, upload && { documentId: doc.id, file: upload.file })
       return describe(doc, space)
     }
     const doc = space.documents.find(doc => doc.id === key)
@@ -534,13 +577,44 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
         await commit()
         return
       }
-      if (method !== 'GET' || (space.session.batch && !space.session.batch.submitted))
-        throw new Error('当前无法查看原文。')
+      if (space.session.batch && !space.session.batch.submitted) throw new Error('当前无法查看原文。')
+      async function image(digest: string) {
+        const [row] = await db.select<{ body: string }>('SELECT body FROM figures WHERE space_id=? AND id=?', [id, digest])
+        if (!row) throw new Error('插图已移除。')
+        return checkedImage(digest, row.body)
+      }
+      if (method === 'POST' && figures === 'visual') {
+        const card = cardsFor(space).find(c => c.citation!.document_id === key && c.citation!.page === page)
+        if (!card) throw new Error('请先补录本页文字。')
+        const response = body as VisualAnswer | undefined
+        const item = await visualQuestion(card.citation!, image, response)
+        if (item.mode !== 'independent' || id === demoId) return item
+        const revision = await digest(new TextEncoder().encode(JSON.stringify(item.anchor)))
+        const questionId = unit.id + ':' + revision + ':visual'
+        if (space.attempts.some(a => a.question_id === questionId))
+          return { ...item, mode: 'guided', revealed: true }
+        if (!response) return item
+        const q: LocalQuestion = { id: questionId, topic: card.topic, prompt: item.claim,
+          options: ['√', '×'], answer: item.key, verification_status: 'rule_verified',
+          citation: card.citation!, explanation: item.anchor.page_text }
+        const prior = space.questions.find(q => q.id === questionId)
+        if (prior && (prior.prompt !== q.prompt || prior.answer !== q.answer)) return { mode: 'ungraded' }
+        if (!prior) space.questions.push(q)
+        const { suspended, bank } = pool(space)
+        if (suspended.includes(q.topic) || bank.get(questionId)?.answer !== q.answer) return { mode: 'ungraded' }
+        record(space, submit({ questions: [q], sheet: response.choice, batch_token: item.batch }, space.attempts))
+        await commit()
+        return item
+      }
+      if (method === 'POST' && figures === 'vision' && unit.figure_hashes.length && !unit.text) {
+        const images = await Promise.all(unit.figure_hashes.map(image))
+        return vision(id, unit.id, unit.figure_hashes, images, hash, body as Confirmation)
+      }
+      if (method !== 'GET') throw new Error('无效的资料操作。')
       if (!figures) return { document_id: key, document: doc.name, page, label: unit.label,
         figure_hashes: unit.figure_hashes, passage: unit.text, page_text: unit.text }
       if (figures !== 'figures' || !unit.figure_hashes.includes(hash)) throw new Error('本页没有这幅插图。')
-      const [row] = await db.select<{ body: string }>('SELECT body FROM figures WHERE space_id=? AND id=?', [id, hash])
-      return row.body
+      return image(hash)
     }
     const removed: Record<string, null> = {}
     if (method === 'PATCH') {
