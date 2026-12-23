@@ -6,6 +6,8 @@
 
 **Status:** resolved
 
+**Later decision:** The namespace freeze below applied to this branding milestone. [#22](22-verafolio-project-migration.md) supersedes it for packages, commands, configuration, new storage and archives. Preserve upgrade compatibility and the approved artwork.
+
 ## Pre-Rendered Approved Asset Bundle (`%TEMP%\verafolio-brand-assets\`)
 
 Do NOT redraw or approximate the logo or wordmark. Copy the approved studio assets verbatim:

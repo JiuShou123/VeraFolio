@@ -1,4 +1,4 @@
-# OpenMind v0.2.0: Standalone Local-First Workbench, Cross-Device Sync, Multimodal Ingestion, Stylus Ink, Interactive Visuals & Exam DomainPacks
+# VeraFolio · 知隅 v0.2.0: Standalone Local-First Workbench, Cross-Device Sync, Multimodal Ingestion, Stylus Ink, Interactive Visuals & Exam DomainPacks
 
 **Status:** ready-for-agent  
 **Roadmap Context Pointer:** `docs/roadmap-v0.2.md` and `docs/adr/0004` through `0007`.
@@ -16,10 +16,10 @@ Hands-on desktop and mobile evaluation of `v0.1.0` surfaced seven concrete gaps 
 
 ## Solution
 
-OpenMind `v0.2.0` delivers the complete upgrade across seven integrated deep-module pillars while preserving every `v0.1.0` deterministic mastery and privacy invariant:
+VeraFolio `v0.2.0` delivers the complete upgrade across seven integrated deep-module pillars while preserving every `v0.1.0` deterministic mastery and privacy invariant:
 
 1. **Standalone `LocalVault` Across Web, Windows & Android (`ADR-0005`)**: Embeds SQLite (`@tauri-apps/plugin-sql` on Windows/Android; OPFS-backed `wa-sqlite` on Web) + local blob storage + shared pure TypeScript `LearningLedger` + local lexical/vector search + direct BYOK API calls so every client runs 100% standalone with zero server URL required, while FastAPI + PostgreSQL + Docker acts as an optional sync and heavy-compute hub.
-2. **Conflict-Free Multi-Device Sync (`SyncEnvelope` + Dual `SyncEndpoint`)**: Append-only HLC-ordered **SyncEnvelope** event streams + `SHA-256` content-addressed file blobs synchronize cleanly over either **(a) Self-hosted FastAPI Sync Hub** or **(b) Serverless WebDAV / S3-compatible storage** (Jianguoyun WebDAV, Nextcloud, Alist, Cloudflare R2), alongside verified `.openmind.zip` workspace archives (stripping credentials).
+2. **Conflict-Free Multi-Device Sync (`SyncEnvelope` + Dual `SyncEndpoint`)**: Append-only HLC-ordered **SyncEnvelope** event streams + `SHA-256` content-addressed file blobs synchronize cleanly over either **(a) Self-hosted FastAPI Sync Hub** or **(b) Serverless WebDAV / S3-compatible storage** (Jianguoyun WebDAV, Nextcloud, Alist, Cloudflare R2), alongside verified `.verafolio.zip` workspace archives (stripping credentials).
 3. **Collapsible Corner Profile/Settings Hub, `ReadinessMatrix` & Dual-Axis i18n (`ADR-0004`)**: `32px` avatar/icon triggers in the bottom-left sidebar footer and top-right top bar open a unified drawer for Profile, Settings, **ReadinessMatrix**, reusable Provider keys, Main Model vs. fast Task Model, selectable `VectorStorePort` (`LocalSqliteVec`, `pgvector`, `Qdrant`) & `EmbedderPort` (zero-config local fallback + external Embedding API), probe-before-save validation, Sync, Skills/Memory, About, and independent UI Language (`zh-CN` / `en-US`) vs. Model Output Language.
 4. **Observable Multimodal Ingestion, `WorkspaceManifest`, `VisualPractice` & Linked Folders**: Real-time stage tracker (`读取 -> 解析 -> 提取插图 -> 切块 -> 向量化 -> 就绪`) across `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.md`, `.epub`, `.xmind`/`.mm`/`.opml`, and `.png`/`.jpg`/scanned pages (local OCR + **OutboundConsent**-gated Vision preview), `SHA-256` embedded figure harvesting, **VisualPractice** figure questions, authoritative **WorkspaceManifest** prompt injection, versioned index fingerprints (`needs_reindex`), single-failed-file removal, and Windows local-folder hash-diff sync.
 5. **Stylus Ink (`InkLayer` + `Scratchpad`), `MicroTutorThread` & Study Outputs**: Native `PointerEvents` pen pressure and `touch-action: none` palm rejection for passage **InkLayer** markup and per-question **Scratchpad** derivations (persisted in **LocalVault**, synced via **SyncEnvelope**, with **OutboundConsent**-gated handwritten step diagnosis); inline selection **MicroTutorThread** + TTS read-aloud; outline-first **StudySummary** with source-drift alerts, **GeneratedQuiz** (`rule_verified` vs. `unverified`), and dual-track Anki `.apkg` / TSV **FlashcardDeck** export.
@@ -28,9 +28,9 @@ OpenMind `v0.2.0` delivers the complete upgrade across seven integrated deep-mod
 
 ## User Stories
 
-1. As an Android or Windows student without a running server, I want to launch OpenMind immediately into local **LocalVault** storage, create a **Space**, import materials, practice questions, and track **MasteryState** offline or with direct BYOK model keys.
+1. As an Android or Windows student without a running server, I want to launch VeraFolio immediately into local **LocalVault** storage, create a **Space**, import materials, practice questions, and track **MasteryState** offline or with direct BYOK model keys.
 2. As a multi-device student without a public server, I want to configure a WebDAV (such as Jianguoyun) or S3/R2 **SyncEndpoint** (or a LAN FastAPI Hub) on my phone and PC so spaces, documents, **Attempt** records, and ink strokes merge offline edits without conflicts.
-3. As a student migrating or backing up data, I want to export and import a verified `.openmind.zip` archive that preserves workspaces while excluding plaintext API keys and sync secrets.
+3. As a student migrating or backing up data, I want to export and import a verified `.verafolio.zip` archive that preserves workspaces while excluding plaintext API keys and sync secrets. I also want to restore older backups.
 4. As a student during focused study, I want minimal avatar/icon triggers in the bottom-left and top-right corners that expand on click into Profile, Settings, Middleware, Sync, Memory, and About panels.
 5. As a student configuring AI and RAG middleware, I want a **ReadinessMatrix**, probe-before-save endpoint checks, reusable Provider credentials, separate Main and Task models, selectable Vector DB (`LocalSqliteVec`, `pgvector`, `Qdrant`) and Embedder (with zero-config local fallback), and independent UI (`zh-CN` / `en-US`) vs. Model Output language controls.
 6. As a student importing a PDF or Office document, I want to watch a live stage progress bar showing unit, figure, and vector counts, remove or retry a single failed file without resetting the **Space**, and jump directly into reading or quiz mode when ready.
@@ -77,17 +77,18 @@ OpenMind `v0.2.0` delivers the complete upgrade across seven integrated deep-mod
 - **Seam 1 (`LearningLedger` & `SyncEngine` in Python + TypeScript)**: Cross-language golden fixture parity, two-device offline divergence & HLC merge convergence, mistake-card selection, and `ProactiveBrief` trigger rules.
 - **Seam 2 (`KnowledgeVault` & `LocalVault`)**: Multi-format parsers (`.pdf/.docx/.pptx/.xlsx/.md/.epub/.xmind/.mm/.opml` + images), `SHA-256` figure extraction, **VisualPractice** cue/pixel validation, single-failed-file removal, linked-folder hash-diff sync, `VectorStorePort` parity & `needs_reindex` fingerprinting, **WorkspaceManifest** accuracy, `DomainPack` + `ExamQuestionBank` (`待核` safety) loading, and `Space` cascade deletion (`T08`).
 - **Seam 3 (`VerificationSandbox`)**: `VariantQuestion` & `GeneratedQuiz` `rule_verified` grading and bounded C/C++/Python **ExecutionTraceDiagram** snapshot extraction (timeout, memory limit, pointer cycle handling).
-- **Seam 4 (`TutorWorkflow` & `SyncHub`)**: Middleware probe-before-save & **ReadinessMatrix**, FastAPI + mock WebDAV/S3 delta sync & `.openmind.zip` credential-stripping round-trip, **OutboundConsent** gates (LLM, Vision OCR, **Scratchpad** diagnosis), **StudySummary** drift detection, binary `.apkg` SQLite/ZIP validity, `SKILL.md` routing, and `T01` to `T08` golden eval.
+- **Seam 4 (`TutorWorkflow` & `SyncHub`)**: Middleware probe-before-save & **ReadinessMatrix**, FastAPI + mock WebDAV/S3 delta sync & `.verafolio.zip` credential-stripping round-trip, **OutboundConsent** gates (LLM, Vision OCR, **Scratchpad** diagnosis), **StudySummary** drift detection, binary `.apkg` SQLite/ZIP validity, `SKILL.md` routing, and `T01` to `T08` golden eval.
 - **Seam 5 (`WorkbenchUI` Playwright at `1440x900` & `360x800`)**: Zero-server standalone study loop, two-context sync convergence, corner Settings/Readiness drawer, dual-axis i18n (`zh-CN`/`en-US`), upload stage progress bar, synthetic `PointerEvent` (`pointerType: 'pen'`) on **InkLayer** & **Scratchpad**, **MicroTutorThread**, **InteractiveWidget** & **ExecutionTraceDiagram** steppers, **11408** / **Guokao** pack activation, and dismissible **ProactiveBrief**.
 
-## Workbench, review, model reliability and sources (issues 18 to 21)
+## Workbench, review, model reliability, sources and project migration (issues 18 to 22)
 
-After #17, implement these four independent slices in separate worktrees. All four block release #15. The linked acceptance criteria form part of this spec.
+After #17, implement these five independent slices in separate worktrees. All five block release #15. The linked acceptance criteria form part of this spec.
 
 - [18. Reading and tutoring](issues/18-reading-and-tutoring.md) adapts the workbench to each pane and gives learners control of conversations, reading, memory evidence and proposed revisions.
 - [19. Mistake review and planning](issues/19-mistake-review-and-planning.md) keeps a persistent mistake book, schedules spaced reviews and exports reviews and tasks to calendars.
 - [20. Model reliability and usage](issues/20-model-reliability-and-usage.md) handles provider failures, incomplete responses, tool validation, context budgets and private usage accounting.
 - [21. Retrieval, sources and diagnostics](issues/21-retrieval-sources-and-diagnostics.md) adds textbook retrieval, cited media study, linked sources, research discovery and a command line.
+- [22. VeraFolio project migration](issues/22-verafolio-project-migration.md) supersedes the #16 namespace freeze and #07 export name. Use VeraFolio throughout the repository, `verafolio` for code and commands, `VERAFOLIO_*` for configuration and `.verafolio.zip` for new backups. Preserve Android upgrades, local data, existing archives and sync history. Account for each remaining legacy identifier.
 
 Use `D:/Projects/DeepTutor` only as a read-only reference for architecture and interactions. Adapt the relevant behavior to VeraFolio's existing modules. Keep a single workbench and the subject-independent core. Preserve zero-server **LocalVault** operation on Web, Windows and Android, HLC-ordered **SyncEnvelope** convergence and deterministic **LearningLedger** replay. Enforce **Space** isolation, **ExcludedPage** filters, verifiable **Citation** links and **OutboundConsent** for each external destination. Study data and credentials stay out of logs and screenshots.
 

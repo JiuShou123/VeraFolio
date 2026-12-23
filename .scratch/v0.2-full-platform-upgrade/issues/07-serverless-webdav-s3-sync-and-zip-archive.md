@@ -6,6 +6,8 @@
 
 **Status:** resolved
 
+**Later decision:** [#22](22-verafolio-project-migration.md) supersedes the original export name. Keep this format readable and use `.verafolio.zip` for new backups.
+
 - [x] `WebDavS3SyncAdapter` implements the same `SyncTransportPort` as `FastApiSyncAdapter`, writing append-only per-device **SyncEnvelope** segments and `blobs/<sha256>` objects without relying on custom server-side code or file locking (Seam 2 and Seam 4).
 - [x] On Android, Windows, and Web, a student starting in standalone mode with no server URL can configure a WebDAV or S3 **SyncEndpoint**, run probe-before-save verification, trigger one-tap or automatic sync, and see clear sync badges (`本地独立`, `已同步`, `待同步`, or retryable failure) in the header and Settings drawer (Seam 5).
 - [x] Concurrent offline edits from two independent browser/client contexts syncing through a local WebDAV/S3 test server converge identically with zero data loss or duplicate **Attempt** counting (Seam 4 and Seam 5).
