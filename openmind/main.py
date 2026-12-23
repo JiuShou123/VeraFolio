@@ -41,6 +41,7 @@ from .curated import (
     Citation,
     QueueDiagram,
 )
+from .domain import Domain, Drill, read_domain
 from .generated import GenerateQuiz, generate_quiz
 from .learning_ledger import Replay, SprintItem, SprintOverlay
 from .materials import Heading, register_materials
@@ -160,6 +161,7 @@ class SpaceSummary(Scope):
 
 
 class CreateSpace(Scope):
+    domain: Domain = Field(default_factory=Domain)
     coverage: Coverage | None = None
 
 
@@ -191,6 +193,7 @@ class PausedQuiz(TypedDict):
 
 
 class Workbench(SpaceSummary):
+    domain: Domain
     tutor_available: bool
     outbound_consent: bool
     review: Review = Field(exclude=True)
@@ -293,6 +296,7 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
         diagram = TAIL_DIAGRAM if conflict and conflict.active == "tail" else DIAGRAM
     state = Workbench(
         **space,
+        domain=await read_domain(db, space["id"]),
         tutor_available=llm is not None,
         outbound_consent=await consent_active(db, space["id"]),
         material_space=not curated,
@@ -460,8 +464,40 @@ def create_app(
             scope.coverage = {scope.subject: [scope.chapter]}
         validate_coverage(scope.coverage, scope.chapter)
         async with engine.begin() as db:
-            query = insert(spaces).values(id=uuid4(), **scope.model_dump()).returning(spaces)
-            return await workbench(db, (await db.execute(query)).mappings().one())
+            query = insert(spaces).values(id=uuid4(), **scope.model_dump(exclude={"domain"})).returning(spaces)
+            space = (await db.execute(query)).mappings().one()
+            if scope.domain.pack or scope.domain.skills:
+                await scope.domain.save(db, space["id"])
+            return await workbench(db, space)
+
+    @app.put("/api/spaces/{space_id}/domain")
+    async def mount(space_id: UUID, domain: Domain) -> Workbench:
+        async with engine.begin() as db:
+            current = select(spaces).where(spaces.c.id == space_id).with_for_update()
+            space = (await db.execute(current)).mappings().first()
+            if not space:
+                raise HTTPException(404, "学习空间不存在")
+            await domain.save(db, space_id)
+            await db.execute(text("DELETE FROM tutor_requests WHERE space_id=:space"), {"space": space_id})
+            return await workbench(db, space)
+
+    @app.get("/api/spaces/{space_id}/drills/{key}")
+    async def read_drill(space_id: UUID, key: str) -> Drill | None:
+        async with engine.connect() as db:
+            return await db.scalar(text("""
+                SELECT body FROM study_records WHERE space_id=:space AND kind='drill' AND id=:key
+            """), {"space": space_id, "key": key})
+
+    @app.put("/api/spaces/{space_id}/drills", status_code=204)
+    async def save_drill(space_id: UUID, drill: Drill):
+        async with engine.begin() as db:
+            if not await db.scalar(select(spaces.c.id).where(spaces.c.id == space_id).with_for_update()):
+                raise HTTPException(404, "学习空间不存在")
+            await db.execute(text("""
+                INSERT INTO study_records (space_id,kind,id,body)
+                VALUES (:space,'drill',:id,CAST(:body AS jsonb))
+                ON CONFLICT (space_id,kind,id) DO UPDATE SET body=excluded.body
+            """), {"space": space_id, "id": drill.id, "body": drill.model_dump_json()})
 
     @app.get("/api/spaces/{space_id}")
     async def read_space(space_id: UUID) -> Workbench:
@@ -479,6 +515,7 @@ def create_app(
             if not await db.scalar(current):
                 raise HTTPException(404, "学习空间不存在")
             await delete_history(db, space_id)
+            await db.execute(text("DELETE FROM study_records WHERE space_id=:space AND kind='drill'"), {"space": space_id})
 
     @app.post("/api/spaces/{space_id}/questions", status_code=201)
     async def import_question(space_id: UUID, item: ImportedQuestion):

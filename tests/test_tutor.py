@@ -142,6 +142,52 @@ async def notes(client, passage="指数极限趋于零"):
     return url, url + "/documents/" + doc.json()["id"]
 
 
+async def test_space_playbooks_are_ordered_preview_bound_and_scoped(database_url):
+    calls = []
+
+    def provider(request):
+        calls.append(json.loads(request.content))
+        return Response(200, text='data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n')
+
+    async with (
+        AsyncClient(base_url="https://model.test/v1/", transport=MockTransport(provider)) as http,
+        workbench_client(database_url, llm=OpenAICompatibleLLM(http, "study")) as client,
+    ):
+        url, _ = await notes(client)
+        other, _ = await notes(client)
+        custom = "---\nname: on\ndescription: >\n  Check work\n---\nInclude dimensions."
+        mount = {"pack": "11408", "preset": "tail", "skills": [custom]}
+        assert (await client.put(url + "/domain", json=mount)).status_code == 200
+        assert (await client.get(url)).json()["domain"] == mount
+        preview = url + "/tutor/preview"
+        for task in ["explanation", "summary", "rubric"]:
+            ask = {"query": "指数极限", "task": task}
+            data = (await client.post(preview, json=ask)).json()
+            rules = data["playbook"]
+            assert "rear" in rules and "Include dimensions." in rules and task in rules
+            if task == "rubric":
+                assert not data["passages"]
+            assert (await client.post(other + "/tutor/preview", json=ask)).json()["playbook"] == ""
+            body = {"token": data["token"], "confirm": True}
+            assert events(await client.post(url + "/tutor/stream", json=body))[-1][0] == "done"
+            assert rules in calls[-1]["messages"][0]["content"]
+        old = (await client.post(preview, json=ask)).json()
+        assert (await client.put(url + "/domain", json={"pack": "guokao"})).status_code == 200
+        reply = await client.post(url + "/tutor/stream", json={"token": old["token"], "confirm": True})
+        assert reply.status_code == 409
+        assert "申论" in (await client.post(preview, json=ask)).json()["playbook"]
+        for invalid in [{"pack": "missing"}, {"skills": [custom, custom]}, {"skills": ["bad"]}]:
+            assert (await client.put(url + "/domain", json=invalid)).status_code == 422
+        assert len(calls) == 3
+        drill = {"id": "f" * 64, "seconds": 3, "marked": [0], "answer": "own text"}
+        path = "/drills/" + drill["id"]
+        assert (await client.put(url + "/drills", json=drill)).status_code == 204
+        assert (await client.get(url + path)).json() == drill
+        assert (await client.get(other + path)).json() is None
+        assert (await client.request("DELETE", url + "/history", json={"confirm": True})).status_code == 204
+        assert (await client.get(url + path)).json() is None
+
+
 async def test_preview_only_includes_live_in_scope_passages_before_consent(database_url):
     async with workbench_client(database_url, llm=DeterministicFakeLLM()) as client:
         await notes(client, "指数极限外部私密")

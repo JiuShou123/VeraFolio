@@ -112,7 +112,9 @@ function Actions({ anchor, citation }: { anchor: Omit<Anchor, 'fingerprint'>; ci
       </form>
       {tutorAvailable && (preview && preview.output_language === output ? <div className="grid gap-2">
         <p>{preview.provider} · {preview.model} · {preview.output_language}</p>
-        <p>{t('仅发送以下选段和问题', 'Send only this quote and question')}</p>
+        <p>{preview.playbook ? t('发送以下技能、选段和问题', 'Send these instructions, quote and question')
+          : t('仅发送以下选段和问题', 'Send only this quote and question')}</p>
+        {preview.playbook && <pre className="whitespace-pre-wrap wrap-anywhere">{preview.playbook}</pre>}
         <blockquote>{preview.quote}</blockquote>
         <p>{preview.query}</p>
         <div className="flex flex-wrap gap-2">

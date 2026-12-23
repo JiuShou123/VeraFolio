@@ -1,0 +1,17 @@
+{
+  "name": ["国考", "National Civil Service"],
+  "skills": ["material-review"],
+  "conventions": {},
+  "courses": [],
+  "views": [
+    {"subject": "行测", "title": ["行测 · 限时训练", "XC · timed drills"], "mode": "timed",
+      "modules": [
+        ["言语理解与表达", "Verbal reasoning", 50], ["判断推理", "Reasoning", 60],
+        ["数量关系", "Quantitative", 90], ["资料分析", "Data analysis", 75],
+        ["常识判断", "General knowledge", 30], ["政治理论", "Political theory", 40]
+      ],
+      "rubric": [["核对图表标题、单位与基期", "Check chart, units and base period"], ["先估算数量级，再按选项间距决定精度", "Estimate first, then round to separate choices"]]},
+    {"subject": "申论", "title": ["申论 · 材料批注", "SL · annotated reading"], "mode": "markup",
+      "rubric": [["概括材料中的核心问题", "Identify the central problem"], ["逐点引用材料事实", "Cite evidence for each point"], ["对策注明责任主体和行动", "Name the actor and action"], ["核对字数与文体要求", "Check length and format"]]}
+  ]
+}

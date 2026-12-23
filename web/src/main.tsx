@@ -39,6 +39,8 @@ import { CitedPage, Figures, locator, Reading, SourceReview } from './Reading'
 import { Selectable } from './Selection'
 import { Flashcards } from './Flashcards'
 import { Generate } from './Generate'
+import { DomainPack, PackPicker } from './packs/DomainPack'
+import { packs } from './packs/domain'
 import { Summary } from './StudySummary'
 import { Quiz } from './Quiz'
 import { masteryBadgeClass, masteryLabel, PersonalHistory, ResultsLedger, ResultsReview } from './Results'
@@ -195,7 +197,10 @@ function SpaceCreateForm({ onCancel }: { onCancel?: () => void }) {
   const create = useMutation({
     mutationKey: createSpaceKey,
     networkMode: 'always',
-    mutationFn: (scope: FormData) => request<Workbench>('', 'POST', Object.fromEntries(scope)),
+    mutationFn: (scope: FormData) => {
+      const { pack, ...fields } = Object.fromEntries(scope)
+      return request<Workbench>('', 'POST', { ...fields, domain: { pack, preset: '', skills: [] } })
+    },
     onSuccess: async (space) => {
       client.setQueryData(['space', space.id], space)
       await client.invalidateQueries({ queryKey: ['spaces'] })
@@ -221,6 +226,7 @@ function SpaceCreateForm({ onCancel }: { onCancel?: () => void }) {
         {t('当前章节', 'Current chapter')}
         <input name="chapter" placeholder={t('例如 极限', 'e.g. Limits')} required maxLength={80} pattern=".*\S.*" />
       </label>
+      <PackPicker />
       <div className="flex flex-wrap gap-2">
         {onCancel && (
           <button type="button" disabled={create.isPending} onClick={onCancel}>
@@ -694,6 +700,8 @@ function Chapter({
   const centerPane = (
     <section key="center" className="om-pane-center om-scroll-pane" aria-label={t('学习主区', 'Study')}>
       <div className="om-focus-inner">
+        {space.domain.pack && showReading && !sourceRefresh && !space.quiz_pending &&
+          <DomainPack key={space.id + space.domain.pack} space={space} />}
         {showDeck && showSources && !sourceRefresh && !space.quiz_pending &&
           <Flashcards space={space} close={() => setShowDeck(false)} />}
         {showSummary && showReading && !sourceRefresh && !space.quiz_pending &&
@@ -921,6 +929,7 @@ function Chapter({
               >
                 {catalog.map((item) => (
                   <option key={item.id} value={item.id}>
+                      {item.id === space.id && space.domain.pack && t(...packs.get(space.domain.pack)!.name) + ' · '}
                     {item.subject} · {item.chapter}
                   </option>
                 ))}

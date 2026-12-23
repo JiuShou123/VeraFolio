@@ -7,6 +7,7 @@ type Flashcard = Anchor & { id: string; front: string; back: string }
 export type Thread = { turns: Turn[]; saved: boolean }
 export type StudyRecords = { threads: Turn[]; flashcards: Flashcard[]; summaries: Section[] }
 export type SelectionPreview = {
+  playbook: string
   provider: string; model: string; quote: string; query: string; output_language: 'zh-CN' | 'en-US'; token: string
 }
 export type SelectionRequest = {

@@ -46,6 +46,7 @@ class Anchor(Unit):
 
 
 class Consent(BaseModel, extra="forbid"):
+    playbook: str = ""
     provider: str
     model: str
     quote: str
@@ -162,6 +163,7 @@ def register_study(app, vault, spaces, workbench, llm):
             model = (await managed_models(db, space_id, llm)).main
             preview = Consent(
                 provider=llm.provider, model=model, quote=quote, query=query,
+                playbook=state.domain.playbook("explanation"),
                 output_language=change.output_language,
                 token=change.consent.token if change.consent else uuid4(),
             )
@@ -177,7 +179,7 @@ def register_study(app, vault, spaces, workbench, llm):
                 raise HTTPException(409, "请重新预览。")
             question = AskTutor(query=query, output_language=change.output_language)
             try:
-                answer = "".join([part async for part in llm.stream(question, [quote], model, {})])
+                answer = "".join([part async for part in llm.stream(question, [quote], model, {"playbook": preview.playbook})])
             except HTTPError:
                 # Commit the consumed one-shot consent even if the stream fails.
                 return JSONResponse({"detail": "模型服务中断，请重新预览。"}, status_code=502)

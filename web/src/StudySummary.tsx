@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { request, type Workbench } from './api'
 import { useLanguage } from './language'
 import { locator, Reading } from './Reading'
-import { WidgetText } from './Tutor'
+import { Tutor, WidgetText } from './Tutor'
 import type { Heading, StudySummary } from './study'
 
 export function Summary({ space, close }: { space: Workbench; close: () => void }) {
@@ -62,6 +62,12 @@ export function Summary({ space, close }: { space: Workbench; close: () => void 
         </form>}
     </> : <>
       <button className="self-start" onClick={() => setEditing(true)}>{t('编辑大纲', 'Edit outline')}</button>
+      {space.tutor_available && (space.domain.pack || space.domain.skills.length > 0) &&
+        data.sections.some(s => s.citation) && <details>
+          <summary className="min-h-11 cursor-pointer">{t('请模型汇总原文','Ask for a source summary')}</summary>
+          <Tutor space={space} task="summary" initial={(t('根据原文汇总要点。','Summarize the sources. ') +
+            data.sections.filter(s => s.citation).map(s => s.title).join(' · ')).slice(0,500)} />
+        </details>}
       {data.sections.map(({ id, title, citation, blocks }) => <section key={id} className="grid gap-3">
         <h3>{title}</h3>
         {!citation ? <div className="flex flex-wrap items-center gap-2">
