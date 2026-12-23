@@ -4,7 +4,7 @@ import { AttemptGrade } from './AttemptGrade'
 import { choiceKeys, type Action, type Attempt, type Workbench, type PracticeCard, type VariantOrigin } from './api'
 import { Reading } from './Reading'
 import { pendingSync, Privacy, storageError, SyncStatus } from './Privacy'
-import { practiceSelection } from './storage'
+import { practiceSelection, server } from './storage'
 import { Tutor } from './Tutor'
 
 export function variantLabel(origin: VariantOrigin, status: Attempt['verification_status']) {
@@ -63,7 +63,7 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
   function pick(selection: string) {
     setSelection({ sheet: selection })
     study({ practice_token, selection }, {
-      onError: (_, __, stored) => setSelection({ sheet: selection, local: !!stored }),
+      onError: (_, __, stored) => setSelection({ sheet: selection, local: !!stored && !!server }),
     })
   }
   const { result } = space

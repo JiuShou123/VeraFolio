@@ -1,0 +1,349 @@
+[
+  {
+    "name": "aligned blanks, wrong, uncertain and skipped",
+    "batches": [
+      {
+        "batch_token": "a",
+        "sheet": "Ａ，Ｂ？,,跳,?,D",
+        "confirm_blanks": true,
+        "questions": [
+          {
+            "id": "q1",
+            "topic": "one",
+            "answer": "A",
+            "options": [],
+            "verification_status": "curated"
+          },
+          {
+            "id": "q2",
+            "topic": "two",
+            "answer": "B",
+            "options": [],
+            "verification_status": "curated"
+          },
+          {
+            "id": "q3",
+            "topic": "three",
+            "answer": "C",
+            "options": [],
+            "verification_status": "curated"
+          },
+          {
+            "id": "q4",
+            "topic": "four",
+            "answer": "A",
+            "options": [],
+            "verification_status": "curated"
+          },
+          {
+            "id": "q5",
+            "topic": "five",
+            "answer": "B",
+            "options": [],
+            "verification_status": "curated"
+          },
+          {
+            "id": "q6",
+            "topic": "six",
+            "answer": "C",
+            "options": [],
+            "verification_status": "curated"
+          }
+        ]
+      }
+    ],
+    "options": {},
+    "estimates": {
+      "one": 2,
+      "two": 2,
+      "three": 3,
+      "four": 4,
+      "five": 3,
+      "six": 5
+    },
+    "plan": {
+      "minutes": 7
+    },
+    "expected": {
+      "counts": {
+        "right": 2,
+        "unanswered": 1,
+        "self_skipped": 1,
+        "unknown": 1,
+        "wrong": 1
+      },
+      "mastery": {
+        "one": "verified_once",
+        "two": "needs_verification",
+        "three": "unverified",
+        "four": "unverified",
+        "five": "needs_remediation",
+        "six": "needs_remediation"
+      },
+      "queue": ["five","six","two"],
+      "skipped": ["four","three"],
+      "evidence": {
+        "one": ["q1"]
+      },
+      "retest": {
+        "total": 3,
+        "passed": 0,
+        "not_started": 3,
+        "assisted": 0,
+        "missing": 0,
+        "failed": 0,
+        "abandoned": 0
+      },
+      "sprint": {
+        "minutes": 7,
+        "brief": false,
+        "review_minutes": 2,
+        "covered": [
+          {"topic":"five","minutes":3,"reason":"答错或不会，先核对关键一步"},
+          {"topic":"two","minutes":2,"reason":"待独立验证，换一道新题"}
+        ],
+        "deferred": [
+          {"topic":"six","minutes":5,"reason":"时间不足"},
+          {"topic":"one","minutes":2,"reason":"时间不足"},
+          {"topic":"three","minutes":3,"reason":"本轮跳过"},
+          {"topic":"four","minutes":4,"reason":"本轮跳过"}
+        ]
+      }
+    }
+  },
+  {
+    "name": "retests, dispute, suspended convention, changed key and unseen variant",
+    "batches": [
+      {
+        "batch_token": "a",
+        "sheet": "?,B,B,A,?,跳,A,A,A",
+        "questions": [
+          {
+            "id": "q0",
+            "topic": "learn",
+            "options": ["a","b","c","d"],
+            "answer": "A",
+            "verification_status": "curated"
+          },
+          {
+            "id": "q1",
+            "topic": "assist",
+            "options": ["a","b","c","d"],
+            "answer": "A",
+            "verification_status": "curated"
+          },
+          {
+            "id": "q2",
+            "topic": "missing",
+            "options": ["a","b","c","d"],
+            "answer": "A",
+            "verification_status": "curated"
+          },
+          {
+            "id": "q3",
+            "topic": "disputed",
+            "options": ["a","b","c","d"],
+            "answer": "A",
+            "verification_status": "curated"
+          },
+          {
+            "id": "q4",
+            "topic": "suspended",
+            "options": ["a","b","c","d"],
+            "answer": "A",
+            "verification_status": "curated"
+          },
+          {
+            "id": "q5",
+            "topic": "setaside",
+            "options": ["a","b","c","d"],
+            "answer": "A",
+            "verification_status": "curated"
+          },
+          {
+            "id": "q6",
+            "topic": "fixed",
+            "options": ["a","b","c","d"],
+            "answer": "B",
+            "verification_status": "curated"
+          },
+          {
+            "id": "q7",
+            "topic": "draft",
+            "options": ["a","b","c","d"],
+            "answer": "A",
+            "verification_status": "unverified"
+          },
+          {
+            "id": "q8",
+            "topic": "redo",
+            "options": ["a","b","c","d"],
+            "answer": "A",
+            "verification_status": "curated"
+          }
+        ]
+      },
+      {
+        "batch_token": "b",
+        "round_token": "a",
+        "sheet": "√",
+        "hints_used": 0,
+        "questions": [
+          {
+            "id": "b",
+            "variant": true,
+            "topic": "learn",
+            "options": ["√","×"],
+            "answer": "√",
+            "verification_status": "rule_verified"
+          }
+        ]
+      },
+      {
+        "batch_token": "c",
+        "round_token": "a",
+        "sheet": "√",
+        "hints_used": 1,
+        "questions": [
+          {
+            "id": "c",
+            "variant": true,
+            "topic": "assist",
+            "options": ["√","×"],
+            "answer": "√",
+            "verification_status": "rule_verified"
+          }
+        ]
+      },
+      {
+        "batch_token": "d",
+        "round_token": "a",
+        "sheet": "√",
+        "hints_used": 0,
+        "questions": [
+          {
+            "id": "d",
+            "variant": true,
+            "topic": "learn",
+            "options": ["√","×"],
+            "answer": "√",
+            "verification_status": "rule_verified"
+          }
+        ]
+      },
+      {
+        "batch_token": "e",
+        "round_token": "a",
+        "sheet": "√",
+        "hints_used": 0,
+        "questions": [
+          {
+            "id": "q8",
+            "variant": true,
+            "topic": "redo",
+            "options": ["√","×"],
+            "answer": "√",
+            "verification_status": "rule_verified"
+          }
+        ]
+      }
+    ],
+    "options": {
+      "disputed": [
+        ["a","q3"]
+      ],
+      "suspended": ["suspended"],
+      "missing": ["missing"],
+      "answer_keys": [
+        ["a","q6","A"]
+      ]
+    },
+    "estimates": {
+      "suspended": 3,
+      "disputed": 3,
+      "learn": 2,
+      "assist": 5,
+      "missing": 6
+    },
+    "plan": {
+      "minutes": null,
+      "brief": true,
+      "focus": "assist"
+    },
+    "expected": {
+      "counts": {
+        "unknown": 1,
+        "wrong": 2,
+        "self_skipped": 1,
+        "right": 2,
+        "unverified": 1
+      },
+      "mastery": {
+        "learn": "provisionally_mastered",
+        "assist": "needs_verification",
+        "missing": "needs_remediation",
+        "disputed": "conflict_suspended",
+        "suspended": "conflict_suspended",
+        "setaside": "unverified",
+        "fixed": "verified_once",
+        "draft": "unverified",
+        "redo": "needs_verification"
+      },
+      "queue": ["missing","assist","redo"],
+      "skipped": ["setaside"],
+      "evidence": {
+        "learn": ["b","d"],
+        "fixed": ["q6"]
+      },
+      "retest": {
+        "total": 3,
+        "passed": 1,
+        "not_started": 0,
+        "assisted": 1,
+        "missing": 1,
+        "failed": 0,
+        "abandoned": 0
+      },
+      "sprint": {
+        "minutes": null,
+        "brief": true,
+        "review_minutes": 0,
+        "covered": [
+          {"topic":"assist","minutes":5,"reason":"手动指定 · 待独立验证，换一道新题"}
+        ],
+        "deferred": [
+          {"topic":"missing","minutes":6,"reason":"单卡暂缓"},
+          {"topic":"learn","minutes":2,"reason":"单卡暂缓"},
+          {"topic":"suspended","minutes":3,"reason":"暂停计分，需确认约定或异议"},
+          {"topic":"disputed","minutes":3,"reason":"暂停计分，需确认约定或异议"}
+        ]
+      }
+    }
+  },
+  {
+    "name": "invalid later token precedes blank confirmation",
+    "batches": [
+      {
+        "batch_token": "a",
+        "sheet": ",A",
+        "questions": [
+          {
+            "id": "a",
+            "topic": "one",
+            "options": ["a","b","c","d"],
+            "answer": "A",
+            "verification_status": "curated"
+          },
+          {
+            "id": "b",
+            "topic": "two",
+            "options": ["√","×"],
+            "answer": "√",
+            "verification_status": "curated"
+          }
+        ]
+      }
+    ],
+    "error": "第 2 项无法识别"
+  }
+]

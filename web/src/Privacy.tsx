@@ -1,3 +1,4 @@
+import { server } from './storage'
 import { createContext, useContext } from 'react'
 import { createPortal } from 'react-dom'
 
@@ -25,7 +26,7 @@ export function SyncStatus({ label, status, conflict, local }: {
   const unsaved = status.startsWith('尚未保存')
   const state = unsaved
     ? panel.offline && local ? '离线暂存' : '未同步'
-    : status === '已保存' ? '已同步' : status
+    : server && status === '已保存' ? '已同步' : status
   return createPortal(
     <>
       <p aria-live="polite">{label} · {state}</p>

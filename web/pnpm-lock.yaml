@@ -172,6 +172,12 @@ importers:
       '@tanstack/react-router':
         specifier: ^1
         version: 1.171.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@tauri-apps/api':
+        specifier: ^2.13.0
+        version: 2.13.0
+      '@tauri-apps/plugin-sql':
+        specifier: ^2.7.0
+        version: 2.7.0
       lucide-react:
         specifier: ^0.560.0
         version: 0.560.0(react@19.3.1)
@@ -181,6 +187,9 @@ importers:
       react-dom:
         specifier: ^19
         version: 19.3.1(react@19.3.1)
+      wa-sqlite:
+        specifier: ^1.0.0
+        version: 1.0.0
     devDependencies:
       '@playwright/test':
         specifier: ^1.66.1
@@ -476,6 +485,9 @@ packages:
   '@tanstack/store@0.11.3':
     resolution: {integrity: sha512-/Mt3h2Qe67HmRMc5SJ+8jM2Fp7O4fBbwOlS0ujUvx34KgAvkvdLSHrJatv0PJG5fbvlDsACTawMMY4ptCpVI8w==}
 
+  '@tauri-apps/api@2.13.0':
+    resolution: {integrity: sha512-O0uLpOZcFxbHMtkSv8sE6WNTuoUu4pOHtKQn0R6GPAFNJaOgaFa+LrR3emw1jRWA9ebVC8PZUS3Q2p881yFNrA==}
+
   '@tauri-apps/cli-darwin-arm64@2.13.1':
     resolution: {integrity: sha512-tO1ccskWjKL93g2o4Qw6NxWQ8zV9EnVMzhjmGQ5neW/H7++sZxYIac3ZhHEVyMtxTrmWZVh+oH+m1xYFDrY7sg==}
     engines: {node: '>= 10'}
@@ -551,6 +563,9 @@ packages:
     resolution: {integrity: sha512-vWZwWKQonYVj82KWxLXXfY4v6wao53t+yFaDvwe+widsox7UJ2yJlzM/RKPFRyjNABkg9RTG6m7QprmZuyHk7g==}
     engines: {node: '>= 10'}
     hasBin: true
+
+  '@tauri-apps/plugin-sql@2.7.0':
+    resolution: {integrity: sha512-pq1kEWPhmC9Yxl55kUJDSNgbWa7uOl+RRjFWUNrqLIzcWfhIhQ69M9zVlIDTGSyl6Jxq5omckK7PhcHETez2Ug==}
 
   '@types/node@24.19.5':
     resolution: {integrity: sha512-ec/rFZqAUZi/EC7ULlCz+5PA1LhVyJRuKosNWxIwxqmTBl2s3HrNfHePxJboPKzzjPl4POoSp1b0bSyrjz2sRQ==}
@@ -830,6 +845,9 @@ packages:
       yaml:
         optional: true
 
+  wa-sqlite@1.0.0:
+    resolution: {integrity: sha512-Kyybo5/BaJp76z7gDWGk2J6Hthl4NIPsE+swgraEjy3IY6r5zIR02wAs1OJH4XtJp1y3puj3Onp5eMGS0z7nUA==}
+
 snapshots:
 
   '@jridgewell/gen-mapping@0.3.13':
@@ -1017,6 +1035,8 @@ snapshots:
 
   '@tanstack/store@0.11.3': {}
 
+  '@tauri-apps/api@2.13.0': {}
+
   '@tauri-apps/cli-darwin-arm64@2.13.1':
     optional: true
 
@@ -1063,6 +1083,10 @@ snapshots:
       '@tauri-apps/cli-win32-arm64-msvc': 2.13.1
       '@tauri-apps/cli-win32-ia32-msvc': 2.13.1
       '@tauri-apps/cli-win32-x64-msvc': 2.13.1
+
+  '@tauri-apps/plugin-sql@2.7.0':
+    dependencies:
+      '@tauri-apps/api': 2.13.0
 
   '@types/node@24.19.5':
     dependencies:
@@ -1251,3 +1275,5 @@ snapshots:
       fsevents: 2.3.3
       jiti: 2.7.0
       napi-windows-process-start-time: 0.1.0
+
+  wa-sqlite@1.0.0: {}

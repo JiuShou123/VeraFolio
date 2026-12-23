@@ -46,6 +46,7 @@ export function Sprint({
   pending: boolean
 }) {
   const preview = useMutation({
+    networkMode: 'always',
     mutationFn: (options: SprintRequest) =>
       request<SprintOverlay>('/' + space.id + '/sprint', 'POST', options),
   })

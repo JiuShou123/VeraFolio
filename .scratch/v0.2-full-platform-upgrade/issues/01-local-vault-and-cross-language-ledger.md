@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Launching Web, Windows, or Android without configuring a server URL opens directly into standalone **LocalVault** mode (never blocking behind a mandatory backend connection gate).
 - [ ] **LocalVault** persists **Space** records, **SourceDocument** units, **ExcludedPage** selections, **Question** pools, **DraftSubmission** state, **Attempt** facts, **Dispute** flags, and **ActiveConvention** choices across page reloads and app restarts (native SQLite on Tauri targets; OPFS/IndexedDB SQLite on Web).

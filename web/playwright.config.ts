@@ -11,11 +11,20 @@ const auth = process.env.OPENMIND_AUTH_PORT ?? '58103'
 const token = (process.env.OPENMIND_TEST_AUTH_TOKEN ??= randomUUID())
 const web = process.env.OPENMIND_WEB_PORT ?? '58102'
 const baseURL = 'http://127.0.0.1:' + web
+const hub = {
+  origin: baseURL, localStorage: [],
+  indexedDB: [{ name: 'openmind', version: 2, stores: [
+    { name: 'drafts', autoIncrement: false, indexes: [], records: [] },
+    { name: 'settings', autoIncrement: false, indexes: [], records: [{ key: 'server', value: baseURL }] },
+  ] }],
+}
 
 export default defineConfig({
   testDir: 'tests',
+  testMatch: '**/*.spec.ts',
+  testIgnore: '**/standalone*.spec.ts',
   workers: 1,
-  use: { baseURL, channel: process.env.PLAYWRIGHT_CHANNEL, screenshot: 'only-on-failure' },
+  use: { baseURL, storageState: { cookies: [], origins: [hub] }, channel: process.env.PLAYWRIGHT_CHANNEL, screenshot: 'only-on-failure' },
   projects: [
     { name: 'desktop', use: { viewport: { width: 1440, height: 900 } } },
     { name: 'mobile', use: { viewport: { width: 360, height: 800 } } },

@@ -417,7 +417,9 @@ function Chapter({
 
   const quizDock = isDesktop && stageKey === 'draft'
   const offline = !!offlineError || !online
-  const backendBadge = offline
+  const backendBadge = !server
+    ? { label: '本地独立', tone: 'om-badge om-badge-ok' }
+    : offline
     ? { label: '连接异常', tone: 'om-badge om-badge-err' }
     : storageUnavailable
       ? { label: '临时连接', tone: 'om-badge om-badge-warn' }
@@ -977,7 +979,7 @@ function Chapter({
                       : '10 分钟冲刺'}
                   </span>
                 </button>
-                {server !== webOrigin && (
+                {(!server || server !== webOrigin) && (
                   <span className={'om-desktop-only ' + backendBadge.tone}>{backendBadge.label}</span>
                 )}
                 <button
@@ -1251,7 +1253,7 @@ function Chapter({
 }
 
 function App() {
-  const [ready, setReady] = useState(!!server)
+  const [ready, setReady] = useState(!storageUnavailable)
   if (!ready)
     return (
       <main className="om-standalone">
@@ -1300,7 +1302,7 @@ function Workspace() {
   const offline = useQuery({
     queryKey: ['offline', selected],
     gcTime: 0,
-    enabled: !!error && !(error instanceof AccessDenied) && !study.data,
+    enabled: !!server && !!error && !(error instanceof AccessDenied) && !study.data,
     queryFn: async () => (await localReview(fallbackId)) ?? (await localDraft(fallbackId))?.space ?? null,
   })
   if (offline.isLoading)
@@ -1325,7 +1327,7 @@ function Workspace() {
           {error instanceof AccessDenied
             ? error.message
             : error
-              ? '无法打开学习空间，请检查连接后重试。'
+              ? server ? '无法打开学习空间，请检查连接后重试。' : '无法打开本机资料库。' + error.message
               : '学习空间不存在'}
         </p>
         <Connection open={!!error} />

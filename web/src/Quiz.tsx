@@ -11,21 +11,17 @@ import {
   type Question,
   type Workbench,
 } from './api'
-import { localDraft, unsavedSheet } from './storage'
+import { localDraft, server, unsavedSheet } from './storage'
+import { parseAnswer } from './ledger'
 import { pendingSync, storageError, SyncStatus } from './Privacy'
 
 function preview(question: Question, raw = '') {
-  const value = raw
-    .trim()
-    .toUpperCase()
-    .replace(/[ＡＢＣＤ？]/g, (c) => 'ABCD?'['ＡＢＣＤ？'.indexOf(c)])
-  if (!value || value === '稍后') return { label: '未答', confidence: 'unanswered' }
-  if (value === '?') return { label: '不会', confidence: 'unknown' }
-  if (value === '跳') return { label: '跳过', confidence: 'self_skipped' }
-  const [choice, flag] = value
-  if (!choiceKeys(question.options).includes(choice) || (value.length > 1 && value !== choice + '?'))
-    return { label: '无效' }
-  return { choice, uncertain: !!flag, label: flag ? choice + ' 不确定' : choice }
+  const answer = parseAnswer(raw, choiceKeys(question.options))
+  if (!answer) return { label: '无效' }
+  const { choice, confidence } = answer
+  if (!choice) return { confidence, label: confidence === 'unknown' ? '不会' : confidence === 'self_skipped' ? '跳过' : '未答' }
+  const uncertain = confidence === 'uncertain'
+  return { choice, uncertain, label: uncertain ? choice + ' 不确定' : choice }
 }
 
 type QuizProps = {
@@ -246,7 +242,7 @@ export function Quiz({
       .catch((error) => {
         if (version.current !== editNumber) return
         const reason = error instanceof TypeError ? '请检查网络连接。' : error.message
-        setStatus(pendingSync + reason)
+        setStatus((server ? pendingSync : storageError) + reason)
       })
   }
 

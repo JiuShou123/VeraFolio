@@ -41,7 +41,7 @@ export const webOrigin = location.hostname === 'tauri.localhost' || location.pro
   : location.origin
 const saved = await transaction<string>('settings', 'readonly', (store) => store.get('server')).catch(() => null)
 export const storageUnavailable = saved === null
-export let server = storageUnavailable ? '' : saved ?? webOrigin
+export let server = saved ?? ''
 let temporaryToken = ''
 
 export function tokenForServer() {
@@ -76,6 +76,7 @@ function draft<T>(key: IDBValidKey, value?: T | null) {
 }
 
 export async function localDraft(id: string, value?: LocalDraft | null) {
+  if (!server) return
   // Same-origin drafts from before connection settings were keyed by Space ID alone.
   const key = value?.space.draft && memoryKey(id, value.space.draft.batch_token)
   if (key && value?.pending) unsaved.set(key, value)
@@ -85,6 +86,7 @@ export async function localDraft(id: string, value?: LocalDraft | null) {
 }
 
 export function localReview(id: string, value?: Workbench | null) {
+  if (!server) return Promise.resolve(undefined)
   const key = [server, id, tokenForServer() ? 'private-review' : 'review']
   if (value === undefined) return draft<Workbench>(key)
   // Leave unrelated reading pages on the server.
@@ -112,6 +114,7 @@ export async function retainQuestions(id: string, token: string, quiz: Workbench
 }
 
 export async function practiceSelection(id: string, batch: string, value?: string | null) {
+  if (!server) return
   const key = memoryKey(id, batch)
   const local = unsaved.get(key)
   if (value === undefined && typeof local === 'string') return { sheet: local, local: false }
@@ -123,6 +126,7 @@ export async function practiceSelection(id: string, batch: string, value?: strin
 }
 
 export function removeDrafts(matches: (id: string) => boolean) {
+  if (!server) return Promise.resolve()
   for (const key of unsaved.keys()) {
     const [owner, id] = JSON.parse(key)
     if (owner === server && matches(id)) unsaved.delete(key)
