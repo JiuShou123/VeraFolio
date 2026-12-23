@@ -4,7 +4,7 @@
 
 **Blocked by:** 02: Collapsible Corner Profile/Settings Hub, ReadinessMatrix, Main/Task Models & Dual-Axis i18n, 06: SyncEnvelope HLC Event-Log Engine & FastAPI Sync Hub
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] `WebDavS3SyncAdapter` implements the same `SyncTransportPort` as `FastApiSyncAdapter`, writing append-only per-device **SyncEnvelope** segments and `blobs/<sha256>` objects without relying on custom server-side code or file locking (Seam 2 and Seam 4).
 - [ ] On Android, Windows, and Web, a student starting in standalone mode with no server URL can configure a WebDAV or S3 **SyncEndpoint**, run probe-before-save verification, trigger one-tap or automatic sync, and see clear sync badges (`本地独立`, `已同步`, `待同步`, or retryable failure) in the header and Settings drawer (Seam 5).

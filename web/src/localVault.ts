@@ -365,6 +365,12 @@ function repair(space: Workspace, revision: string = crypto.randomUUID()) {
 }
 
 async function request(db: LocalVaultPort, path: string, method: string, body?: object) {
+  if (path === '/archive') {
+    const { backup, restore } = await import('./workspaceZip')
+    if (method === 'GET') return backup(db,body as string[])
+    if (method === 'POST') return restore(db,body as {file: File; confirmed: string[]},repair)
+    throw new Error('Invalid archive operation')
+  }
   if (path === '/sync' && method === 'POST') return fastApiSync(db, body as Hub, repair)
   if (path === '/sync' && method === 'GET') return snapshot(db)
   if (path === '/sync' && method === 'PUT') return mergeArchive(db, body as Archive, repair)

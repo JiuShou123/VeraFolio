@@ -28,7 +28,7 @@ function resolvePart(path: string, target: string) {
   return decodeURIComponent(url.pathname.slice(1))
 }
 
-class Archive {
+export class Archive {
   files: Unzipped
 
   constructor(data: Bytes) {
