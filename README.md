@@ -160,7 +160,7 @@ pnpm --dir web dev
 
 ### 3. 运行全量隔离验收
 
-脚本会自动构建 `openmind-verifier:1` 镜像并拉起临时 `pgvector/pgvector:pg17` 容器，随机分配端口，退出后自动清理，不影响本地开发数据卷：
+脚本会自动构建 `openmind-verifier:2` 镜像并拉起临时 `pgvector/pgvector:pg17` 容器，随机分配端口，退出后自动清理，不影响本地开发数据卷：
 
 ```powershell
 $env:PLAYWRIGHT_CHANNEL = 'chrome'
@@ -215,12 +215,15 @@ $env:ACCESS_TOKEN = Read-Host 'OpenMind 单用户访问令牌' -MaskInput
 - **检索设置。** 独立端默认使用 SQLite，Hub 默认使用 pgvector。打开「设置」中的「中间件」可选择本地词项向量或已探测的嵌入模型。更换模型、维度或数据库后，点「重建索引」。重建成功前仍可查看原文和使用旧索引。
 - **Qdrant。** 独立端填入允许跨域的 HTTPS 地址和可选密钥。Hub 由管理员设置 `OPENMIND_QDRANT_BASE_URL` 和可选的 `OPENMIND_QDRANT_API_KEY`。请保留旧端点访问权限直到旧索引清理完成。外发前可预览待处理的文本。Qdrant 接收向量、空间及片段标识，不接收正文。
 - **外部 LLM / Embedding**：清除 `OPENMIND_FAKE_LLM`，按需配置 `OPENMIND_LLM_BASE_URL`（非本机须 HTTPS）、`OPENMIND_LLM_MODEL`、`OPENMIND_LLM_API_KEY`，以及 1024 维兼容服务 `OPENMIND_EMBEDDING_BASE_URL`、`OPENMIND_EMBEDDING_MODEL`、`OPENMIND_EMBEDDING_API_KEY`。每次外发前均需在界面核对提供方、模型与完整片段，且支持随时按空间撤销授权。
-- **Docker 验算沙箱**：生产限制为非特权用户、只读根文件系统、禁用网络、`0.5 CPU`、`128 MiB` 内存、最多 32 进程与 5 秒超时。单独验证沙箱：
+- **Docker 验算沙箱**：使用非特权用户、只读根文件系统、禁用网络、`0.5 CPU`、`128 MiB` 内存、最多 32 进程。答案核验最多 5 秒。代码轨迹最多 8 秒、128 步、32 个可达节点，每个数组最多 64 项。
+- **代码执行轨迹图**：在「证据与图示」打开。离线示例支持逐行 Python 赋值、整数数组和 `Node(值)`，输入从 `input[0]` 开始。连接服务器后，可明确选择 Docker 运行 Python 或编译带 `main` 的 C/C++ 程序。原生程序从标准输入读取空格分隔的整数，每行写一条语句以便逐步观察。GDB 展示当前栈帧、数值数组和结构体指针。请使用确定性代码，避免随机数、未初始化内存和悬空指针。选择指针并用笔划到预测目标，也可直接选目标。预测只在当前视图生效。
+
+单独验证沙箱：
 
 ```powershell
-docker build -t openmind-verifier:1 verifier
+docker build -t openmind-verifier:2 verifier
 $env:OPENMIND_TEST_DOCKER = '1'
-uv run --locked pytest tests/test_sandbox.py -q
+uv run --locked pytest tests/test_sandbox.py tests/test_trace.py -q
 ```
 
 </details>

@@ -656,7 +656,7 @@ def create_app(
     register_ink(app, vault, read_space, llm)
     register_sync(app, engine)
     register_materials(app, vault, read_space, llm)
-    register_middleware(app, vault, spaces, llm, verify_variant)
+    register_middleware(app, vault, spaces, llm, verify_variant, sandbox)
     register_tutor(app, vault, spaces, workbench, llm, verify_variant)
     register_study(app, vault, spaces, workbench, llm)
     return app

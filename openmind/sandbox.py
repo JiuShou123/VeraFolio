@@ -1,10 +1,27 @@
+import json
 import subprocess
 import time
 from abc import ABC, abstractmethod
-from typing import Literal
+from concurrent.futures import ThreadPoolExecutor
+from typing import Annotated, Literal
 from uuid import uuid4
 
+from pydantic import BaseModel, Field, TypeAdapter
+
 from verifier.runner import calculate
+
+
+class TraceFrame(BaseModel, extra="forbid", strict=True, str_max_length=200):
+    step: int
+    line: int
+    event: Literal["line", "return"]
+    stack_vars: dict[str, str] = Field(max_length=64)
+    array_slots: dict[str, Annotated[list[str], Field(max_length=64)]] = Field(max_length=32)
+    heap_nodes: dict[str, str] = Field(max_length=32)
+    pointer_edges: dict[str, str | None] = Field(max_length=128)
+
+
+Frames = TypeAdapter(Annotated[list[TraceFrame], Field(min_length=1, max_length=128)])
 
 
 class VerificationSandbox(ABC):
@@ -25,6 +42,11 @@ class VerificationSandbox(ABC):
             return "unverified"
         return "rule_verified"
 
+    def trace(
+        self, language: str, source: str, inputs: list[int], max_steps=128, timeout_ms=8000
+    ) -> list[TraceFrame]:
+        raise OSError("Docker required")
+
     @abstractmethod
     def _run(self, script: str, timeout_ms: int) -> str: ...
 
@@ -36,6 +58,30 @@ class LocalDeterministicSandboxAdapter(VerificationSandbox):
 
 class DockerSandboxAdapter(VerificationSandbox):
     def _run(self, script: str, timeout_ms: int) -> str:
+        return self._execute(script.encode("ascii"), timeout_ms, []).decode("ascii").removesuffix("\n")
+
+    def trace(self, language, source, inputs, max_steps=128, timeout_ms=8000):
+        if type(max_steps) is not int or not 1 <= max_steps <= 128 or not 0 < timeout_ms <= 8000:
+            raise ValueError("invalid trace budget")
+        payload = json.dumps([language, source, inputs, max_steps]).encode()
+        try:
+            result = self._execute(payload, timeout_ms, [
+                "--tmpfs=/tmp:rw,exec,nosuid,nodev,size=32m",
+                "--workdir=/tmp", "--entrypoint=python",
+            ], "-IB", "/trace.py")
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode in (125, 126, 127):
+                raise OSError("Docker unavailable") from exc
+            raise ValueError("trace execution failed") from exc
+        frames = Frames.validate_json(result)
+        for i, frame in enumerate(frames, 1):
+            if frame.step != i or i > max_steps or not 0 < frame.line <= source.count("\n") + 1:
+                raise ValueError("invalid trace step")
+            if any(t is not None and t not in frame.heap_nodes for t in frame.pointer_edges.values()):
+                raise ValueError("unknown target")
+        return frames
+
+    def _execute(self, data, timeout_ms, options, *args):
         name = f"openmind-verify-{uuid4().hex}"
         command = [
             "docker",
@@ -55,25 +101,36 @@ class DockerSandboxAdapter(VerificationSandbox):
             "--memory=128m",
             "--memory-swap=128m",
             "--pids-limit=32",
-            "openmind-verifier:1",
+            "--log-driver=none",
+            "--ulimit=cpu=4:4",
+            *options,
+            "openmind-verifier:2",
+            *args,
         ]
-        try:
-            result = subprocess.run(
-                command,
-                input=script.encode("ascii"),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                check=True,
-                timeout=timeout_ms / 1000,
-            )
-        except subprocess.TimeoutExpired:
-            # Killing the CLI leaves the container running until it exits.
-            subprocess.run(
-                ["docker", "rm", "--force", name],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=2,
-            )
-            raise
-        return result.stdout.decode("ascii").removesuffix("\n")
+        # A container can write arbitrary bytes to stdout even if its supervisor redirects the child.
+        def exchange():
+            proc.stdin.write(data)
+            proc.stdin.close()
+            output = proc.stdout.read(1_048_577)
+            if len(output) > 1_048_576:
+                raise ValueError("trace too large")
+            if proc.wait():
+                raise subprocess.CalledProcessError(proc.returncode, command)
+            return output
+
+        with ThreadPoolExecutor(1) as worker, subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        ) as proc:
+            try:
+                return worker.submit(exchange).result(timeout_ms / 1000)
+            except (TimeoutError, ValueError):
+                proc.kill()
+                # Killing the CLI leaves the container running until it exits.
+                try:
+                    subprocess.run(
+                        ["docker", "rm", "--force", name], check=False,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    raise TimeoutError("Docker cleanup timed out") from exc
+                raise

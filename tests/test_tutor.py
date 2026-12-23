@@ -995,6 +995,7 @@ async def test_middleware_probes_before_switching_and_binds_model_and_language_t
             "tutor": "ready",
             "vision": "local_fallback",
             "sandbox": "ready",
+            "native": "blocked",
             "sync": "blocked",
         }
         assert not calls
@@ -1212,3 +1213,30 @@ async def test_changed_deployment_embedding_marks_existing_space_for_rebuild(dat
         assert changed["index_health"] == "needs_reindex"
         assert changed["active"] == manifest["active"]
         assert changed["target"]["dimension"] == 768
+
+
+async def test_hub_refuses_invalid_input_and_unavailable_native_runtime(client):
+    space = (await client.get("/api/spaces")).json()[0]["id"]
+    path = f"/api/spaces/{space}"
+    body = {"source": "x=2", "language": "python", "inputs": []}
+    for invalid in ({"language": "shell"}, {"inputs": [True]}, {"inputs": [0]*65}, {"source": "a"*8193}):
+        assert (await client.post(path + "/trace", json=body | invalid)).status_code == 422
+    assert (await client.post(path + "/trace", json=body)).status_code == 503
+    assert (await client.get(path + "/middleware")).json()["readiness"]["native"] == "blocked"
+
+
+@pytest.mark.skipif(os.getenv("OPENMIND_TEST_DOCKER") != "1", reason="requires Docker")
+async def test_trace_only_returns_completed_frames_and_preserves_workbench(database_url):
+    async with workbench_client(database_url) as client:
+        space = (await client.get("/api/spaces")).json()[0]["id"]
+        path = f"/api/spaces/{space}"
+        before = (await client.get(path)).json()
+        assert (await client.get(path + "/middleware")).json()["readiness"]["native"] == "ready"
+        body = {"source": "x=input[0]+1", "language": "python", "inputs": [5]}
+        response = await client.post(path + "/trace", json=body)
+        assert response.status_code == 200
+        assert response.json()[0]["stack_vars"] == {"x": "6"}
+        assert response.headers["cache-control"] == "no-store"
+        body["source"] = "x=1\ny=0/0"
+        assert (await client.post(path + "/trace", json=body)).status_code == 422
+        assert (await client.get(path)).json() == before

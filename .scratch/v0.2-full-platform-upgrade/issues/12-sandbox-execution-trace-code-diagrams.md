@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: LocalVault Standalone Storage & Cross-Language LearningLedger Parity, 08: Stylus Digital Ink (InkLayer Passage Markup & Scratchpad Step Diagnosis), 11: Five-Tier Declarative InteractiveWidget Visualizers (SVG, Mermaid, Chart.js, GeoGebra & Sandboxed Interactive HTML)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] `VerificationSandbox` (`Seam 3`) executes bounded Python and C/C++ data-structure snippets (`--network=none`, timeout and max-step capped, cycle-safe pointer serialization) and outputs normalized `{step, line, event, stack_vars, array_slots, heap_nodes, pointer_edges}` trace JSON.
 - [ ] Standalone offline clients render bundled/cached trace fixtures and pure client-side Python-subset/JS trace runs out of the box, while **ReadinessMatrix** clearly indicates whether a connected FastAPI Docker hub is available for arbitrary native C/C++ compilation.
