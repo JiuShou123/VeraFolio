@@ -46,6 +46,7 @@
       },
       "queue": ["five","six","two"],
       "skipped": ["four","three"],
+      "mistakes": {"q2":"a","q6":"a"},
       "evidence": {
         "one": [
           {
@@ -188,6 +189,7 @@
       },
       "queue": ["missing","assist","redo"],
       "skipped": ["setaside"],
+      "mistakes": {"q1":"a","q2":"a","c":"c"},
       "evidence": {
         "learn": [
           {
@@ -346,6 +348,7 @@
       },
       "queue": ["failed","foreign","revealed"],
       "skipped": ["abandoned"],
+      "mistakes": {"v0":"v0","v3":"v3"},
       "evidence": {},
       "retest": {
         "total": 4,

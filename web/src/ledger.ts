@@ -67,6 +67,7 @@ export function replay(history: Attempt[], batch: string, {
   const evidence = new Map<string, Attempt[]>()
   const topics = new Set<string>()
   const skipped = new Set<string>()
+  const mistakes = new Map<string, string>()
   const seen = new Set<string>()
   const weak = new Map<string, Exclude<keyof Summary['retest'], 'total'>>()
   const contested = new Set(disputed.map(key => JSON.stringify(key)))
@@ -97,6 +98,8 @@ export function replay(history: Attempt[], batch: string, {
       mastery.set(topic, 'conflict_suspended')
       continue
     }
+    if (a.choice && (!correct || a.hints_used || confidence === 'uncertain'))
+      mistakes.set(a.question_id, a.batch_token)
     if (current) {
       const outcome = correct === null ? confidence : correct ? 'right' : 'wrong'
       counts[outcome] = (counts[outcome] ?? 0) + 1
@@ -133,7 +136,7 @@ export function replay(history: Attempt[], batch: string, {
     counts, mastery: Object.fromEntries(mastery), skipped: [...skipped], evidence: Object.fromEntries(evidence),
     queue: ['needs_remediation', 'needs_verification'].flatMap(state =>
       [...topics].filter(t => mastery.get(t) === state && !skipped.has(t))),
-    retest,
+    retest, mistakes: Object.fromEntries(mistakes),
   }
 }
 

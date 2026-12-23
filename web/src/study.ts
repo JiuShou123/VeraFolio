@@ -14,7 +14,7 @@ export type SelectionRequest = {
   preview?: boolean; consent?: SelectionPreview
 }
 
-async function digest(value: unknown) {
+export async function digest(value: unknown) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(value)))
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('')
 }

@@ -12,6 +12,7 @@ const server = {
 }
 
 export default defineConfig({
+  optimizeDeps: { include: ['wa-sqlite/src/examples/MemoryVFS.js', 'wa-sqlite/dist/wa-sqlite-async.mjs'] },
   plugins: [react(), tailwindcss(), {
     name: 'pdfjs-offline-assets',
     apply: 'build',

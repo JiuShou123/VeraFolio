@@ -41,6 +41,7 @@ from .curated import (
     Citation,
     QueueDiagram,
 )
+from .generated import GenerateQuiz, generate_quiz
 from .learning_ledger import Replay, SprintItem, SprintOverlay
 from .materials import Heading, register_materials
 from .middleware import register_middleware
@@ -71,6 +72,7 @@ from .quiz import (
     VariantQuestion,
     current_quiz,
     delete_history,
+    drafts,
     metadata,
     pending_quiz,
     quiz_help,
@@ -179,6 +181,7 @@ class Question(TypedDict):
     id: str
     prompt: str
     options: list[str]
+    verification_status: NotRequired[str]
 
 
 class PausedQuiz(TypedDict):
@@ -260,7 +263,11 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
                 }
             )
         available_chapters = list(dict.fromkeys(card["title"] for card in cards))
-        bank = await vault.question_bank(db, space["id"], cards)
+        selected = await db.scalar(select(drafts.c.questions).where(drafts.c.space_id == space["id"]))
+        if selected and selected[0].get("generated") and all(q["chapter"] in chapters for q in selected):
+            bank = selected
+        else:
+            bank = await vault.question_bank(db, space["id"], cards)
     review = await read_review(db, space["id"], conflict, bank)
     if not curated and not (quiz and bank):
         space = {**space, **await reading_overlay(db, space["id"], cards, review)}
@@ -540,6 +547,7 @@ def create_app(
     async def study(
         space_id: UUID,
         action: ReadCard
+        | GenerateQuiz
         | ConfigureScope
         | ChooseMode
         | ConfirmWalkthrough
@@ -556,7 +564,8 @@ def create_app(
             state = await workbench(db, space)
             if isinstance(
                 action,
-                ChooseMode
+                GenerateQuiz
+                | ChooseMode
                 | ConfigureScope
                 | ConfirmWalkthrough
                 | RestartBatch
@@ -596,7 +605,10 @@ def create_app(
                     raise HTTPException(409, "只能重做已交卷的本次测验")
                 await restart_batch(db, space_id, state.review.bank)
                 return await workbench(db, space)
-            if isinstance(action, ConfigureScope):
+            if isinstance(action, GenerateQuiz):
+                await generate_quiz(db, vault, state, action.generate_quiz, verify_variant)
+                changes = {"study_mode": "direct_test", "walkthrough_confirmed": False}
+            elif isinstance(action, ConfigureScope):
                 validate_coverage(action.coverage, state.chapter)
                 chapters = {chapter for unit in action.coverage.values() for chapter in unit}
                 if (

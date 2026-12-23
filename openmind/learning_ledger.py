@@ -115,6 +115,7 @@ class Replay:
     retest: IndependentRetestPassRate
     evidence: dict[str, list[Attempt]]
     skipped: set[str]
+    mistakes: dict[str, UUID]
 
 
 def replay(
@@ -134,6 +135,7 @@ def replay(
     weak = {}
     round_topics = {}
     skipped = set()
+    mistakes = {}
     for a in history:
         mastery.setdefault(a.topic, "unverified")
         identity = (a.topic, a.question_id)
@@ -162,6 +164,8 @@ def replay(
         if a.choice and a.correct is None:
             mastery[a.topic] = "conflict_suspended"
             continue
+        if a.choice and (not a.correct or a.hints_used or a.confidence == "uncertain"):
+            mistakes[a.question_id] = a.batch_token
         if a.batch_token == batch_token:
             outcome = a.confidence if a.correct is None else "right" if a.correct else "wrong"
             counts[outcome] += 1
@@ -215,7 +219,7 @@ def replay(
         if mastery[topic] == state and topic not in skipped
     ]
     rate = IndependentRetestPassRate(len(weak), **Counter(weak.values()))
-    return Replay(dict(counts), mastery, queue, rate, evidence, skipped)
+    return Replay(dict(counts), mastery, queue, rate, evidence, skipped, mistakes)
 
 
 @dataclass(frozen=True)
