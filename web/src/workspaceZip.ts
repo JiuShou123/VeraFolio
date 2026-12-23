@@ -4,7 +4,7 @@ import { Archive } from './parseDocument'
 import { mergeSync, project, type SyncEnvelope } from './syncEngine'
 import { decode, digest, encode, mergeArchive } from './syncVault'
 
-const format = 'openmind-1'
+const format = 'verafolio-1'
 
 function inventory(events: SyncEnvelope[]) {
   const ids = new Set(events.map(e => e.space_id))
@@ -48,7 +48,7 @@ export async function restore(db:LocalVaultPort, {file,confirmed}:{file:File;con
   const history = zip.read('history.json')
   if (await digest(manifest.buffer) !== strFromU8(zip.read('manifest.sha256'))) throw new Error('SHA-256 mismatch')
   const meta = JSON.parse(strFromU8(manifest))
-  if (meta.format !== format || await digest(history.buffer) !== meta.sha256) throw new Error('SHA-256 mismatch')
+  if (![format, 'openmind-1'].includes(meta.format) || await digest(history.buffer) !== meta.sha256) throw new Error('SHA-256 mismatch')
   const events = mergeSync(JSON.parse(strFromU8(history)))
   const spaces = inventory(events)
   if (JSON.stringify(spaces) !== JSON.stringify(meta.spaces)) throw new Error('Invalid space manifest')
