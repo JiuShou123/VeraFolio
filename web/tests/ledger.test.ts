@@ -19,8 +19,6 @@ for (const example of JSON.parse(readFileSync(new URL('../../tests/ledger.json',
     assert.deepEqual({
       ...summary,
       skipped: [...summary.skipped].sort(),
-      evidence: Object.fromEntries(Object.entries(summary.evidence).map(([topic, list]) =>
-        [topic, list.map(a => a.question_id)])),
       sprint: planSprint(example.estimates, summary, example.plan),
     }, example.expected)
   })

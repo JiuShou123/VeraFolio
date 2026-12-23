@@ -1258,13 +1258,14 @@ function App() {
     return (
       <main className="om-standalone">
         <h1>连接 OpenMind</h1>
-        {storageUnavailable && <p role="alert">无法读取本机连接设置，请确认服务器地址后重试。</p>}
+        <p role="alert">无法读取本机连接设置。可以使用本机资料库，或临时连接服务器。</p>
+        <button type="button" onClick={() => setReady(true)}>打开本地独立模式</button>
         <Connection open onReady={() => setReady(true)} />
       </main>
     )
   return (
     <>
-      {storageUnavailable && (
+      {storageUnavailable && server && (
         <p className="om-temp-banner wrap-anywhere">
           本次临时连接 {server}，请在离开前确认作答已保存。
         </p>

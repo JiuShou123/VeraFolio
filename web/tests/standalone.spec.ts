@@ -36,6 +36,7 @@ test('study pasted notes and retest in a standalone space without contacting a h
   await summary.getByRole('link').first().click()
   await page.getByRole('button', { name: /^补弱 ·/ }).first().click()
   const practice = page.getByRole('region', { name: '变式练习' })
+  await expect(practice).toContainText('原文回忆 · 规则已核验')
   await practice.getByRole('button', { name: '提示 1' }).click()
   await practice.getByRole('radio').first().check()
   await expect(practice.getByRole('status')).toContainText('已保存')
@@ -82,4 +83,17 @@ test('standalone sprint and single practice preserve a hidden draft, then clear 
   await expect(page.getByText('已删除本空间的学习记录。')).toBeVisible()
   await button('直接测').click()
   await expect(sheet).toHaveValue('A,,?,跳,D')
+})
+
+test('a failed connection-settings read still offers local SQLite without a server URL', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(indexedDB, 'open', {
+      value: () => { throw new DOMException('Storage disabled', 'SecurityError') },
+    })
+  })
+  await page.goto('/')
+  await expect(page.getByRole('alert')).toContainText('无法读取本机连接设置')
+  await page.getByRole('button', { name: '打开本地独立模式' }).click()
+  await expect(page.getByRole('banner')).toContainText('408')
+  await expect(page.getByText(/本次临时连接/)).toHaveCount(0)
 })

@@ -7,48 +7,12 @@
         "sheet": "Ａ，Ｂ？,,跳,?,D",
         "confirm_blanks": true,
         "questions": [
-          {
-            "id": "q1",
-            "topic": "one",
-            "answer": "A",
-            "options": [],
-            "verification_status": "curated"
-          },
-          {
-            "id": "q2",
-            "topic": "two",
-            "answer": "B",
-            "options": [],
-            "verification_status": "curated"
-          },
-          {
-            "id": "q3",
-            "topic": "three",
-            "answer": "C",
-            "options": [],
-            "verification_status": "curated"
-          },
-          {
-            "id": "q4",
-            "topic": "four",
-            "answer": "A",
-            "options": [],
-            "verification_status": "curated"
-          },
-          {
-            "id": "q5",
-            "topic": "five",
-            "answer": "B",
-            "options": [],
-            "verification_status": "curated"
-          },
-          {
-            "id": "q6",
-            "topic": "six",
-            "answer": "C",
-            "options": [],
-            "verification_status": "curated"
-          }
+          {"id":"q1","topic":"one","answer":"A","options":["a","b","c","d"],"verification_status":"curated"},
+          {"id":"q2","topic":"two","answer":"B","options":["a","b","c","d"],"verification_status":"curated"},
+          {"id":"q3","topic":"three","answer":"C","options":["a","b","c","d"],"verification_status":"curated"},
+          {"id":"q4","topic":"four","answer":"A","options":["a","b","c","d"],"verification_status":"curated"},
+          {"id":"q5","topic":"five","answer":"B","options":["a","b","c","d"],"verification_status":"curated"},
+          {"id":"q6","topic":"six","answer":"C","options":["a","b","c","d"],"verification_status":"curated"}
         ]
       }
     ],
@@ -83,7 +47,21 @@
       "queue": ["five","six","two"],
       "skipped": ["four","three"],
       "evidence": {
-        "one": ["q1"]
+        "one": [
+          {
+            "choice": "A",
+            "confidence": "confident",
+            "batch_token": "a",
+            "question_id": "q1",
+            "topic": "one",
+            "correct": true,
+            "verification_status": "curated",
+            "variant": false,
+            "hints_used": 0,
+            "solution_viewed": false,
+            "round_token": null
+          }
+        ]
       },
       "retest": {
         "total": 3,
@@ -107,7 +85,8 @@
           {"topic":"one","minutes":2,"reason":"时间不足"},
           {"topic":"three","minutes":3,"reason":"本轮跳过"},
           {"topic":"four","minutes":4,"reason":"本轮跳过"}
-        ]
+        ],
+        "page_keys": null
       }
     }
   },
@@ -118,69 +97,15 @@
         "batch_token": "a",
         "sheet": "?,B,B,A,?,跳,A,A,A",
         "questions": [
-          {
-            "id": "q0",
-            "topic": "learn",
-            "options": ["a","b","c","d"],
-            "answer": "A",
-            "verification_status": "curated"
-          },
-          {
-            "id": "q1",
-            "topic": "assist",
-            "options": ["a","b","c","d"],
-            "answer": "A",
-            "verification_status": "curated"
-          },
-          {
-            "id": "q2",
-            "topic": "missing",
-            "options": ["a","b","c","d"],
-            "answer": "A",
-            "verification_status": "curated"
-          },
-          {
-            "id": "q3",
-            "topic": "disputed",
-            "options": ["a","b","c","d"],
-            "answer": "A",
-            "verification_status": "curated"
-          },
-          {
-            "id": "q4",
-            "topic": "suspended",
-            "options": ["a","b","c","d"],
-            "answer": "A",
-            "verification_status": "curated"
-          },
-          {
-            "id": "q5",
-            "topic": "setaside",
-            "options": ["a","b","c","d"],
-            "answer": "A",
-            "verification_status": "curated"
-          },
-          {
-            "id": "q6",
-            "topic": "fixed",
-            "options": ["a","b","c","d"],
-            "answer": "B",
-            "verification_status": "curated"
-          },
-          {
-            "id": "q7",
-            "topic": "draft",
-            "options": ["a","b","c","d"],
-            "answer": "A",
-            "verification_status": "unverified"
-          },
-          {
-            "id": "q8",
-            "topic": "redo",
-            "options": ["a","b","c","d"],
-            "answer": "A",
-            "verification_status": "curated"
-          }
+          {"id":"q0","topic":"learn","options":["a","b","c","d"],"answer":"A","verification_status":"curated"},
+          {"id":"q1","topic":"assist","options":["a","b","c","d"],"answer":"A","verification_status":"curated"},
+          {"id":"q2","topic":"missing","options":["a","b","c","d"],"answer":"A","verification_status":"curated"},
+          {"id":"q3","topic":"disputed","options":["a","b","c","d"],"answer":"A","verification_status":"curated"},
+          {"id":"q4","topic":"suspended","options":["a","b","c","d"],"answer":"A","verification_status":"curated"},
+          {"id":"q5","topic":"setaside","options":["a","b","c","d"],"answer":"A","verification_status":"curated"},
+          {"id":"q6","topic":"fixed","options":["a","b","c","d"],"answer":"B","verification_status":"curated"},
+          {"id":"q7","topic":"draft","options":["a","b","c","d"],"answer":"A","verification_status":"unverified"},
+          {"id":"q8","topic":"redo","options":["a","b","c","d"],"answer":"A","verification_status":"curated"}
         ]
       },
       {
@@ -189,14 +114,7 @@
         "sheet": "√",
         "hints_used": 0,
         "questions": [
-          {
-            "id": "b",
-            "variant": true,
-            "topic": "learn",
-            "options": ["√","×"],
-            "answer": "√",
-            "verification_status": "rule_verified"
-          }
+          {"id":"b","variant":true,"topic":"learn","options":["√","×"],"answer":"√","verification_status":"rule_verified"}
         ]
       },
       {
@@ -205,14 +123,7 @@
         "sheet": "√",
         "hints_used": 1,
         "questions": [
-          {
-            "id": "c",
-            "variant": true,
-            "topic": "assist",
-            "options": ["√","×"],
-            "answer": "√",
-            "verification_status": "rule_verified"
-          }
+          {"id":"c","variant":true,"topic":"assist","options":["√","×"],"answer":"√","verification_status":"rule_verified"}
         ]
       },
       {
@@ -221,14 +132,7 @@
         "sheet": "√",
         "hints_used": 0,
         "questions": [
-          {
-            "id": "d",
-            "variant": true,
-            "topic": "learn",
-            "options": ["√","×"],
-            "answer": "√",
-            "verification_status": "rule_verified"
-          }
+          {"id":"d","variant":true,"topic":"learn","options":["√","×"],"answer":"√","verification_status":"rule_verified"}
         ]
       },
       {
@@ -237,14 +141,7 @@
         "sheet": "√",
         "hints_used": 0,
         "questions": [
-          {
-            "id": "q8",
-            "variant": true,
-            "topic": "redo",
-            "options": ["√","×"],
-            "answer": "√",
-            "verification_status": "rule_verified"
-          }
+          {"id":"q8","variant":true,"topic":"redo","options":["√","×"],"answer":"√","verification_status":"rule_verified"}
         ]
       }
     ],
@@ -292,8 +189,49 @@
       "queue": ["missing","assist","redo"],
       "skipped": ["setaside"],
       "evidence": {
-        "learn": ["b","d"],
-        "fixed": ["q6"]
+        "learn": [
+          {
+            "choice": "√",
+            "confidence": "confident",
+            "batch_token": "b",
+            "question_id": "b",
+            "topic": "learn",
+            "correct": true,
+            "verification_status": "rule_verified",
+            "variant": true,
+            "hints_used": 0,
+            "solution_viewed": false,
+            "round_token": "a"
+          },
+          {
+            "choice": "√",
+            "confidence": "confident",
+            "batch_token": "d",
+            "question_id": "d",
+            "topic": "learn",
+            "correct": true,
+            "verification_status": "rule_verified",
+            "variant": true,
+            "hints_used": 0,
+            "solution_viewed": false,
+            "round_token": "a"
+          }
+        ],
+        "fixed": [
+          {
+            "choice": "A",
+            "confidence": "confident",
+            "batch_token": "a",
+            "question_id": "q6",
+            "topic": "fixed",
+            "correct": true,
+            "verification_status": "curated",
+            "variant": false,
+            "hints_used": 0,
+            "solution_viewed": false,
+            "round_token": null
+          }
+        ]
       },
       "retest": {
         "total": 3,
@@ -316,7 +254,8 @@
           {"topic":"learn","minutes":2,"reason":"单卡暂缓"},
           {"topic":"suspended","minutes":3,"reason":"暂停计分，需确认约定或异议"},
           {"topic":"disputed","minutes":3,"reason":"暂停计分，需确认约定或异议"}
-        ]
+        ],
+        "page_keys": null
       }
     }
   },
@@ -327,23 +266,110 @@
         "batch_token": "a",
         "sheet": ",A",
         "questions": [
-          {
-            "id": "a",
-            "topic": "one",
-            "options": ["a","b","c","d"],
-            "answer": "A",
-            "verification_status": "curated"
-          },
-          {
-            "id": "b",
-            "topic": "two",
-            "options": ["√","×"],
-            "answer": "√",
-            "verification_status": "curated"
-          }
+          {"id":"a","topic":"one","options":["a","b","c","d"],"answer":"A","verification_status":"curated"},
+          {"id":"b","topic":"two","options":["√","×"],"answer":"√","verification_status":"curated"}
         ]
       }
     ],
     "error": "第 2 项无法识别"
+  },
+  {
+    "name": "first retest outcomes, revelation and another round",
+    "batches": [
+      {
+        "batch_token": "a",
+        "sheet": "?,?,?,?",
+        "questions": [
+          {"id":"failed","topic":"failed","variant":false,"options":["a","b","c","d"],"answer":"A","verification_status":"curated"},
+          {"id":"abandoned","topic":"abandoned","variant":false,"options":["a","b","c","d"],"answer":"A","verification_status":"curated"},
+          {"id":"revealed","topic":"revealed","variant":false,"options":["a","b","c","d"],"answer":"A","verification_status":"curated"},
+          {"id":"foreign","topic":"foreign","variant":false,"options":["a","b","c","d"],"answer":"A","verification_status":"curated"}
+        ]
+      },
+      {
+        "batch_token": "v0",
+        "round_token": "a",
+        "sheet": "B",
+        "solution_viewed": false,
+        "questions": [
+          {"id":"v0","topic":"failed","variant":true,"options":["a","b","c","d"],"answer":"A","verification_status":"curated"}
+        ]
+      },
+      {
+        "batch_token": "v1",
+        "round_token": "a",
+        "sheet": "跳",
+        "solution_viewed": false,
+        "questions": [
+          {"id":"v1","topic":"abandoned","variant":true,"options":["a","b","c","d"],"answer":"A","verification_status":"curated"}
+        ]
+      },
+      {
+        "batch_token": "v2",
+        "round_token": "a",
+        "sheet": "",
+        "solution_viewed": true,
+        "questions": [
+          {"id":"v2","topic":"revealed","variant":true,"options":["a","b","c","d"],"answer":"A","verification_status":"curated"}
+        ]
+      },
+      {
+        "batch_token": "v3",
+        "round_token": "other",
+        "sheet": "B",
+        "solution_viewed": false,
+        "questions": [
+          {"id":"v3","topic":"foreign","variant":true,"options":["a","b","c","d"],"answer":"A","verification_status":"curated"}
+        ]
+      }
+    ],
+    "options": {},
+    "estimates": {
+      "failed": 3,
+      "abandoned": 2,
+      "revealed": 2,
+      "foreign": 6
+    },
+    "plan": {
+      "minutes": 4,
+      "important": ["revealed"]
+    },
+    "expected": {
+      "counts": {
+        "unknown": 4
+      },
+      "mastery": {
+        "failed": "needs_remediation",
+        "abandoned": "needs_remediation",
+        "revealed": "needs_verification",
+        "foreign": "needs_remediation"
+      },
+      "queue": ["failed","foreign","revealed"],
+      "skipped": ["abandoned"],
+      "evidence": {},
+      "retest": {
+        "total": 4,
+        "passed": 0,
+        "not_started": 1,
+        "assisted": 1,
+        "missing": 0,
+        "failed": 1,
+        "abandoned": 1
+      },
+      "sprint": {
+        "minutes": 4,
+        "brief": false,
+        "page_keys": null,
+        "review_minutes": 2,
+        "covered": [
+          {"topic":"revealed","minutes":2,"reason":"重要 · 待独立验证，换一道新题"}
+        ],
+        "deferred": [
+          {"topic":"failed","minutes":3,"reason":"时间不足"},
+          {"topic":"foreign","minutes":6,"reason":"时间不足"},
+          {"topic":"abandoned","minutes":2,"reason":"本轮跳过"}
+        ]
+      }
+    }
   }
 ]

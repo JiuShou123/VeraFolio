@@ -13,6 +13,11 @@ test('LocalVault isolates identically named documents, excludes pages and purges
       const path = '/' + id + '/documents'
       const doc = await localRequest<{ id: string }>(path, 'POST', { name: '讲义', text: subject + ' 的提取练习。\n\n禁用段落' })
       await localRequest(path + '/' + doc.id, 'PATCH', { excluded_pages: [2] })
+      const quiz = await localRequest<Workbench>('/' + id, 'PATCH', { study_mode: 'direct_test' })
+      await localRequest('/' + id + '/submissions', 'POST', { ...quiz.draft, sheet: '?', confirm_submission: true })
+      const retry = await localRequest<Workbench>('/' + id, 'PATCH', { restart_batch: quiz.draft!.batch_token })
+      await localRequest('/' + id + '/draft', 'PUT', { ...retry.draft, sheet: '跳' })
+      await localRequest('/' + id, 'PATCH', { study_mode: 'learn_then_test' })
     }
     return ids
   })
@@ -24,10 +29,12 @@ test('LocalVault isolates identically named documents, excludes pages and purges
     const before = (await read(left)).cards.map(card => card.body)
     await localRequest('/' + left, 'DELETE')
     const gone = await read(left).then(() => false, (error: Error) => error.message)
-    const remaining = (await read(right)).cards.map(card => card.body)
-    return { before, gone, remaining }
+    const sibling = await read(right)
+    const remaining = sibling.cards.map(card => card.body)
+    const quiz = await localRequest<Workbench>('/' + right, 'PATCH', { study_mode: 'direct_test' })
+    return { before, gone, remaining, attempts: sibling.personal_history.length, sheet: quiz.draft!.sheet }
   }, ids)
-  expect(result).toEqual({ before: ['甲 的提取练习。'], gone: '学习空间不存在', remaining: ['乙 的提取练习。'] })
+  expect(result).toEqual({ before: ['甲 的提取练习。'], gone: '学习空间不存在', remaining: ['乙 的提取练习。'], attempts: 1, sheet: '跳' })
 })
 
 test('a dispute suspends a result across reloads and correction replays the original attempt once', async ({ page }) => {
@@ -53,13 +60,19 @@ test('a dispute suspends a result across reloads and correction replays the orig
     const { localRequest } = await import(module) as typeof import('../src/localVault')
     const paused = await localRequest<Workbench>(path, 'GET')
     const fixed = await localRequest<Workbench>(path, 'PATCH', { ...item, disputed: false, corrected_answer: 'B' })
+    const retry = await localRequest<Workbench>(path, 'PATCH', { restart_batch: item.batch_token })
+    const again = await localRequest<BatchResult>(path + '/submissions', 'POST',
+      { ...retry.draft, sheet: 'B,B,D,C,B', confirm_submission: true })
     return { paused: paused.result!.summary.mastery, counts: fixed.result!.summary.counts,
+      excluded: paused.result!.feedback[0]!.correct, corrections: again.feedback[0]!.corrections,
       original: fixed.result!.attempts[0].correct, corrected: fixed.result!.feedback[0]!.correct }
   }, state)
   expect(replay.paused['栈的先进后出']).toBe('conflict_suspended')
   expect(replay.counts).toEqual({ right: 5 })
   expect(replay.original).toBe(false)
   expect(replay.corrected).toBe(true)
+  expect(replay.excluded).toBeNull()
+  expect(replay.corrections).toEqual(['A', 'B'])
 })
 
 test('excluding a source preserves unrelated draft slots and retires a paused retest', async ({ page }) => {

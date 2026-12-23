@@ -170,5 +170,5 @@ export function planSprint(estimates: Record<string, number>, summary: Summary,
       if (left !== null) left -= cost
     }
   }
-  return { covered, deferred, minutes, brief, review_minutes: covered.length && left !== null && left >= 2 ? 2 : 0 }
+  return { covered, deferred, minutes, brief, page_keys: null, review_minutes: covered.length && left !== null && left >= 2 ? 2 : 0 }
 }

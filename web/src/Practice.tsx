@@ -8,7 +8,7 @@ import { practiceSelection, server } from './storage'
 import { Tutor } from './Tutor'
 
 export function variantLabel(origin: VariantOrigin, status: Attempt['verification_status']) {
-  if (origin.provenance === 'curated') return '自编变式 · 已核验'
+  if (origin.provenance === 'curated') return status === 'rule_verified' ? '原文回忆 · 规则已核验' : '自编变式 · 已核验'
   if (origin.provenance === 'imported') return '个人题库 · 已确认'
   const source = origin.sample ? 'AI 生成样例' : 'AI 生成变式'
   return source + (status === 'rule_verified' ? ' · 规则已核验' : ' · 待核验 · 仅供练习')

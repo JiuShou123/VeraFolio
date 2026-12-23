@@ -126,6 +126,7 @@ export type SprintRequest = {
   estimates?: Record<string, number>
 }
 export type SprintOverlay = {
+  page_keys: string[] | null
   brief: boolean
   minutes: number | null
   covered: SprintItem[]

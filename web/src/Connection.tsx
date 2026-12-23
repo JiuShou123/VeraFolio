@@ -49,6 +49,9 @@ export function Connection({ open = false, onReady }: { open?: boolean; onReady?
     }
   }
 
+  if (storageUnavailable && !onReady && !server)
+    return <p>本机连接设置不可用，刷新后可选择临时连接。</p>
+
   return (
     <details className="om-connection" open={open}>
       <summary>连接设置</summary>

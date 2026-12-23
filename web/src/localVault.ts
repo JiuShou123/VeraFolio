@@ -16,7 +16,7 @@ type Session = Pick<Workbench, 'coverage' | 'position' | 'study_mode' | 'sprint'
   practice: Practice | null
   paused: Practice[]
 }
-type Dispute = { id: string; disputed: boolean; corrections: string[] }
+type Dispute = { id: string; batches: string[]; corrections: string[] }
 type Workspace = Space & {
   session: Session; documents: Document[]; units: Unit[]; questions: LocalQuestion[]
   attempts: (Attempt & { id: string })[]; disputes: Dispute[]
@@ -129,47 +129,58 @@ function pool(space: Workspace) {
   const conflict = convention(pages.map(c => c.citation!), space.session.active)
   const sample = space.id === demoId ? lesson(conflict) : null
   const cards = sample ? sample.cards : pages
-  const questions = sample ? sample.questions : space.questions.filter(q => pages.some(({ citation }) =>
-    citation!.document_id === q.citation.document_id && citation!.page === q.citation.page))
+  const active = new Set(pages.map(c => c.citation!.document_id + ':' + c.citation!.page))
+  const originals = sample ? sample.questions : space.questions.filter(q =>
+    active.has(q.citation.document_id + ':' + q.citation.page))
+  const versions = new Map(space.disputes.map(d => [d.id, d]))
+  const disputes = new Map<string, Dispute>()
+  const questions = originals.map(q => {
+    const record = versions.get(disputeId(q, space.session))
+    if (!record) return q
+    disputes.set(q.id, record)
+    const answer = record.corrections.at(-1)
+    return answer ? { ...q, answer, explanation: '已按你更正的答案重新判分，请结合原文核对。' } : q
+  })
   const bank = new Map(questions.map(q => [q.id, q]))
   const suspended = questions.filter(q => conflict && (sample ? !conflict.active && rearTopics.has(q.topic)
     : !permits(conflict, q.citation.passage))).map(q => q.topic)
-  return { cards, questions, bank, suspended, conflict, sample }
+  return { cards, questions, bank, suspended, conflict, sample, disputes }
 }
 
 function visible({ id, prompt, options }: Question) {
   return { id, prompt, options }
 }
 
-function disputeId(a: Attempt, session: Session) {
-  return a.batch_token + ':' + a.question_id + (rearTopics.has(a.topic) ? ':' + (session.active ?? 'next_slot') : '')
+function disputeId(q: LocalQuestion, session: Session) {
+  return q.id + (q.verification_status === 'curated' && rearTopics.has(q.topic) ? ':' + (session.active ?? 'next_slot') : '')
 }
 
 function view(space: Workspace): Workbench {
   const { id, subject, chapter, session, attempts } = space
   const { position, coverage, study_mode, batch, practice, sprint, sprint_started_at, sprint_done } = session
-  const { cards, questions, bank, suspended, conflict, sample } = pool(space)
+  const { cards, questions, bank, suspended, conflict, sample, disputes } = pool(space)
   const diagram = sample?.diagram ?? null
-  const entries = attempts.filter(a => bank.has(a.question_id))
   const round = batch?.batch_token ?? id
+  const entries = attempts
+    .filter(a => bank.has(a.question_id) && (!batch || a.batch_token !== round || batch.ids.includes(a.question_id)))
+    .map(({ id: _, ...fact }) => fact)
   const usable = questions.filter(q => q.variant && !suspended.includes(q.topic) &&
     !attempts.some(a => a.question_id === q.id))
   const estimates = sample ? demo.estimates : Object.fromEntries(questions.map(q => [q.topic, 3]))
   const missing = Object.keys(estimates).filter(topic => !usable.some(q => q.topic === topic))
-  const keys = new Map(space.disputes.map(d => [d.id, d]))
-  const key = (a: Attempt) => keys.get(disputeId(a, session))
-  const answer = (a: Attempt) => key(a)?.corrections.at(-1) ?? bank.get(a.question_id)!.answer
+  const contested = (a: Attempt) => !!disputes.get(a.question_id)?.batches.includes(a.batch_token)
   const summary = replay(entries, round, {
     suspended, missing,
-    disputed: entries.filter(a => key(a)?.disputed).map(a => [a.batch_token, a.question_id]),
-    answer_keys: entries.map(a => [a.batch_token, a.question_id, answer(a)]),
+    disputed: entries.filter(contested).map(a => [a.batch_token, a.question_id]),
+    answer_keys: entries.map(a => [a.batch_token, a.question_id, bank.get(a.question_id)!.answer]),
   })
   function grade(a: Attempt) {
     if (suspended.includes(a.topic)) return null
     const q = bank.get(a.question_id)!
-    const dispute = key(a)
-    return { answer: answer(a), correct: a.choice === null ? null : a.choice === answer(a),
-      disputed: !!dispute?.disputed, corrections: dispute ? dispute.corrections : [],
+    const dispute = disputes.get(q.id)
+    const disputed = contested(a)
+    return { answer: q.answer, correct: a.choice === null || disputed ? null : a.choice === q.answer,
+      disputed, corrections: dispute ? dispute.corrections : [],
       citation: q.citation, diagram_type: q.diagram_type ?? null, explanation: q.explanation }
   }
   function origin(q: LocalQuestion) {
@@ -289,20 +300,22 @@ function study(space: Workspace, action: Action) {
   } else if ('disputed' in action) {
     const attempt = attempts.find(a => a.question_id === action.question_id && a.batch_token === action.batch_token)
     if (!attempt?.choice || suspended.includes(attempt.topic)) throw new Error('无法核对这次作答。')
-    const id = disputeId(attempt, session)
+    const q = bank.get(attempt.question_id)!
+    const id = disputeId(q, session)
     let dispute = space.disputes.find(d => d.id === id)
     if (!dispute) {
-      dispute = { id, disputed: false, corrections: [] }
+      dispute = { id, batches: [], corrections: [] }
       space.disputes.push(dispute)
     }
     if (action.corrected_answer) {
-      const q = bank.get(action.question_id)!
       const keys = q.options.length === 2 ? '√×' : 'ABCD'
-      if (!dispute.disputed || action.disputed || ![...keys].includes(action.corrected_answer))
+      if (!dispute.batches.includes(action.batch_token) || action.disputed || ![...keys].includes(action.corrected_answer))
         throw new Error('请先核对异议与更正答案。')
+      if (!dispute.corrections.length) dispute.corrections.push(q.answer)
       dispute.corrections.push(action.corrected_answer)
     }
-    dispute.disputed = action.disputed
+    dispute.batches = dispute.batches.filter(b => b !== action.batch_token)
+    if (action.disputed) dispute.batches.push(action.batch_token)
   } else if ('practice' in action) {
     practiceTopic(action.practice, action.round_token)
   } else if ('practice_token' in action) {
