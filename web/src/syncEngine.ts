@@ -15,7 +15,7 @@ export function validStroke(p: Record<string, unknown>): p is Stroke {
     p.points.every(pt => Array.isArray(pt) && pt.length === 3 && pt.every(n => Number.isFinite(n) && n >= 0 && n <= 1))
 }
 
-export const tables = ['documents', 'units', 'questions', 'attempts', 'disputes', 'strokes'] as const
+export const tables = ['documents', 'units', 'questions', 'attempts', 'disputes', 'strokes', 'threads', 'flashcards', 'summaries'] as const
 type Session = Workspace['session']
 type HLC = [number, number]
 export type SyncEnvelope = {
@@ -65,6 +65,17 @@ function valid(e: SyncEnvelope) {
     case 'questions': return p.id === id && !!p.citation && Array.isArray(p.options) && typeof p.prompt === 'string'
     case 'strokes': return id === p.id && !hashes.length && validStroke(p)
     case 'attempts': return p.id === id && typeof p.question_id === 'string' && typeof p.batch_token === 'string'
+    case 'summaries':
+    case 'threads':
+    case 'flashcards':
+      if (p.id !== id || !uuid.test(String(p.document_id)) || !Number.isInteger(p.unit_index) ||
+          Number(p.unit_index) < 1 || !hash.test(String(p.fingerprint))) return false
+      if (k === 'summaries') return id === p.document_id + ':' + p.unit_index && typeof p.title === 'string' &&
+        Number.isInteger(p.position) && Number(p.position) >= 0
+      if (!['source', 'body', 'formula'].includes(String(p.field)) || typeof p.quote !== 'string' ||
+          !Number.isInteger(p.start) || Number(p.start) < 0) return false
+      return k === 'flashcards' ? typeof p.front === 'string' && typeof p.back === 'string' :
+        typeof p.answer === 'string' && typeof p.query === 'string' && typeof p.model === 'boolean'
     default: return p.id === id
   }
 }

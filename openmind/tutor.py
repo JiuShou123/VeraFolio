@@ -319,6 +319,10 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
         async with vault.engine.begin() as db:
             await db.execute(delete(vision_previews).where(vision_previews.c.space_id == space_id))
             await db.execute(delete(requests).where(requests.c.space_id == space_id))
+            await db.execute(
+                text("DELETE FROM study_records WHERE space_id=:space AND kind='preview'"),
+                {"space": space_id},
+            )
 
     async def authorize(space_id: UUID, confirmation: Confirmation):
         if not confirmation.confirm:

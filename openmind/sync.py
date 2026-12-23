@@ -11,7 +11,7 @@ from .quiz import metadata
 
 Entity = Literal[
     "spaces", "session", "documents", "excluded_pages", "units", "questions",
-    "attempts", "disputes", "figures",
+    "attempts", "disputes", "figures", "threads", "flashcards", "summaries",
 ]
 Clock = Annotated[int, Field(strict=True, ge=0, lt=2**53 - 1)]
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
