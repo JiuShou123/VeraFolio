@@ -49,12 +49,12 @@ export async function exportNotes(space: Space, notes: Note[], format: string) {
   try {
     await sqlite.exec(db, schema)
     await sqlite.run(db, 'INSERT INTO deck VALUES (?,?)', [parseInt(space.id.replaceAll('-', '').slice(0, 12), 16) + 2,
-      'OpenMind::' + space.subject + ' · ' + space.chapter])
+      'VeraFolio::' + space.subject + ' · ' + space.chapter])
     const now = Math.floor(Date.now() / 1000)
     for (const [index, row] of rows.entries()) {
       const checksum = new DataView(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(row.front))).getUint32(0)
       await sqlite.run(db, "INSERT INTO notes VALUES (?,?,?,?,-1,?,?,?,?,0,'')", [
-        now * 1000 + index * 2, row.guid, row.cloze ? 1799086502 : 1799086501, now, ' OpenMind ',
+        now * 1000 + index * 2, row.guid, row.cloze ? 1799086502 : 1799086501, now, ' VeraFolio ',
         row.prompt + '\x1f' + row.answer, row.front, checksum,
       ])
     }

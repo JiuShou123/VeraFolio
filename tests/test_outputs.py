@@ -69,6 +69,9 @@ async def test_deck_uses_current_summaries_selections_and_cited_mistakes(client)
         assert db.execute("SELECT count(*) FROM cards JOIN notes ON cards.nid=notes.id").fetchone() == (4,)
         models = json.loads(db.execute("SELECT models FROM col").fetchone()[0])
         assert {m["type"] for m in models.values()} == {0, 1}
+        assert {m["name"] for m in models.values()} == {"VeraFolio Q&A", "VeraFolio Cloze"}
+        decks = json.loads(db.execute("SELECT decks FROM col").fetchone()[0])
+        assert "VeraFolio::Math · Numbers" in {d["name"] for d in decks.values()}
         rows = db.execute("SELECT guid,flds FROM notes ORDER BY id").fetchall()
         db.close()
         return dict(rows)

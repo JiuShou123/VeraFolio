@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">VeraFolio · 知隅</string>
+    <string name="main_activity_title">@string/app_name</string>
+</resources>

@@ -131,7 +131,7 @@ test('on-demand generation for an exhausted topic preserves standard grades and 
   await create.press('Enter')
   const preview = page.getByRole('region', { name: '外发预览' })
   await expect(preview).toContainText('生成变式 · 循环队列长度')
-  await expect(preview).toContainText('OpenMind 数据结构讲义 · 第 2 页')
+  await expect(preview).toContainText('VeraFolio 数据结构讲义 · 第 2 页')
   await expect(preview).not.toContainText('跳,跳,跳,跳,?')
   await button('授权并发送').press('Enter')
   const card = page.getByRole('region', { name: '变式练习' })

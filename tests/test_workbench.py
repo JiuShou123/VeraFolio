@@ -159,7 +159,7 @@ async def test_walkthrough_cards_cite_specific_passages_in_the_curated_reader(cl
     assert "下一个写入位置" in cards[1]["citation"]["passage"]
     for card in cards:
         assert card["body"]
-        assert card["citation"]["document"] == "OpenMind 数据结构讲义"
+        assert card["citation"]["document"] == "VeraFolio 数据结构讲义"
         assert card["citation"]["passage"] in card["citation"]["page_text"]
 
 

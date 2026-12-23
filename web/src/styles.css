@@ -15,7 +15,6 @@
   --accent-soft: #EFF6FF;
   --accent-hover: #DBEAFE;
   --accent-border: #BFDBFE;
-  --accent-on-dark: #93C5FD;
 
   --btn-primary-bg: #18181B;
   --btn-primary-hover: #27272A;
@@ -334,7 +333,7 @@
   .om-brand {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 4px;
     font-family: var(--font-display);
     font-weight: 600;
     font-size: 15px;
@@ -342,10 +341,10 @@
     white-space: nowrap;
   }
 
-  .om-brand-mark {
-    width: 24px;
-    height: 24px;
-    flex: none;
+  .om-brand span {
+    border-left: 1px solid var(--border-strong);
+    padding-left: 6px;
+    line-height: 1.2;
   }
 
   .om-icon-btn {
@@ -1984,7 +1983,14 @@
   }
 
   @media (max-width: 639px) {
-    .om-brand span,
+    .om-brand {
+      gap: 2px;
+      font-size: 13px;
+    }
+
+    .om-brand img:first-child { width: 26px; }
+    .om-brand img:nth-child(2) { width: 72px; }
+
     .om-space-add-text {
       display: none;
     }

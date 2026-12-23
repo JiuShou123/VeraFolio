@@ -422,7 +422,7 @@ def create_app(
             raise HTTPException(401, "访问令牌无效", headers={"WWW-Authenticate": "Bearer"})
 
     app = FastAPI(
-        title="OpenMind",
+        title="VeraFolio · 知隅",
         lifespan=lifespan,
         dependencies=[Depends(require_access)] if access_token else [],
     )

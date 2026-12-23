@@ -36,7 +36,7 @@ export function Flashcards({ space, close }: { space: Workbench; close: () => vo
         ? await request<Uint8Array<ArrayBuffer>>(path + '.apkg', 'POST',
           notes.map(({ guid, front, back }) => ({ guid, front, back })))
         : await (await import('./anki')).exportNotes(space, notes, format)
-      await saveFile('OpenMind.' + format, file, format === 'tsv' ? 'text/tab-separated-values' : 'application/octet-stream')
+      await saveFile('VeraFolio.' + format, file, format === 'tsv' ? 'text/tab-separated-values' : 'application/octet-stream')
     },
   })
   function prompt(note: Note) {

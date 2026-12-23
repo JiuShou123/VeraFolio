@@ -1,0 +1,5 @@
+# Preserve the approved artwork byte-for-byte across checkouts.
+docs/assets/brand/*.svg binary
+web/public/brand/*.svg binary
+web/src-tauri/icons/verafolio.svg binary
+web/src-tauri/gen/android/app/src/main/res/values/ic_launcher_background.xml -text whitespace=cr-at-eol

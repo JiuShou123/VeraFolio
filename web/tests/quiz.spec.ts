@@ -639,7 +639,7 @@ test('T02 · a question stays with its item until the chapter review without rev
   await ask.press('Enter')
   const preview = review.getByRole('region', { name: '外发预览' })
   await expect(preview).toContainText(doubt)
-  await expect(preview).toContainText('OpenMind 数据结构讲义 · 第 2 页')
+  await expect(preview).toContainText('VeraFolio 数据结构讲义 · 第 2 页')
   await expect(preview).not.toContainText('跳,跳,跳,跳,?')
   await preview.getByRole('button', { name: '取消外发' }).press('Enter')
   await expect(ask).toBeFocused()

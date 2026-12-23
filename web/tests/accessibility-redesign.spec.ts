@@ -146,7 +146,7 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
 
     const panel = rightPane.getByRole('tabpanel')
     await expect(panel.getByRole('figure', { name: '循环队列图解' })).toBeVisible()
-    await expect(panel).toContainText('OpenMind 数据结构讲义')
+    await expect(panel).toContainText('VeraFolio 数据结构讲义')
 
     await evidenceTab.focus()
     await page.keyboard.press('ArrowRight')

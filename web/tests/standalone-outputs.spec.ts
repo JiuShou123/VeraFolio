@@ -55,7 +55,7 @@ test('edited Q&A and cloze cards download as a real SQLite collection and TSV', 
     const download = page.waitForEvent('download')
     await button('导出 .' + format).click()
     const file = await download
-    expect(file.suggestedFilename()).toBe('OpenMind.' + format)
+    expect(file.suggestedFilename()).toBe('VeraFolio.' + format)
     const bytes = await (await import('node:fs/promises')).readFile(await file.path())
     if (format === 'tsv') {
       expect(bytes.toString()).toContain('速度是什么？\t')
@@ -68,6 +68,7 @@ test('edited Q&A and cloze cards download as a real SQLite collection and TSV', 
     await (await import('node:fs/promises')).writeFile(path, unzipSync(bytes)['collection.anki21'])
     const { DatabaseSync } = await import('node:sqlite')
     const db = new DatabaseSync(path, {readOnly:true})
+    expect(db.prepare('SELECT decks FROM col').get()!.decks).toContain('VeraFolio::物理 · 运动')
     const notes = db.prepare('SELECT flds FROM notes JOIN cards ON notes.id = cards.nid ORDER BY notes.id').all()
     db.close()
     expect(notes).toHaveLength(2)

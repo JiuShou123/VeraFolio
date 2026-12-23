@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 through 14 (execute immediately before or inside Ticket 15 packaging & release build)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 ## Pre-Rendered Approved Asset Bundle (`%TEMP%\verafolio-brand-assets\`)
 

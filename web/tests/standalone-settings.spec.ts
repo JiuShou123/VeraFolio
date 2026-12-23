@@ -1,6 +1,26 @@
 import { expect, test } from '@playwright/test'
 import { openPane } from './nav'
 
+test('VeraFolio keeps its bilingual page title when switching interface language', async ({ page }) => {
+  await page.goto('/')
+  const wordmark = page.getByRole('img', { name: 'VeraFolio', exact: true })
+  await expect(wordmark).toBeVisible()
+  await expect(wordmark).toHaveJSProperty('complete', true)
+  expect(await wordmark.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+  await expect(page.getByText('知隅', { exact: true })).toBeVisible()
+  await expect(page).toHaveTitle('VeraFolio · 知隅')
+  await page.getByRole('button', { name: '设置', exact: true }).first().click()
+  await page.getByLabel('界面语言').selectOption('en-US')
+  await expect(page.getByText('知隅', { exact: true })).toBeHidden()
+  await expect(wordmark).toBeVisible()
+  await expect(page).toHaveTitle('VeraFolio · 知隅')
+  const settings = page.getByRole('region', { name: 'Personal settings' })
+  await settings.getByText('About', { exact: true }).click()
+  await expect(settings.getByRole('img', { name: 'VeraFolio · 知隅' })).toBeVisible()
+  await expect(settings).toContainText('举一隅而以三隅反 · Evidence-grounded adaptive study workbench')
+  expect(await settings.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+})
+
 test('both corners share a keyboard-accessible drawer and a local profile', async ({ page }, info) => {
   await page.goto('/')
   const drawer = page.getByRole('region', { name: '个人设置' })

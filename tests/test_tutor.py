@@ -422,7 +422,7 @@ async def test_sample_can_tutor_from_its_own_handout_but_empty_spaces_cannot(dat
         preview = await client.post(sample + "/tutor/preview", json=question)
         assert preview.status_code == 200
         passage = preview.json()["passages"][0]
-        assert passage["document"] == "OpenMind 数据结构讲义"
+        assert passage["document"] == "VeraFolio 数据结构讲义"
         assert passage["page"] == 2 and "rear" in passage["passage"]
         other = await client.post("/api/spaces", json={"subject": "408", "chapter": "栈与队列"})
         path = "/api/spaces/" + other.json()["id"] + "/tutor/preview"
