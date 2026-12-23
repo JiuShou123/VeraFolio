@@ -32,3 +32,18 @@ test('events preserve immutable identities across encodings, tombstones beat dis
   assert.equal(project(mergeSync([tombstone, ...events])),null)
   assert.deepEqual(project(mergeSync([...events, {...tombstone, entity_kind:'documents',entity_id:'d'}]))!.documents,[])
 })
+
+test('offline markup and scratch work merge stroke by stroke and follow source deletion', () => {
+  const stroke = (question_id: string | null): SyncEnvelope => {
+    const id = crypto.randomUUID()
+    return {...events[0], entity_id:id, entity_kind:'strokes', event_id:crypto.randomUUID(), hlc:[101,0],
+      payload:{id, document_id:'d', unit_index:1, question_id, tool:'pen', width:3, color:'#18181b', points:[[0.2,0.3,0.5]]}}
+  }
+  const a = stroke(null), b = stroke('q1')
+  const erase = {...a, op:'delete' as const, payload:{}, event_id:crypto.randomUUID(), hlc:[102,0] as [number,number]}
+  const merged = mergeSync([b,...events,a,b])
+  assert.deepEqual(project(merged)!.strokes,project(mergeSync([a,...events,b]))!.strokes)
+  assert.deepEqual(project(mergeSync([erase,...merged]))!.strokes,[b.payload])
+  assert.deepEqual(project(mergeSync([...merged,{...erase, entity_kind:'documents',entity_id:'d'}]))!.strokes,[])
+  assert.throws(() => mergeSync([{...a,payload:{...a.payload,points:[[0,0,3]]}}]))
+})

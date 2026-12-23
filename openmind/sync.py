@@ -7,11 +7,12 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import JSON, BigInteger, Boolean, Column, LargeBinary, Table, Text, Uuid, delete, func, select, text
 from sqlalchemy.dialects.postgresql import ARRAY, insert
 
+from .ink import SyncedStroke
 from .quiz import metadata
 
 Entity = Literal[
     "spaces", "session", "documents", "excluded_pages", "units", "questions",
-    "attempts", "disputes", "figures", "threads", "flashcards", "summaries",
+    "attempts", "disputes", "figures", "strokes", "threads", "flashcards", "summaries",
 ]
 Clock = Annotated[int, Field(strict=True, ge=0, lt=2**53 - 1)]
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -41,6 +42,10 @@ class SyncEnvelope(BaseModel, extra="forbid", frozen=True):
             raise ValueError("Tombstones cannot contain data")
         if self.entity_kind == "figures" and self.op == "put" and self.blob_hashes != [self.entity_id]:
             raise ValueError("Figure hash mismatch")
+        if self.entity_kind == "strokes" and self.op == "put":
+            stroke = SyncedStroke.model_validate(self.payload)
+            if self.entity_id != str(stroke.id) or self.blob_hashes:
+                raise ValueError("Invalid stroke")
         return self
 
 

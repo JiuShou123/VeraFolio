@@ -85,6 +85,7 @@ from .quiz import (
     submit_batch,
 )
 from .sandbox import DockerSandboxAdapter, VerificationSandbox
+from .ink import register_ink
 from .study import register_study
 from .sync import register_sync
 from .tutor import consent_active, register_tutor, requests
@@ -652,6 +653,7 @@ def create_app(
                     return await workbench(db, updated)
             return state
 
+    register_ink(app, vault, read_space, llm)
     register_sync(app, engine)
     register_materials(app, vault, read_space, llm)
     register_middleware(app, vault, spaces, llm, verify_variant)

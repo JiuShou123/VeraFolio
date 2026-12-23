@@ -114,14 +114,14 @@ function facts(space: Workspace) {
 
 type Source = { documentId: string; file: File }
 
-export function editSpace(db: LocalVaultPort, space: Workspace, create = false) {
+export function editSpace(db: LocalVaultPort, space: Workspace, create = false, current?: {id:string;hlc:string}) {
   const { id, subject, chapter } = space
   const initial = create ? new Map<string, Change>() : structuredClone(facts(space))
   const prior = new Map(tables.map(table => [table, new Map<string,string>(
     create ? [] : space[table].map(row => [row.id, JSON.stringify(row)] as const))]))
 
   async function commit(figures: Writes[string] = {}, source?: Source, remove = false) {
-    const [device] = await db.select<{id:string;hlc:string}>('SELECT * FROM sync_device')
+    const device = current ?? (await db.select<{id:string;hlc:string}>('SELECT * FROM sync_device'))[0]
     let hlc: Clock = JSON.parse(device.hlc)
     const events: SyncEnvelope[] = []
     const blobs: Blobs = {}

@@ -1,3 +1,4 @@
+import { InkLayer } from './Ink'
 import { useLanguage, type Translate } from './language'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { BookMarked, Lightbulb } from 'lucide-react'
@@ -48,7 +49,7 @@ export function SourceReview({ source, quiz, close }: { source: UseQueryResult<C
     </form> : <>
       {answer && <p role="status">{answer === chars.slice(split).join('').trim()
         ? t('与原文一致。', 'Exact match.') : t('请对照原文核对差异。', 'Compare your response with the passage.')}</p>}
-      <Selectable citation={unit}><p className="whitespace-pre-wrap">{unit.page_text}</p></Selectable>
+      <InkLayer citation={unit}><Selectable citation={unit}><p className="whitespace-pre-wrap">{unit.page_text}</p></Selectable></InkLayer>
       <Figures citation={unit} />
       <Reading citation={unit} />
     </>}
@@ -121,11 +122,11 @@ export function Reading({ url, citation, offset }: { url?: string; citation: Cit
           <h2>
             {citation.document} · {locator(t, citation)}
           </h2>
-          <Selectable citation={citation}>
+          <InkLayer citation={citation}><Selectable citation={citation}>
             <p className="whitespace-pre-line mt-3">
               <CitedPage citation={citation} offset={offset} />
             </p>
-          </Selectable>
+          </Selectable></InkLayer>
           <Figures citation={citation} />
           <button onClick={close}>{t('收起原文', 'Hide source')}</button>
         </section>

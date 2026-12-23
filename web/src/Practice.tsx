@@ -1,3 +1,4 @@
+import { Scratchpad } from './Ink'
 import { useLanguage, type Translate } from './language'
 import { useIsMutating, type UseMutateFunction } from '@tanstack/react-query'
 import { useContext, useEffect, useRef, useState } from 'react'
@@ -221,6 +222,7 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
           </button>
         </>
       )}
+      <Scratchpad question={card} />
       {next && (
         <button disabled={pending} onClick={() => study({ practice: next, round_token: card.round_token })}>
           {remaining?.[0]?.topic === next ? t('继续', 'Continue') : t('切换考点', 'Switch topic')}

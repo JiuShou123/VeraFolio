@@ -1,3 +1,4 @@
+import { InkLayer } from './Ink'
 import { onlineManager, QueryClient, QueryClientProvider, useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
 import { createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import {
@@ -766,8 +767,10 @@ function Chapter({
                     <h1 aria-live="polite">{card.title}</h1>
                   </div>
                 </div>
-                <WidgetText text={card.body} space={space} onPrompt={showTutor ? text => prefill.current!(text) : undefined}
-                  citation={space.quiz_pending ? undefined : card.citation} field={space.material_space ? 'source' : 'body'} />
+                <InkLayer citation={space.quiz_pending ? undefined : card.citation}>
+                  <WidgetText text={card.body} space={space} onPrompt={showTutor ? text => prefill.current!(text) : undefined}
+                    citation={space.quiz_pending ? undefined : card.citation} field={space.material_space ? 'source' : 'body'} />
+                </InkLayer>
                 {card.citation && !space.quiz_pending && <Figures citation={card.citation} />}
                 {card.comparison ? (
                   <table className="comparison">
