@@ -239,6 +239,7 @@ function spaces(path: string, method: string, body?: object, signal?: AbortSigna
 export async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
   if (!server) return (await import('./localVault')).localRequest<T>(path, method, body)
   const response = await spaces(path, method, body)
+  if (path.endsWith('/deck.apkg')) return new Uint8Array(await response.arrayBuffer()) as T
   if (response.status === 204) return undefined as T
   return response.json()
 }

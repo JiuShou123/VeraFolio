@@ -11,6 +11,7 @@ import { forgetFolder, planFolder, type FolderEntry, type FolderLink } from './f
 import { tables, start } from './syncEngine'
 import { digest, editSpace, installSync, snapshot, mergeArchive, fastApiSync, type Hub, type Archive } from './syncVault'
 import { parseDocument } from './parseDocument'
+import { deck } from './deck'
 import { generateQuiz } from './generated'
 import { selection, studySummary, type Heading, type StudyRecords, type SelectionRequest } from './study'
 
@@ -419,6 +420,8 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
       if (change.query || change.flashcard) await commit()
       return result
     }
+    if (key === 'deck' && method === 'GET')
+      return deck(space, cards, pool(space).bank, view(space).personal_summary!.mistakes)
     if (!key && method === 'GET') return studySummary(space, cards)
     if (!key && (method === 'PUT' || method === 'PATCH')) {
       const result = await studySummary(space, cards, body as { outline: Heading[] } | { id: string })

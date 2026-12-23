@@ -34,6 +34,7 @@ import { VisualPractice } from './VisualPractice'
 import { Materials, QuestionEntry, Remove } from './Materials'
 import { CitedPage, Figures, locator, Reading, SourceReview } from './Reading'
 import { Selectable } from './Selection'
+import { Flashcards } from './Flashcards'
 import { Generate } from './Generate'
 import { Summary } from './StudySummary'
 import { Quiz } from './Quiz'
@@ -266,6 +267,7 @@ function Chapter({
   const [sourceRefresh, setSourceRefresh] = useState<'pending' | 'history' | 'materials'>()
   const [review, setReview] = useState<{ path: string; quiz: boolean | 'visual' }>()
   const [showSummary, setShowSummary] = useState(false)
+  const [showDeck, setShowDeck] = useState(false)
   async function refreshWorkspace(change: 'history' | 'materials', document?: string, excluded?: number[]) {
     // A failed refetch keeps React Query's previous data, including withdrawn passages.
     setSourceRefresh('pending')
@@ -400,6 +402,7 @@ function Chapter({
       return updated
     },
     onSuccess: (_, action) => {
+      setShowDeck(false)
       if ('start_sprint' in action)
         setActiveTopPanel((panel) => (panel === 'sprint' ? null : panel))
     },
@@ -686,6 +689,8 @@ function Chapter({
   const centerPane = (
     <section key="center" className="om-pane-center om-scroll-pane" aria-label={t('学习主区', 'Study')}>
       <div className="om-focus-inner">
+        {showDeck && showSources && !sourceRefresh && !space.quiz_pending &&
+          <Flashcards space={space} close={() => setShowDeck(false)} />}
         {showSummary && showReading && !sourceRefresh && !space.quiz_pending &&
           <Summary space={space} close={() => setShowSummary(false)} />}
         {space.draft && (
@@ -1168,12 +1173,19 @@ function Chapter({
           )}
           {showReading && !sourceRefresh && !space.quiz_pending &&
             <button className="mx-3" aria-expanded={showSummary} onClick={() => {
+              setShowDeck(false)
               setShowSummary(true)
               jumpToCenter('study-summary')
             }}>{t('资料信息汇总', 'Study summary')}</button>}
           {showSources && !sourceRefresh && !space.quiz_pending && space.material_space &&
             <Generate space={space} pending={isPending} start={generate_quiz =>
               mutate({ generate_quiz }, { onSuccess: () => jumpToCenter() })} />}
+          {showSources && !sourceRefresh && !space.quiz_pending &&
+            <button className="mx-3" aria-expanded={showDeck} onClick={() => {
+              setShowSummary(false)
+              setShowDeck(true)
+              jumpToCenter('flashcards')
+            }}>{t('生成闪卡', 'Create flashcards')}</button>}
           {showSources && card && (
             <section className="om-pane-section">
               <div className="om-section-header">
