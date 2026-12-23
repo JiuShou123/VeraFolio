@@ -1,4 +1,5 @@
 import { unzipSync, type Unzipped } from 'fflate'
+import { digest } from './syncVault'
 
 type Stage = (name: 'parsing' | 'extracting') => Promise<void>
 type Figure = { hash: string; data_url: string }
@@ -70,8 +71,7 @@ async function figure(data: Bytes, type: string) {
   const blob = new Blob([data], { type })
   const bitmap = await createImageBitmap(blob)
   bitmap.close()
-  const digest = await crypto.subtle.digest('SHA-256', data)
-  const hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
+  const hash = await digest(data)
   const data_url = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(reader.result as string)

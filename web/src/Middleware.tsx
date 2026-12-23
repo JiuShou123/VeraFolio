@@ -19,7 +19,7 @@ function ReadinessMatrix({ readiness }: Pick<Middleware, 'readiness'>) {
     vector: [t('向量检索', 'Vector search'), t('使用本地检索，或配置嵌入服务。', 'Search locally or configure embeddings.')],
     tutor: [t('AI 辅导', 'AI tutoring'), server ? t('在服务器配置模型服务。', 'Configure the provider on the hub.') :
       t('在中间件中检查并保存模型。', 'Check and save models under Middleware.')],
-    vision: [t('图像提取', 'Vision extraction'), t('先粘贴图片中的文字。', 'Paste the text from the image.')],
+    vision: [t('图像提取', 'Vision extraction'), t('本机识别中英文。外发前请选用支持图像的主模型。', 'Local Chinese and English OCR. Choose a vision-capable main model for external extraction.')],
     sandbox: [t('沙箱核验', 'Sandbox verification'), t('连接已安装核验镜像的服务器。', 'Connect a hub with the verifier image.')],
     sync: [t('跨设备同步', 'Cross-device sync'), t('在同步中配置通道。', 'Configure an endpoint in Sync.')],
   }
