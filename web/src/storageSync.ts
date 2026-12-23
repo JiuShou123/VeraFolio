@@ -5,7 +5,7 @@ import { mergeSync, type SyncEnvelope } from './syncEngine'
 import { transaction } from './storage'
 import { setSyncState } from './syncStatus'
 
-type Target = {endpoint:string; kind:'WebDAV'}
+type Target = {endpoint:string} & ({kind:'WebDAV'}|{kind:'S3';region:string})
 type Access = Target & {account:string; secret:string}
 type Saved = Target & {credential:Credential}
 
@@ -22,9 +22,19 @@ async function request(url:URL, method:string, headers:Headers, body?:Uint8Array
   return response
 }
 
-function store({endpoint,account,secret}:Access) {
+async function listing(response:Response, root:string) {
+  const text = await response.text()
+  if (/<!DOCTYPE/i.test(text)) throw new Error('Invalid XML')
+  const xml = new DOMParser().parseFromString(text,'application/xml')
+  if (xml.documentElement.localName !== root || xml.querySelector('parsererror')) throw new Error('Invalid list')
+  return xml
+}
+
+function store(input:Access) {
+  const {endpoint,account,secret} = input
   const base = new URL(endpointURL(endpoint)+'/')
   if (!account || account.includes(':') || !secret) throw new Error('Missing credentials')
+  if (input.kind === 'S3') return bucket(base,account,secret,input.region)
   const authorization = 'Basic '+btoa(String.fromCharCode(...utf8.encode(account+':'+secret)))
   function send(method:string, path:string, body?:Uint8Array<ArrayBuffer>) {
     const headers = new Headers({authorization})
@@ -33,16 +43,66 @@ function store({endpoint,account,secret}:Access) {
   }
   async function list(path:string) {
     const response = await send('PROPFIND',path)
-    const xml = new DOMParser().parseFromString(await response.text(),'application/xml')
-    if (response.status !== 207 || xml.documentElement.localName !== 'multistatus') throw new Error('Invalid WebDAV list')
+    if (response.status !== 207) throw new Error('Invalid WebDAV list')
+    const xml = await listing(response,'multistatus')
     const dir = new URL(path,base)
     const result = []
-    for (const link of xml.getElementsByTagNameNS('DAV:','href')) {
+    for (const link of xml.querySelectorAll('response > href')) {
       const url = new URL(link.textContent!,dir)
       if (url.pathname.startsWith(dir.pathname) && url.pathname !== dir.pathname)
         result.push(decodeURIComponent(url.pathname.slice(dir.pathname.length)))
     }
     return result
+  }
+  return {send,list}
+}
+
+function escapeS3(value:string) {
+  return encodeURIComponent(value).replace(/[!'()*]/g,c => '%'+c.charCodeAt(0).toString(16).toUpperCase())
+}
+
+function bucket(base:URL, account:string, secret:string, region:string) {
+  if (!/^[a-zA-Z0-9_-]+$/.test(account) || !/^[a-z0-9-]+$/.test(region)) throw new Error('Invalid S3 credentials')
+  base.pathname = base.pathname.split('/').map(s => escapeS3(decodeURIComponent(s))).join('/')
+  async function send(method:string, path:string, body?:Uint8Array<ArrayBuffer>) {
+    const url = new URL(path,base)
+    const now = new Date().toISOString().replace(/[-:]|\.\d+/g,'')
+    const scope = [now.slice(0,8),region,'s3','aws4_request']
+    const hash = await digest(body ?? new Uint8Array())
+    const fields = 'host;x-amz-content-sha256;x-amz-date'
+    const canonical = [method,url.pathname,url.search.slice(1),'host:'+url.host,'x-amz-content-sha256:'+hash,
+      'x-amz-date:'+now,'',fields,hash].join('\n')
+    const message = ['AWS4-HMAC-SHA256',now,scope.join('/'),await digest(utf8.encode(canonical))].join('\n')
+    let key = utf8.encode('AWS4'+secret)
+    for (const part of [...scope,message]) {
+      const hmac = await crypto.subtle.importKey('raw',key,{name:'HMAC',hash:'SHA-256'},false,['sign'])
+      key = new Uint8Array(await crypto.subtle.sign('HMAC',hmac,utf8.encode(part)))
+    }
+    const signature = Array.from(key,b => b.toString(16).padStart(2,'0')).join('')
+    const authorization = 'AWS4-HMAC-SHA256 Credential='+account+'/'+scope.join('/')+
+      ', SignedHeaders='+fields+', Signature='+signature
+    return request(url,method,new Headers({authorization,'x-amz-date':now,'x-amz-content-sha256':hash}),body)
+  }
+  async function list(prefix:string) {
+    const result:string[] = []
+    const seen = new Set<string>()
+    let token = ''
+    for (;;) {
+      const page = token ? 'continuation-token='+escapeS3(token)+'&' : ''
+      const response = await send('GET','?'+page+'list-type=2&prefix='+escapeS3(prefix))
+      const xml = await listing(response,'ListBucketResult')
+      for (const item of xml.querySelectorAll('Contents > Key')) {
+        const key = item.textContent!
+        if (!key.startsWith(prefix)) throw new Error('Invalid S3 key')
+        if (key !== prefix) result.push(key.slice(prefix.length))
+      }
+      const more = xml.querySelector('IsTruncated')?.textContent
+      if (more === 'false') return result
+      const next = xml.querySelector('NextContinuationToken')?.textContent
+      if (more !== 'true' || !next || seen.has(next)) throw new Error('Invalid S3 page')
+      seen.add(next)
+      token = next
+    }
   }
   return {send,list}
 }
@@ -57,9 +117,10 @@ export async function configure(input:Access|null) {
     setSyncState(null)
     return
   }
-  const target = {endpoint:endpointURL(input.endpoint),kind:input.kind}
+  const {account,secret,...target} = input
+  target.endpoint = endpointURL(input.endpoint)
   const {send,list} = store(input)
-  for (const path of directories) await send('MKCOL',path)
+  if (target.kind === 'WebDAV') for (const path of directories) await send('MKCOL',path)
   const nonce = crypto.randomUUID()
   const path = 'checkpoints/probe-'+nonce
   await send('PUT',path,utf8.encode(nonce))
@@ -69,7 +130,7 @@ export async function configure(input:Access|null) {
   } finally {
     await send('DELETE',path)
   }
-  const credential = await seal(JSON.stringify(target),JSON.stringify([input.account,input.secret]))
+  const credential = await seal(JSON.stringify(target),JSON.stringify([account,secret]))
   await transaction('settings','readwrite',s => s.put({...target,credential},'sync'))
   setSyncState('pending')
 }

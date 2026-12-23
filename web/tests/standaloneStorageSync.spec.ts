@@ -2,13 +2,34 @@ import { expect, test, type Page } from '@playwright/test'
 import { createServer, type IncomingMessage } from 'node:http'
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
-import { createHash } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
+import { unzipSync } from 'fflate'
 
 const account = 'student'
 const secret = 'synthetic-storage-credential'
 const path = '/src/localVault.ts'
 
-async function service() {
+function signed(req:IncomingMessage, body:Buffer) {
+  const amz = String(req.headers['x-amz-date'])
+  const date = amz.slice(0,8)
+  const hash = createHash('sha256').update(body).digest('hex')
+  if (!/^\d{8}T\d{6}Z$/.test(amz) || hash !== req.headers['x-amz-content-sha256']) return false
+  const [path,query=''] = req.url!.split('?')
+  if (query.split('&').sort().join('&') !== query) return false
+  const headers = 'host;x-amz-content-sha256;x-amz-date'
+  const canonical = [
+    req.method,path,query,'host:'+req.headers.host,'x-amz-content-sha256:'+hash,'x-amz-date:'+amz,'',headers,hash,
+  ].join('\n')
+  const scope = [date,'auto','s3','aws4_request']
+  let key:Buffer = Buffer.from('AWS4'+secret)
+  for (const part of scope) key = createHmac('sha256',key).update(part).digest()
+  const payload = ['AWS4-HMAC-SHA256',amz,scope.join('/'),createHash('sha256').update(canonical).digest('hex')].join('\n')
+  const signature = createHmac('sha256',key).update(payload).digest('hex')
+  return req.headers.authorization === 'AWS4-HMAC-SHA256 Credential='+account+'/'+scope.join('/')+
+    ', SignedHeaders='+headers+', Signature='+signature
+}
+
+async function service(kind:'WebDAV'|'S3'='WebDAV') {
   const objects = new Map<string,Buffer>()
   const methods:string[] = []
   const dirs = new Set<string>()
@@ -24,11 +45,25 @@ async function service() {
     const send = (status:number, data?:string|Buffer) => {res.writeHead(status);res.end(data)}
     res.setHeader('Access-Control-Allow-Origin','*')
     res.setHeader('Access-Control-Allow-Methods','GET, PUT, DELETE, PROPFIND, MKCOL')
-    res.setHeader('Access-Control-Allow-Headers','authorization, depth, content-type')
+    res.setHeader('Access-Control-Allow-Headers','authorization, depth, content-type, x-amz-date, x-amz-content-sha256')
     if (method === 'OPTIONS') return send(204)
     if (!url.pathname.startsWith(root)) return send(404)
     methods.push(method+' '+key)
-    if (req.headers.authorization !== 'Basic '+Buffer.from(account+':'+secret).toString('base64')) return send(401)
+    if (kind === 'S3') {
+      if (!signed(req,body)) return send(403)
+      if (method === 'MKCOL' || method === 'PROPFIND') return send(405)
+      if (method === 'GET' && !key && url.searchParams.get('list-type') === '2') {
+        const prefix = url.searchParams.get('prefix')!
+        const token = url.searchParams.get('continuation-token')
+        const items = [...objects.keys()].filter(k => k.startsWith(prefix)).sort()
+        const index = token ? items.indexOf(token.slice(3))+1 : 0
+        const more = index+1 < items.length
+        const data = items.length ? '<Contents><Key>'+items[index]+'</Key></Contents>' : ''
+        const next = more ? '<NextContinuationToken>+/='+items[index]+'</NextContinuationToken>' : ''
+        return send(200,'<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'+
+          '<IsTruncated>'+more+'</IsTruncated>'+data+next+'</ListBucketResult>')
+      }
+    } else if (req.headers.authorization !== 'Basic '+Buffer.from(account+':'+secret).toString('base64')) return send(401)
     if (method === 'MKCOL') {
       if (!storage.writable) return send(403)
       if (dirs.has(key)) return send(405)
@@ -43,7 +78,7 @@ async function service() {
     if (method === 'PUT') {
       if (!storage.writable) return send(403)
       const folder = key.slice(0,key.lastIndexOf('/')+1)
-      if (folder && !dirs.has(folder)) return send(409)
+      if (kind === 'WebDAV' && folder && !dirs.has(folder)) return send(409)
       objects.set(key,body)
       return send(201)
     }
@@ -103,11 +138,15 @@ test('WebDAV probe verifies a read after write and never sends study data before
   } finally {close()}
 })
 
-async function setup(page:Page,endpoint:string) {
+async function setup(page:Page,endpoint:string,kind:'WebDAV'|'S3') {
   const settings = await drawer(page)
+  if (kind === 'S3') {
+    await settings.getByLabel('存储类型').selectOption('S3',{timeout:3000})
+    await settings.getByLabel('区域').fill('auto')
+  }
   await settings.getByLabel('存储地址').fill(endpoint)
-  await settings.getByLabel('WebDAV 用户名').fill(account)
-  await settings.getByLabel('应用密码').fill(secret)
+  await settings.getByLabel(kind === 'S3'?'Access Key ID':'WebDAV 用户名').fill(account)
+  await settings.getByLabel(kind === 'S3'?'Secret Access Key':'应用密码').fill(secret)
   await settings.getByRole('button',{name:'检查读写并保存'}).click()
   await expect(page.getByRole('banner')).toContainText('待同步')
 }
@@ -118,9 +157,10 @@ async function sync(page:Page) {
   await expect(page.getByRole('banner')).toContainText('已同步')
 }
 
-test('WebDAV peers converge after concurrent offline attempts, retry bad blobs, and transfer only deltas', async ({page,browser}) => {
+for (const kind of ['WebDAV','S3'] as const)
+test(kind+' peers converge after concurrent offline attempts, retry bad blobs, and transfer only deltas', async ({page,browser}) => {
   test.setTimeout(60000)
-  const {endpoint,objects,methods,close} = await service()
+  const {endpoint,objects,methods,close} = await service(kind)
   const peer = await browser.newPage({viewport:page.viewportSize()!})
   try {
     await page.goto('/')
@@ -132,13 +172,13 @@ test('WebDAV peers converge after concurrent offline attempts, retry bad blobs, 
       await run('/'+id+'/documents/stream','POST',{file:new File([text],'Moon.md'),stage:async()=>{}})
       return id
     },{path,text})
-    await setup(page,endpoint)
+    await setup(page,endpoint,kind)
     await sync(page)
     const blob = 'blobs/'+createHash('sha256').update(text).digest('hex')
     expect(objects.get(blob)?.toString()).toBe(text)
     const first = new Map(objects)
     objects.set(blob,Buffer.of(1))
-    await setup(peer,endpoint)
+    await setup(peer,endpoint,kind)
     await peer.getByRole('button',{name:'立即同步'}).click()
     await expect(peer.getByRole('banner')).toContainText('同步失败')
     expect(await peer.evaluate(async path => (await import(path)).localRequest('','GET'),path)).toHaveLength(1)
@@ -171,7 +211,12 @@ test('WebDAV peers converge after concurrent offline attempts, retry bad blobs, 
     for (const [name,bytes] of first) expect(objects.get(name)).toEqual(bytes)
     expect(methods.filter(m => m.startsWith('PUT blobs/'))).toHaveLength(1)
     expect([...objects.keys()].filter(k => k.startsWith('segments/')).length).toBeGreaterThanOrEqual(3)
+    expect([...objects.keys()].some(k => k.startsWith('checkpoints/'))).toBe(true)
     expect(Buffer.concat([...objects.values()]).toString()).not.toContain(secret)
+    const archive = await page.evaluate(async ({path,id}) => Array.from(
+      await (await import(path)).localRequest('/archive','GET',[id]) as Uint8Array),{path,id})
+    const backup = Buffer.concat(Object.values(unzipSync(Uint8Array.from(archive)))).toString()
+    for (const value of [secret,account,endpoint]) expect(backup).not.toContain(value)
     methods.length = 0
     await drawer(page)
     await sync(page)

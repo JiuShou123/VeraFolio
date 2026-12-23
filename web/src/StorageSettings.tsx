@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { useLanguage } from './language'
 import { configure, readTarget } from './storageSync'
 import { setSyncState, useSyncBadge } from './syncStatus'
@@ -11,6 +11,8 @@ export function StorageSettings() {
   const client = useQueryClient()
   const saved = useQuery({queryKey:['sync-target'],queryFn:async () => (await readTarget()) ?? null,networkMode:'always'})
   const form = useRef<HTMLFormElement>(null)
+  const [kind,setKind] = useState<string>()
+  const s3 = (kind ?? saved.data?.kind) === 'S3'
   const operation = useMutation({
     networkMode:'always',gcTime:0,
     mutationFn:async (action:'save'|'remove'|'sync') => {
@@ -24,7 +26,8 @@ export function StorageSettings() {
       }
       if (action === 'remove') return configure(null)
       const fields = new FormData(form.current!)
-      await configure({kind:'WebDAV', endpoint:String(fields.get('endpoint')).trim(),
+      await configure({...(s3 ? {kind:'S3',region:String(fields.get('region')).trim()} : {kind:'WebDAV'}),
+        endpoint:String(fields.get('endpoint')).trim(),
         account:String(fields.get('account')).trim(), secret:String(fields.get('secret'))})
     },
     onError:(_,action) => {
@@ -33,6 +36,7 @@ export function StorageSettings() {
     onSuccess:async () => {
       form.current?.reset()
       await saved.refetch()
+      setKind(undefined)
       await client.invalidateQueries({queryKey:['middleware']})
     },
   })
@@ -40,7 +44,7 @@ export function StorageSettings() {
   if (saved.isError) return <p role="alert">{t('无法读取同步设置。','Cannot read sync settings.')}</p>
   return <form ref={form} autoComplete="off" onSubmit={e => {e.preventDefault();operation.mutate('save')}}>
     <fieldset className="om-transfer" disabled={operation.isPending}>
-      <legend>WebDAV</legend>
+      <legend>WebDAV / S3</legend>
       <div className="om-section-header">
         <span>{t('跨设备同步','Device sync')}</span>
         <span className={badge.tone} role="status">{badge.label}</span>
@@ -52,15 +56,27 @@ export function StorageSettings() {
           {operation.isPending && operation.variables === 'sync' ? t('同步中…','Syncing…') : t('立即同步','Sync now')}
         </button>
       </>}
-      <p>{t('请使用自己的 HTTPS 文件夹。网页端需允许跨域请求 (CORS)。检查只读写随机测试文件。',
-        'Use your own HTTPS folder. Web requires CORS. The check only writes and reads a random test file.')}</p>
+      <label>{t('存储类型','Storage type')}
+        <select value={s3?'S3':'WebDAV'} onChange={e => setKind(e.target.value)}>
+          <option>WebDAV</option><option>S3</option>
+        </select>
+      </label>
+      <p>{s3 ? t('请输入 HTTPS 存储桶地址，R2 的区域填 auto。','Enter the HTTPS bucket URL. For R2 use region auto.')
+        : t('请使用自己的 HTTPS 文件夹。','Use your own HTTPS folder.')}
+        {t('网页端需允许跨域请求 (CORS)。检查只读写随机测试文件。',
+          ' Web requires CORS. The check only writes and reads a random test file.')}</p>
+      {s3 && <label>{t('区域','Region')}
+        <input required name="region" defaultValue={saved.data?.kind === 'S3'?saved.data.region:'auto'} />
+      </label>}
       <label>{t('存储地址','Storage URL')}
-        <input required name="endpoint" inputMode="url" placeholder="https://example.org/dav/study"
-          key={saved.data?.endpoint} defaultValue={saved.data?.endpoint}
+        <input required name="endpoint" inputMode="url" placeholder={s3?'https://s3.example.org/bucket':'https://example.org/dav/study'}
+          key={String(s3)+saved.data?.endpoint} defaultValue={s3 === (saved.data?.kind === 'S3')?saved.data?.endpoint:''}
           onChange={() => {(form.current!.elements.namedItem('secret') as HTMLInputElement).value = ''}}/>
       </label>
-      <label>{t('WebDAV 用户名','WebDAV username')}<input required name="account" /></label>
-      <label>{t('应用密码','App password')}<input required name="secret" type="password" /></label>
+      <label>{s3?'Access Key ID':t('WebDAV 用户名','WebDAV username')}
+        <input key={String(s3)} required name="account" /></label>
+      <label>{s3?'Secret Access Key':t('应用密码','App password')}
+        <input key={String(s3)} required name="secret" type="password" /></label>
       <button>{t('检查读写并保存','Check access and save')}</button>
       {saved.data && <button type="button" onClick={() => operation.mutate('remove')}>
         {t('移除本机同步配置','Forget on this device')}</button>}
