@@ -4327,6 +4327,7 @@ dependencies = [
  "rfd 0.17.2",
  "serde_json",
  "sha2",
+ "sqlx",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

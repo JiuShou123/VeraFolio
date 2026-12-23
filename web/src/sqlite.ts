@@ -1,4 +1,4 @@
-import { isTauri } from '@tauri-apps/api/core'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import Database from '@tauri-apps/plugin-sql'
 
 type Args = (string | number)[]
@@ -11,7 +11,8 @@ export interface LocalVaultPort {
 export async function openSQLite(): Promise<LocalVaultPort> {
   if (isTauri()) {
     // SQLx enables foreign keys on every pooled connection. Each write is one atomic statement.
-    const db = Database.get('sqlite:openmind.db')
+    await invoke('connect_vault').catch(reason => { throw new Error(String(reason)) })
+    const db = Database.get('sqlite:verafolio.db')
     return {
       execute: async (sql, args) => (await db.execute(sql, args)).rowsAffected,
       select: <T>(sql: string, args?: Args) => db.select<T[]>(sql, args),

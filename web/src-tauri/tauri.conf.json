@@ -24,9 +24,6 @@
       "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ipc: http://ipc.localhost http: https:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
     }
   },
-  "plugins": {
-    "sql": { "preload": ["sqlite:openmind.db"] }
-  },
   "bundle": {
     "active": true,
     "publisher": "Koa",
