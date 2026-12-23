@@ -21,7 +21,7 @@ export async function openSQLite(): Promise<LocalVaultPort> {
   const worker = new Worker(new URL('./sqlite.worker.ts', import.meta.url), { type: 'module' })
   // Asyncify cannot re-enter a suspended SQLite call. Serialize reads and writes across tabs.
   function query<T>(select: boolean, sql: string, args?: Args) {
-    return navigator.locks.request('openmind:sqlite', () => new Promise<T>((resolve, reject) => {
+    return navigator.locks.request('verafolio:sqlite', () => new Promise<T>((resolve, reject) => {
       worker.onmessage = ({ data }) => data.error ? reject(data.error) : resolve(data.result)
       worker.onerror = event => reject(new Error(event.message))
       worker.postMessage({ select, sql, args })

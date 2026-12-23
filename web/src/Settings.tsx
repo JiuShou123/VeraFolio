@@ -1,3 +1,4 @@
+import { preferenceKey } from './persistence'
 import { DomainSettings } from './packs/DomainPack'
 import { ArrowLeft, Brain, Check, CircleUserRound, Info, KeyRound, Languages, ListChecks, Palette, RefreshCw, Search, SlidersHorizontal } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -15,8 +16,8 @@ function Appearance() {
   const { t } = useLanguage()
   const [theme, setTheme] = useState(document.documentElement.dataset.themeChoice)
   function choose(choice: string) {
-    localStorage.setItem('openmind.theme', choice)
-    window.dispatchEvent(new CustomEvent('openmind:theme', { detail: choice }))
+    localStorage.setItem('verafolio.theme', choice)
+    window.dispatchEvent(new CustomEvent('verafolio:theme', { detail: choice }))
     setTheme(choice)
   }
   return <>
@@ -60,7 +61,7 @@ function Settings({space, catalog, close, name, setName}: {
   space: Workbench; catalog: Space[]; close: () => void; name: string; setName: (name: string) => void
 }) {
   const { t } = useLanguage()
-  const [goal, setGoal] = useState(() => localStorage.getItem('openmind:goal') ?? '')
+  const [goal, setGoal] = useState(() => localStorage.getItem(preferenceKey('goal')) ?? '')
   const groups = [
     {
       title: t('个人', 'Personal'),
@@ -162,13 +163,13 @@ function Settings({space, catalog, close, name, setName}: {
         <div className="om-preferences">
           <label>{t('显示名称', 'Display name')}
             <input maxLength={48} value={name} onChange={event => {
-              localStorage.setItem('openmind:name', event.target.value)
+              localStorage.setItem(preferenceKey('name'), event.target.value)
               setName(event.target.value)
             }}/>
           </label>
           <label>{t('学习目标', 'Study goal')}
             <input maxLength={160} value={goal} onChange={event => {
-              localStorage.setItem('openmind:goal', event.target.value)
+              localStorage.setItem(preferenceKey('goal'), event.target.value)
               setGoal(event.target.value)
             }}/>
           </label>
@@ -204,7 +205,7 @@ function Settings({space, catalog, close, name, setName}: {
 
 export function useSettings(space: Workbench, catalog:Space[]) {
   const { t } = useLanguage()
-  const [name, setName] = useState(() => localStorage.getItem('openmind:name') ?? '')
+  const [name, setName] = useState(() => localStorage.getItem(preferenceKey('name')) ?? '')
   const [opener, setOpener] = useState<HTMLButtonElement>()
   function close() {
     flushSync(() => setOpener(undefined))
