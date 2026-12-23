@@ -1,13 +1,13 @@
 import { CircleUserRound, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import type { Workbench } from './api'
+import type { Workbench, Space } from './api'
 import { HubSync } from './HubSync'
 import { Connection } from './Connection'
 import { LanguageControls, useLanguage } from './language'
 import { MiddlewareSettings } from './Middleware'
 import './settings.css'
 
-export function useSettings(space: Workbench) {
+export function useSettings(space: Workbench, catalog:Space[]) {
   const { t } = useLanguage()
   const [opener, setOpener] = useState<HTMLButtonElement>()
   function close() {
@@ -52,7 +52,7 @@ export function useSettings(space: Workbench) {
           <p className="om-muted-note">{t('个人资料与语言偏好仅保存在此设备。', 'Profile and language preferences stay on this device.')}</p>
           <details>
             <summary>{t('同步', 'Sync')}</summary>
-            <HubSync />
+            <HubSync catalog={catalog} />
             <p>{t('切换服务器会打开独立的学习空间，本机资料保留在此设备。', 'Switching servers opens separate spaces. Local materials stay on this device.')}</p>
             <Connection open />
           </details>

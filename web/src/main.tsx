@@ -17,6 +17,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AccessDenied, request, type Action, type Citation, type Space, type Workbench } from './api'
+import { useSyncBadge } from './syncStatus'
 import { HubSync } from './HubSync'
 import { Connection } from './Connection'
 import { Conventions } from './Conventions'
@@ -258,7 +259,7 @@ function Chapter({
   const { t } = useLanguage()
   const navigate = route.useNavigate()
   const isDesktop = useIsDesktop()
-  const settings = useSettings(space)
+  const settings = useSettings(space,catalog)
   const modes = {
     learn_then_test: t('先学后测', 'Learn first'),
     direct_test: t('直接测', 'Quiz now'),
@@ -434,8 +435,9 @@ function Chapter({
 
   const quizDock = isDesktop && stageKey === 'draft'
   const offline = !!offlineError || !online
+  const localBadge = useSyncBadge(t)
   const backendBadge = !server
-    ? { label: t('本地独立', 'Standalone'), tone: 'om-badge om-badge-ok' }
+    ? localBadge
     : offline
     ? { label: t('连接异常', 'Disconnected'), tone: 'om-badge om-badge-err' }
     : storageUnavailable
@@ -1008,7 +1010,7 @@ function Chapter({
                   </span>
                 </button>
                 {(!server || server !== webOrigin) && (
-                  <span className={'om-desktop-only ' + backendBadge.tone}>{backendBadge.label}</span>
+                  <span className={(server ? 'om-desktop-only ' : 'om-sync-badge ') + backendBadge.tone}>{backendBadge.label}</span>
                 )}
                 <button
                   type="button"
@@ -1373,7 +1375,7 @@ function Workspace() {
       <main className="om-standalone">
         <h1>{t('新建学习空间', 'Create a space')}</h1>
         <SpaceCreateForm />
-        <HubSync />
+        <HubSync catalog={[]} />
         <Connection />
       </main>
     )

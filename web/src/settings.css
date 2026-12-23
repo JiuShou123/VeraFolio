@@ -50,3 +50,31 @@
 .om-readiness { padding: 4px 0; }
 .om-readiness li { padding: 4px 0; }
 .om-settings-body h2 { font-weight: 600; margin: 6px 0; }
+
+.om-connection .om-transfer { margin-top: 16px; border-top: 1px solid var(--border); padding: 10px 0; }
+.om-transfer legend { font-weight: 600; padding-right: 8px; }
+.om-connection .om-transfer label:has(input[type=checkbox]) {
+  display: flex; align-items: center; gap: 10px; min-height: 44px;
+}
+.om-transfer :is(label, input, select) { min-width: 0; max-width: 100%; }
+
+@media (max-width: 1099px) {
+  .om-topbar-row:has(.om-sync-badge) { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .om-topbar-row .om-sync-badge { grid-column: 3; grid-row: 1; }
+}
+@media (min-width: 780px) and (max-width: 1099px) {
+  .om-topbar-row:has(.om-sync-badge) { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+  .om-topbar-row .om-sync-badge { grid-column: 4; }
+}
+@media (max-width: 520px) {
+  .om-topbar-row:has(.om-sync-badge) .om-scope-trigger {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 4px;
+    padding: 4px 6px;
+    & .om-scope-label, & .om-scope-value { grid-area: 1 / 1; }
+    & .om-scope-count { grid-area: 2 / 1; }
+    & svg { grid-area: 1 / 2 / 3; }
+    & .om-badge { display: none; }
+  }
+}

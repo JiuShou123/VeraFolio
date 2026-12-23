@@ -1,5 +1,13 @@
 {
   "identifier": "local-vault",
   "windows": ["main"],
-  "permissions": ["sql:allow-select", "sql:allow-execute"]
+  "permissions": [
+    "sql:allow-select", "sql:allow-execute",
+    "dialog:allow-save", "fs:allow-write-file",
+    { "identifier": "http:default", "allow": [
+      { "url": "https://*:*/*" },
+      { "url": "http://localhost:*/*" },
+      { "url": "http://127.0.0.1:*/*" }
+    ] }
+  ]
 }
