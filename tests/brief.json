@@ -1,0 +1,176 @@
+[
+  {
+    "name": "opening cites the latest weak attempts and skips suspended topics",
+    "input": {
+      "enabled": true,
+      "mastery": {"A": "needs_remediation", "B": "needs_verification", "C": "conflict_suspended"},
+      "attempts": [
+        {"topic": "A", "id": "a1", "correct": true},
+        {"topic": "B", "id": "b1", "correct": true},
+        {"topic": "A", "id": "a2", "correct": false}
+      ],
+      "due": [],
+      "drift": [],
+      "related": [],
+      "practice": null
+    },
+    "expected": {
+      "kind": "opening",
+      "reasons": [
+        {"topic": "A", "reason": "needs_remediation", "ids": ["a2"]},
+        {"topic": "B", "reason": "needs_verification", "ids": ["b1"]}
+      ]
+    }
+  },
+  {
+    "name": "opening identifies each due card and drifted block without a weak attempt",
+    "input": {
+      "enabled": true,
+      "mastery": {},
+      "attempts": [],
+      "due": [{"topic": "B", "id": "card1"}],
+      "drift": [{"topic": "C", "id": "block1"}],
+      "related": [],
+      "practice": null
+    },
+    "expected": {
+      "kind": "opening",
+      "reasons": [
+        {"topic": "B", "reason": "due", "ids": ["card1"]},
+        {"topic": "C", "reason": "drift", "ids": ["block1"]}
+      ]
+    }
+  },
+  {
+    "name": "muted even with an overdue card",
+    "input": {
+      "enabled": false,
+      "mastery": {},
+      "attempts": [],
+      "due": [{"topic": "A", "id": "c1"}],
+      "drift": [],
+      "related": [],
+      "practice": null
+    },
+    "expected": null
+  },
+  {
+    "name": "repeat cites the active topic's two latest errors across intervening topics",
+    "input": {
+      "enabled": true,
+      "mastery": {"A": "needs_remediation", "B": "needs_remediation"},
+      "attempts": [
+        {"topic": "A", "id": "a1", "correct": false},
+        {"topic": "B", "id": "b1", "correct": false},
+        {"topic": "A", "id": "a2", "correct": false}
+      ],
+      "due": [],
+      "drift": [],
+      "related": [],
+      "practice": {"topic": "A", "session": "p1", "seconds": 179}
+    },
+    "expected": {"kind": "repeat", "reasons": [{"topic": "A", "reason": "repeat", "ids": ["a1", "a2"]}]}
+  },
+  {
+    "name": "a stalled practice session cites its session at 180 seconds",
+    "input": {
+      "enabled": true,
+      "mastery": {},
+      "attempts": [{"topic": "A", "id": "a1", "correct": false}],
+      "due": [],
+      "drift": [],
+      "related": [],
+      "practice": {"topic": "A", "session": "p1", "seconds": 180}
+    },
+    "expected": {"kind": "stall", "reasons": [{"topic": "A", "reason": "stall", "ids": ["p1"]}]}
+  },
+  {
+    "name": "a null result breaks a streak and no opening alert interrupts practice at 179 seconds",
+    "input": {
+      "enabled": true,
+      "mastery": {"A": "needs_remediation"},
+      "attempts": [
+        {"topic": "A", "id": "a1", "correct": false},
+        {"topic": "B", "id": "b1", "correct": false},
+        {"topic": "A", "id": "a2", "correct": false},
+        {"topic": "A", "id": "a3", "correct": null},
+        {"topic": "A", "id": "a4", "correct": false}
+      ],
+      "due": [],
+      "drift": [],
+      "related": [],
+      "practice": {"topic": "A", "session": "p1", "seconds": 179}
+    },
+    "expected": null
+  },
+  {
+    "name": "synthesis cites the first distinct related mastered pair before opening reminders",
+    "input": {
+      "enabled": true,
+      "mastery": {"A": "provisionally_mastered", "B": "provisionally_mastered", "C": "verified_once"},
+      "attempts": [
+        {"topic": "A", "id": "a0", "correct": true},
+        {"topic": "B", "id": "a1", "correct": true},
+        {"topic": "C", "id": "a2", "correct": true},
+        {"topic": "A", "id": "a3", "correct": true},
+        {"topic": "B", "id": "a4", "correct": true}
+      ],
+      "due": [{"topic": "C", "id": "card1"}],
+      "drift": [],
+      "related": [["A", "A"], ["A", "C"], ["B", "A"]],
+      "practice": null
+    },
+    "expected": {
+      "kind": "synthesis",
+      "reasons": [
+        {"topic": "B", "reason": "mastered", "ids": ["a1", "a4"]},
+        {"topic": "A", "reason": "mastered", "ids": ["a0", "a3"]}
+      ]
+    }
+  },
+  {
+    "name": "unrelated mastered topics stay quiet",
+    "input": {
+      "enabled": true,
+      "mastery": {"A": "provisionally_mastered", "B": "provisionally_mastered", "C": "verified_once"},
+      "attempts": [
+        {"topic": "A", "id": "a0", "correct": true},
+        {"topic": "B", "id": "a1", "correct": true},
+        {"topic": "C", "id": "a2", "correct": true},
+        {"topic": "A", "id": "a3", "correct": true},
+        {"topic": "B", "id": "a4", "correct": true}
+      ],
+      "due": [],
+      "drift": [],
+      "related": [["B", "C"], ["A", "D"]],
+      "practice": null
+    },
+    "expected": null
+  },
+  {
+    "name": "topic-only evidence keeps numeric and supplementary names in the same order",
+    "input": {
+      "enabled": true,
+      "mastery": {
+        "2": "needs_remediation",
+        "10": "needs_verification",
+        "𠀀": "needs_verification",
+        "Ａ": "needs_remediation"
+      },
+      "attempts": [],
+      "due": [],
+      "drift": [],
+      "related": [],
+      "practice": null
+    },
+    "expected": {
+      "kind": "opening",
+      "reasons": [
+        {"topic": "10", "reason": "needs_verification", "ids": []},
+        {"topic": "2", "reason": "needs_remediation", "ids": []},
+        {"topic": "𠀀", "reason": "needs_verification", "ids": []},
+        {"topic": "Ａ", "reason": "needs_remediation", "ids": []}
+      ]
+    }
+  }
+]

@@ -47,3 +47,15 @@ test('offline markup and scratch work merge stroke by stroke and follow source d
   assert.deepEqual(project(mergeSync([...merged,{...erase, entity_kind:'documents',entity_id:'d'}]))!.strokes,[])
   assert.throws(() => mergeSync([{...a,payload:{...a.payload,points:[[0,0,3]]}}]))
 })
+
+test('SyncEngine rejects duplicate evidence edges, impossible counts and malformed profiles', () => {
+  const id = crypto.randomUUID()
+  const attempt = crypto.randomUUID()
+  const fact: SyncEnvelope = {...events[0],entity_kind:'memory',entity_id:id,
+    payload:{id,layer:'L2',surface:'quiz',session:'s',attempts:[attempt],uncertain:1,aided:0}}
+  assert.deepEqual(mergeSync([fact]),[fact])
+  for (const changes of [{attempts:[attempt,attempt]},{aided:2},{surface:['quiz']},{extra:1}])
+    assert.throws(()=>mergeSync([{...fact,payload:{...fact.payload,...changes}}]))
+  assert.throws(()=>mergeSync([{...fact,entity_id:'LearnerProfile.md',
+    payload:{id:'LearnerProfile.md',layer:'L3',markdown:42}}]))
+})

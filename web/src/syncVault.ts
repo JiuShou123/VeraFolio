@@ -27,6 +27,9 @@ export async function installSync(db: LocalVaultPort) {
   // SQLx may route separate statements to different connections. The trigger commits the whole batch.
   await db.execute(`CREATE TRIGGER commit_sync AFTER INSERT ON sync_commit BEGIN
     UPDATE sync_device SET hlc=json_extract(NEW.data,'$.hlc');
+    DELETE FROM sync_envelopes WHERE event_id IN (SELECT value FROM json_each(NEW.data,'$.forgotten'));
+    DELETE FROM memory WHERE space_id IN
+      (SELECT value->>'space_id' FROM json_each(NEW.data,'$.events') WHERE value->>'entity_kind'='memory' AND value->>'op'='delete');
     INSERT INTO sync_envelopes(event_id, space_id, tombstone, body)
       SELECT value->>'event_id', value->>'space_id', value->>'entity_kind'='spaces' AND value->>'op'='delete', value
       FROM json_each(NEW.data,'$.events');
@@ -55,9 +58,9 @@ export async function installSync(db: LocalVaultPort) {
   END`)
 }
 
-async function write(db: LocalVaultPort, batch: Archive, hlc: Clock, edits: Edit[], cursors: object[] = []) {
+async function write(db: LocalVaultPort, batch: Archive, hlc: Clock, edits: Edit[], cursors: object[] = [], forgotten:string[] = []) {
   const purge = batch.events.some(e => e.entity_kind === 'spaces' && e.op === 'delete')
-  await db.execute('INSERT INTO sync_commit VALUES(?)', [JSON.stringify({ ...batch, hlc, edits, purge, cursors })])
+  await db.execute('INSERT INTO sync_commit VALUES(?)', [JSON.stringify({ ...batch, hlc, edits, purge, cursors, forgotten })])
   if (batch.events.length) changed()
 }
 
@@ -192,6 +195,7 @@ export async function mergeArchive(db: LocalVaultPort, incoming: Archive, repair
   const changes: SyncEnvelope[] = []
   const edits: Edit[] = []
   const deleted: string[] = []
+  const forgotten:string[] = []
   const pending = mergeSync(events)
   for (const id of new Set(pending.map(e => e.space_id))) {
     const rows = await db.select<{body:string}>('SELECT body FROM sync_envelopes WHERE space_id=?',[id])
@@ -200,6 +204,10 @@ export async function mergeArchive(db: LocalVaultPort, incoming: Archive, repair
     const union = mergeSync([...local,...pending.filter(e => e.space_id === id)])
     const added = union.filter(e => !known.has(e.event_id))
     if (!added.length) continue
+    if (added.some(e => e.entity_kind === 'memory' && e.op === 'delete')) {
+      const retained = new Set(union.map(e => e.event_id))
+      for (const e of local) if (!retained.has(e.event_id)) forgotten.push(e.event_id)
+    }
     const remote = added.at(-1)!.hlc
     if (remote[0] > hlc[0] || (remote[0] === hlc[0] && remote[1] > hlc[1])) hlc = remote
     const space = project(union)
@@ -244,8 +252,23 @@ export async function mergeArchive(db: LocalVaultPort, incoming: Archive, repair
   }
   const needed = new Set(changes.flatMap(e => e.blob_hashes))
   const additions = Object.fromEntries(Object.entries(blobs).filter(([key]) => needed.has(key)))
-  await write(db,{events:changes,blobs:additions},hlc,edits,cursor ? [cursor] : [])
+  await write(db,{events:changes,blobs:additions},hlc,edits,cursor ? [cursor] : [],forgotten)
   for (const id of deleted) revoke(id)
+}
+
+export async function clearMemory(db:LocalVaultPort, space?:string) {
+  const [device] = await db.select<{id:string;hlc:string}>('SELECT * FROM sync_device')
+  let hlc:Clock = JSON.parse(device.hlc)
+  const ids = await db.select<{id:string}>(space === undefined ? 'SELECT id FROM spaces' : 'SELECT id FROM spaces WHERE id=?',
+    space === undefined ? [] : [space])
+  if (space !== undefined && !ids.length) throw new Error('学习空间不存在')
+  const events = ids.map(({id}):SyncEnvelope => ({
+    event_id:crypto.randomUUID(), space_id:id, hlc:hlc = tick(Date.now(),hlc), device_id:device.id,
+    entity_kind:'memory', entity_id:'*', op:'delete', payload:{}, blob_hashes:[],
+  }))
+  const old = await db.select<{event_id:string}>(`SELECT event_id FROM sync_envelopes
+    WHERE space_id IN (SELECT value->>'id' FROM json_each(?)) AND body->>'entity_kind'='memory'`,[JSON.stringify(ids)])
+  await write(db,{events,blobs:{}},hlc,[],[],old.map(e=>e.event_id))
 }
 
 export type Hub = {endpoint:string; token:string}
@@ -275,7 +298,7 @@ export const fastApiSync: SyncTransportPort<Hub> = async (db, {endpoint,token}, 
   const result: Delta & {missing:string[];missing_blobs:string[]} = await pull.json()
   const deleted = new Set(result.events.filter(e => e.entity_kind === 'spaces' && e.op === 'delete').map(e => e.space_id))
   const missing = new Set(result.missing)
-  const outgoing = local.filter(e => missing.has(e.event_id) && !deleted.has(e.space_id))
+  const outgoing = mergeSync([...local,...result.events]).filter(e => missing.has(e.event_id) && !deleted.has(e.space_id))
   const hashes = new Set(outgoing.flatMap(e => e.blob_hashes))
   for (const hash of result.missing_blobs) {
     if (!hashes.has(hash)) continue

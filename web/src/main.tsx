@@ -51,6 +51,7 @@ import { Consent, Tutor, WidgetText } from './Tutor'
 import { Privacy } from './Privacy'
 import './styles.css'
 import { LanguageProvider, useLanguage } from './language'
+import { MemoryEditor, Brief } from './LearnerMemory'
 import { useSettings } from './Settings'
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, networkMode: 'always' } } })
@@ -484,6 +485,7 @@ function Chapter({
             ref={(el) => {
               rightTabRefs.current[idx] = el
             }}
+            aria-label={tab.id === 'privacy' && !server ? t('同步与记忆 · 模型与隐私','Sync and memory · Privacy') : undefined}
             id={'om-rtab-' + tab.id}
             type="button"
             role="tab"
@@ -494,7 +496,7 @@ function Chapter({
             onClick={() => setRightTab(tab.id)}
             onKeyDown={(e) => onTabKeyDown(e, idx)}
           >
-            {t(tab.label[0], tab.label[1])}
+            {tab.id === 'privacy' && !server ? t('同步与记忆','Sync & memory') : t(tab.label[0], tab.label[1])}
           </button>
         ))}
       </div>
@@ -683,6 +685,7 @@ function Chapter({
         tabIndex={0}
         className="om-right-body"
       >
+        {!server && rightTab === 'privacy' && !sourceRefresh && <MemoryEditor space={space} />}
         <Consent space={space} />
         {rightTab === 'privacy' && <div ref={setPreviewHost} className="contents" />}
         <section className="om-panel-card" aria-label={t('后端连接与同步', 'Connection and sync')}>
@@ -700,6 +703,7 @@ function Chapter({
   const centerPane = (
     <section key="center" className="om-pane-center om-scroll-pane" aria-label={t('学习主区', 'Study')}>
       <div className="om-focus-inner">
+        {!server && !sourceRefresh && !space.practice && <Brief space={space} />}
         {space.domain.pack && showReading && !sourceRefresh && !space.quiz_pending &&
           <DomainPack key={space.id + space.domain.pack} space={space} />}
         {showDeck && showSources && !sourceRefresh && !space.quiz_pending &&

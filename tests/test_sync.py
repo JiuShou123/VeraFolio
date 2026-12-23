@@ -81,3 +81,30 @@ async def test_hub_delta_late_arrival_and_shared_blob_purge(client):
     assert (await push(event(second, "delete", 102))).status_code == 200
     assert (await client.get(path)).status_code == 404
     assert [e["op"] for e in (await pull(0, []))["events"]] == ["delete", "delete"]
+
+
+async def test_memory_purge_rejects_old_profile_replay(client):
+    space, device = str(uuid4()), str(uuid4())
+
+    async def push(time, key, payload):
+        event = dict(event_id=str(uuid4()), device_id=device, hlc=[time, 0], space_id=space,
+                     entity_kind="memory", entity_id=key, op="put" if payload else "delete",
+                     payload=payload, blob_hashes=[])
+        return await client.post("/api/sync/push", json={"events": [event], "cursor": 0})
+
+    profile = "LearnerProfile.md"
+    data = dict(id=profile, layer="L3", markdown="# My private notes")
+    assert (await push(1, profile, data)).status_code == 200
+    assert (await push(2, profile, {**data, "markdown": 2})).status_code == 422
+    attempt, fact = str(uuid4()), str(uuid4())
+    assert (await push(2, attempt, dict(id=attempt, layer="L1", at=100))).status_code == 200
+    observation = dict(id=fact, layer="L2", surface="practice", session=str(uuid4()),
+                       attempts=[attempt], aided=1, uncertain=0)
+    assert (await push(3, fact, observation)).status_code == 200
+    for changes in [dict(attempts=[attempt, attempt]), dict(aided=2)]:
+        assert (await push(3, fact, {**observation, **changes})).status_code == 422
+    assert (await push(4, "*", {})).status_code == 200
+    assert (await push(1, profile, data)).status_code == 200
+    assert (await push(5, profile, {**data, "markdown": "Revised"})).status_code == 200
+    result = await client.post("/api/sync/pull", json={"cursor": 0, "pending": [], "hashes": []})
+    assert [event["hlc"] for event in result.json()["events"]] == [[4, 0], [5, 0]]

@@ -165,11 +165,12 @@ export const webDavS3Sync: SyncTransportPort<string> = async (db, revision, repa
   }
   const rows = await db.select<{body:string}>('SELECT body FROM sync_envelopes ORDER BY seq')
   const local:SyncEnvelope[] = rows.map(r => JSON.parse(r.body))
-  const deleted = new Set(mergeSync([...local,...received]).filter(e =>
+  const merged = mergeSync([...local,...received])
+  const deleted = new Set(merged.filter(e =>
     e.entity_kind === 'spaces' && e.op === 'delete').map(e => e.space_id))
   const active = (e:SyncEnvelope) => !deleted.has(e.space_id) || e.entity_kind === 'spaces' && e.op === 'delete'
   const known = new Set([...checkpoint.values()].flat())
-  const outgoing = local.filter(e => active(e) && !known.has(e.event_id))
+  const outgoing = merged.filter(e => active(e) && !known.has(e.event_id))
   const incoming = received.filter(active)
   const stored = new Set((await db.select<{hash:string}>('SELECT hash FROM sync_blobs')).map(b => b.hash))
   const remote = new Set(await list('blobs/'))

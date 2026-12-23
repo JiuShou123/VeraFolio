@@ -4,7 +4,16 @@ from pathlib import Path
 
 import pytest
 
-from openmind.learning_ledger import plan_sprint, replay, submit
+from openmind.learning_ledger import plan_sprint, proactive_brief, replay, submit
+
+
+@pytest.mark.parametrize(
+    "case",
+    json.loads(Path(__file__).with_name("brief.json").read_text(encoding="utf-8")),
+    ids=lambda case: case["name"],
+)
+def test_proactive_brief(case):
+    assert proactive_brief(**case["input"]) == case["expected"]
 
 
 @pytest.mark.parametrize(

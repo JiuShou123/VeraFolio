@@ -1,8 +1,14 @@
 import { strict as assert } from 'node:assert'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { submit, replay, planSprint } from '../src/ledger.ts'
+import { submit, replay, planSprint, proactiveBrief } from '../src/ledger.ts'
 import type { Attempt } from '../src/api'
+
+for (const example of JSON.parse(readFileSync(new URL('../../tests/brief.json', import.meta.url), 'utf8'))) {
+  test('ProactiveBrief ' + example.name, () => {
+    assert.deepEqual(proactiveBrief(example.input), example.expected)
+  })
+}
 
 for (const example of JSON.parse(readFileSync(new URL('../../tests/ledger.json', import.meta.url), 'utf8'))) {
   test(example.name, () => {

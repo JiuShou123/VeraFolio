@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Request, Response
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, TypeAdapter, model_validator
 from sqlalchemy import JSON, BigInteger, Boolean, Column, LargeBinary, Table, Text, Uuid, delete, func, select, text
 from sqlalchemy.dialects.postgresql import ARRAY, insert
 
@@ -13,10 +13,42 @@ from .quiz import metadata
 
 Entity = Literal[
     "spaces", "session", "documents", "excluded_pages", "units", "questions",
-    "attempts", "disputes", "figures", "strokes", "threads", "flashcards", "summaries", "drills",
+    "attempts", "disputes", "figures", "strokes", "threads", "flashcards", "summaries", "drills", "memory",
 ]
 Clock = Annotated[int, Field(strict=True, ge=0, lt=2**53 - 1)]
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+class Trace(BaseModel, extra="forbid"):
+    layer: Literal["L1"]
+    id: UUID
+    at: Clock
+
+
+class Fact(BaseModel, extra="forbid"):
+    layer: Literal["L2"]
+    id: UUID
+    surface: Literal["quiz", "practice", "visual"]
+    session: str = Field(min_length=1)
+    attempts: list[UUID] = Field(min_length=1)
+    uncertain: Clock
+    aided: Clock
+
+    @model_validator(mode="after")
+    def check_evidence(self):
+        size = len(self.attempts)
+        if len(set(self.attempts)) != size or max(self.uncertain, self.aided) > size:
+            raise ValueError("Invalid memory evidence")
+        return self
+
+
+class Profile(BaseModel, extra="forbid"):
+    layer: Literal["L3"]
+    id: Literal["LearnerProfile.md"]
+    markdown: str
+
+
+memory = TypeAdapter(Annotated[Trace | Fact | Profile, Field(discriminator="layer")])
 
 
 class SyncEnvelope(BaseModel, extra="forbid", frozen=True):
@@ -35,7 +67,7 @@ class SyncEnvelope(BaseModel, extra="forbid", frozen=True):
         if self.entity_kind == "spaces" and self.entity_id != str(self.space_id):
             raise ValueError("Space mismatch")
         if self.entity_kind == "session" and self.entity_id not in {
-            "domain", "coverage", "position", "study_mode", "active", "batch", "practice",
+            "brief_muted", "domain", "coverage", "position", "study_mode", "active", "batch", "practice",
             "paused", "sprint", "sprint_started_at", "sprint_done",
         }:
             raise ValueError("Unknown session field")
@@ -45,9 +77,16 @@ class SyncEnvelope(BaseModel, extra="forbid", frozen=True):
             raise ValueError("Figure hash mismatch")
         if self.op == "put" and self.entity_kind == "session" and self.entity_id == "domain":
             Domain.model_validate(self.payload.get("value"))
+        if self.op == "put" and self.entity_kind == "session" and self.entity_id == "brief_muted":
+            if not isinstance(self.payload.get("value"), bool):
+                raise ValueError("Invalid brief preference")
         if self.op == "put" and self.entity_kind == "drills":
             if Drill.model_validate(self.payload).id != self.entity_id or self.blob_hashes:
                 raise ValueError("Invalid drill")
+        if self.entity_kind == "memory":
+            key = "*" if self.op == "delete" else str(memory.validate_python(self.payload).id)
+            if key != self.entity_id or self.blob_hashes:
+                raise ValueError("Invalid memory")
         if self.entity_kind == "strokes" and self.op == "put":
             stroke = SyncedStroke.model_validate(self.payload)
             if self.entity_id != str(stroke.id) or self.blob_hashes:
@@ -60,7 +99,10 @@ def merge_sync(events: list[SyncEnvelope]) -> list[SyncEnvelope]:
     for event in events:
         if union.setdefault(event.event_id, event) != event:
             raise ValueError("Conflicting sync event")
-    return sorted(union.values(), key=lambda e: (e.hlc, e.device_id, e.event_id))
+    ordered = sorted(union.values(), key=lambda e: (e.hlc, e.device_id, e.event_id))
+    cleared = {e.space_id: i for i, e in enumerate(ordered) if e.entity_kind == "memory" and e.op == "delete"}
+    return [e for i, e in enumerate(ordered)
+            if e.entity_kind != "memory" or e.space_id not in cleared or i >= cleared[e.space_id]]
 
 
 class Pull(BaseModel, extra="forbid"):
@@ -172,6 +214,15 @@ def register_sync(app: FastAPI, engine):
                 ))
             if changes:
                 await db.execute(insert(log), changes)
+            changed_memory = {e.space_id for e in events if e.entity_kind == "memory"} - deleted
+            if changed_memory:
+                rows = await db.scalars(select(log.c.body).where(
+                    log.c.space_id.in_(changed_memory), log.c.body["entity_kind"].as_string() == "memory",
+                ))
+                history = [SyncEnvelope.model_validate(row) for row in rows]
+                forgotten = {e.event_id for e in history} - {e.event_id for e in merge_sync(history)}
+                if forgotten:
+                    await db.execute(delete(log).where(log.c.event_id.in_(forgotten)))
             if deleted:
                 removed = await db.scalars(delete(log).where(
                     log.c.space_id.in_(deleted), ~log.c.tombstone
