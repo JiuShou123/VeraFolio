@@ -1,3 +1,4 @@
+import { preferenceKey } from './persistence'
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { request, type Workbench } from './api'
@@ -5,7 +6,7 @@ import { useLanguage } from './language'
 import { proactiveBrief } from './ledger'
 import type { LearnerMemory } from './memory'
 
-const preference = 'openmind:briefs'
+const preference = preferenceKey('briefs')
 
 function subscribe(update:()=>void) {
   window.addEventListener(preference,update)

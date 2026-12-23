@@ -5,8 +5,8 @@ from uuid import uuid4
 
 import pytest
 
-from openmind.learning_ledger import Attempt, replay
-from openmind.sync import SyncEnvelope, merge_sync
+from verafolio.learning_ledger import Attempt, replay
+from verafolio.sync import SyncEnvelope, merge_sync
 
 
 def test_offline_study_union_preserves_all_attempts():

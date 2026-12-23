@@ -3,8 +3,8 @@ from uuid import uuid4
 
 import pytest
 
-from openmind import learning_ledger as ledger
-from openmind.curated import QUESTIONS
+from verafolio import learning_ledger as ledger
+from verafolio.curated import QUESTIONS
 
 
 def test_batch_answer_sheet_keeps_each_blank_in_its_original_position():

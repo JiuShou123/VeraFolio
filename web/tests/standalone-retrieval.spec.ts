@@ -74,7 +74,9 @@ test('standalone settings preview, validate and atomically publish external inde
   await expect.poll(() => inputs.at(-1)).toEqual(['unrelated'])
 })
 
-test('LocalVault transmits only approved vectors to Qdrant and purges them on deletion', async ({ page }) => {
+for (const prefix of ['verafolio','openmind'])
+test('LocalVault transmits only approved vectors and purges the ' + prefix + ' collection on deletion', async ({ page }) => {
+  const collections: { name:string }[] = []
   const requests: string[] = []
   let point = ''
   await page.route('https://qdrant.example/**', route => {
@@ -83,12 +85,14 @@ test('LocalVault transmits only approved vectors to Qdrant and purges them on de
     expect(req.headers().authorization).toBeUndefined()
     expect(req.headers()['api-key']).toBe('synthetic')
     if (req.postData()) expect(req.postData()).not.toContain('private')
-    if (req.method() === 'GET') return route.fulfill({json:{result:{collections:[]}}})
+    if (req.method() === 'GET') return route.fulfill({json:{result:{collections}}})
     if (req.method() === 'DELETE') return route.fulfill({json:{result:true}})
     const data = req.postDataJSON()
     if (data.points) {
       expect(data.points[0].vector).toHaveLength(512)
       point = data.points[0].id
+      const name = new URL(req.url()).pathname.split('/')[2]
+      collections.push({name:name.replace(/^verafolio_/,prefix+'_')})
       return route.fulfill({json:{result:{status:'completed'}}})
     }
     if (data.filter) {
@@ -122,9 +126,19 @@ test('LocalVault transmits only approved vectors to Qdrant and purges them on de
     }
     await approved(path+'/retrieval',{})
     const hits = await approved(path+'/search',{query:'unrelated'})
-    await localRequest(path,'DELETE')
     return hits
   },path)
   expect(hits).toEqual([expect.objectContaining({ passage:'private text' })])
-  expect(requests.at(-1)).toMatch(/^DELETE \/collections\/openmind_/)
+  expect(requests).toContainEqual(expect.stringMatching(/^PUT \/collections\/verafolio_/))
+  expect(requests).toContain('POST /collections/' + collections[0].name + '/points/search')
+  const remove = () => page.evaluate(async path => {
+    const { localRequest } = await import('../src/localVault.ts')
+    await localRequest(path, 'DELETE')
+  }, path)
+  collections.push({name:collections[0].name.replace(prefix, prefix === 'verafolio' ? 'openmind' : 'verafolio')})
+  await expect(remove()).rejects.toThrow('Conflicting Qdrant collections')
+  expect(requests.filter(route => route.startsWith('DELETE'))).toEqual([])
+  collections.pop()
+  await remove()
+  expect(requests.at(-1)).toBe('DELETE /collections/' + collections[0].name)
 })

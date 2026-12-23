@@ -1,6 +1,6 @@
 # Use a React + Vite SPA with Tauri v2 instead of Next.js SSR
 
-OpenMind must ship across Web, Windows desktop (`.exe`), and Android (`.apk`) from one solo-maintained frontend codebase backed by FastAPI and SSE. We chose a client-rendered `React 19 + Vite` SPA wrapped by `Tauri v2` for Windows and Android, rather than `Next.js` App Router / SSR. The client talks directly to FastAPI and caches `DraftSubmission` state in IndexedDB.
+VeraFolio must ship across Web, Windows desktop (`.exe`), and Android (`.apk`) from one solo-maintained frontend codebase backed by FastAPI and SSE. We chose a client-rendered `React 19 + Vite` SPA wrapped by `Tauri v2` for Windows and Android, rather than `Next.js` App Router / SSR. The client talks directly to FastAPI and caches `DraftSubmission` state in IndexedDB.
 
 ## Considered Options
 

@@ -3,7 +3,7 @@ import { Factory } from 'wa-sqlite'
 import SQLiteModule from 'wa-sqlite/dist/wa-sqlite-async.mjs'
 import wasm from 'wa-sqlite/dist/wa-sqlite-async.wasm?url'
 import { MemoryVFS } from 'wa-sqlite/src/examples/MemoryVFS.js'
-import schema from '../../openmind/anki.sql?raw'
+import schema from '../../verafolio/anki.sql?raw'
 import { request, type Space } from './api'
 import type { Note } from './deck'
 

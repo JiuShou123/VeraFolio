@@ -1,4 +1,4 @@
-# OpenMind P0: Adaptive Exam-Sprint Workbench
+# VeraFolio P0: Adaptive Exam-Sprint Workbench
 
 **Status:** ready-for-agent  
 **Prototype Context Pointer:** Validated via throwaway prototype on branch `prototype/workbench-loop` (`prototype/workbench-loop.html`). Verdict: the pure event-replay `LearningLedger` reducer handles positional batch-sheet blanks (`A,,?,跳,D`), idempotent submissions, **ConventionConflict** suspension and replay, **Dispute** exclusion, and non-destructive 10-minute **SprintOverlay** switching. All controls remain inside normal document flow across both `1440px` three-pane and `360px` single-column viewports.
@@ -9,7 +9,7 @@ Students preparing with personal handouts, textbooks, and past questions carry t
 
 ## Solution
 
-OpenMind is a private, single-user, self-hosted adaptive learning workbench for any subject. One shared client codebase targets Web, Windows desktop, and Android, backed by FastAPI, LangGraph, PostgreSQL (`pgvector` and full-text hybrid search), and an isolated Docker verification sandbox. Within isolated subject **Space** instances, a student starts either from the seeded 408 Data Structures ("Stack & Queue") sample or from uploaded chapter PDFs and pasted text. The student selects a **StudyMode**, submits answers through an inline **BatchAnswerSheet** (`A, B?, ?, 跳, D`), inspects grounded **Citation** passages and optional topic diagrams in place, and resolves any **ConventionConflict** or **Dispute** without losing raw history. Weak **Topic** items enter a **RemediationQueue** backed by **TwoStepHint** scaffolding and sandbox-verified unseen **VariantQuestion** retests, with an optional non-destructive 10-minute **SprintOverlay** and full recovery across refreshes or model outages.
+VeraFolio is a private, single-user, self-hosted adaptive learning workbench for any subject. One shared client codebase targets Web, Windows desktop, and Android, backed by FastAPI, LangGraph, PostgreSQL (`pgvector` and full-text hybrid search), and an isolated Docker verification sandbox. Within isolated subject **Space** instances, a student starts either from the seeded 408 Data Structures ("Stack & Queue") sample or from uploaded chapter PDFs and pasted text. The student selects a **StudyMode**, submits answers through an inline **BatchAnswerSheet** (`A, B?, ?, 跳, D`), inspects grounded **Citation** passages and optional topic diagrams in place, and resolves any **ConventionConflict** or **Dispute** without losing raw history. Weak **Topic** items enter a **RemediationQueue** backed by **TwoStepHint** scaffolding and sandbox-verified unseen **VariantQuestion** retests, with an optional non-destructive 10-minute **SprintOverlay** and full recovery across refreshes or model outages.
 
 ## User Stories
 

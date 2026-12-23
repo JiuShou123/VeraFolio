@@ -14,7 +14,7 @@ export function ArchiveSettings({catalog}: {catalog:Space[]}) {
       const {localRequest} = await import('./localVault')
       if (!input) {
         const bytes = await localRequest<Uint8Array<ArrayBuffer>>('/archive','GET',ids)
-        await saveFile('workspace.openmind.zip',bytes,'application/zip')
+        await saveFile('workspace.verafolio.zip',bytes,'application/zip')
         return
       }
       const confirmed = await localRequest<string[]>('/archive','POST',input)
@@ -33,7 +33,7 @@ export function ArchiveSettings({catalog}: {catalog:Space[]}) {
         {subject} · {chapter}</label>)}
     {!!catalog.length && <button type="button" disabled={!ids.length} onClick={() => transfer.mutate(undefined)}>
       {t('导出所选空间','Export selected spaces')}</button>}
-    <label>{t('导入归档','Import archive')} (.openmind.zip)
+    <label>{t('导入归档','Import archive')} (.verafolio.zip)
       <input type="file" accept=".zip,application/zip" onChange={e => {
         const file = e.target.files![0]
         if (file) transfer.mutate({file,confirmed:[]})

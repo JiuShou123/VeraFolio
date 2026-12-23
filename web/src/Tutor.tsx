@@ -297,7 +297,7 @@ export function WidgetText({ text, space, onPrompt, citation, offset, field }: {
   const [question, setQuestion] = useState<{ context: string; draft: string }>()
   const draft = question?.context === text ? question.draft : undefined
   const maxWidgets = 8
-  const fence = /^```openmind-(\w+)[ \t]*\r?\n([\s\S]*?)^```[ \t]*\r?$/gm
+  const fence = /^```(?:verafolio|openmind)-(\w+)[ \t]*\r?\n([\s\S]*?)^```[ \t]*\r?$/gm
   const blocks = text.split(fence)
   const starts = [0, ...Array.from(text.matchAll(fence), match => match.index + match[0].length)]
   return <>

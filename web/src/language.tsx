@@ -1,3 +1,4 @@
+import { preferenceKey } from './persistence'
 import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from 'react'
 
 export type Language = 'zh-CN' | 'en-US'
@@ -27,8 +28,8 @@ const Languages = createContext<{
 } | null>(null)
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [ui, setUI] = usePreference('openmind:ui-language')
-  const [output, setOutput] = usePreference('openmind:output-language')
+  const [ui, setUI] = usePreference(preferenceKey('ui-language'))
+  const [output, setOutput] = usePreference(preferenceKey('output-language'))
   const t: Translate = (zh, en) => ui === 'zh-CN' ? zh : en
   useLayoutEffect(() => {
     document.documentElement.lang = ui

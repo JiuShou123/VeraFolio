@@ -4,7 +4,7 @@
 
 **Blocked by:** 17: VeraFolio · 知隅 Workbench Redesign
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 ## Acceptance Criteria
 

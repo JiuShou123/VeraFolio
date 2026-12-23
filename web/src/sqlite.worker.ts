@@ -1,3 +1,4 @@
+import { databaseName } from './persistence'
 import { Factory } from 'wa-sqlite'
 import SQLiteModule from 'wa-sqlite/dist/wa-sqlite-async.mjs'
 import wasm from 'wa-sqlite/dist/wa-sqlite-async.wasm?url'
@@ -6,10 +7,10 @@ import { IDBBatchAtomicVFS } from 'wa-sqlite/src/examples/IDBBatchAtomicVFS.js'
 
 async function open() {
   const sqlite = Factory(await SQLiteModule({ locateFile: () => wasm }))
-  const name = 'openmind.db'
-  // Keep an existing IndexedDB vault visible when a browser gains OPFS support.
-  const useIDB = !('FileSystemFileHandle' in self) || !('createSyncAccessHandle' in FileSystemFileHandle.prototype)
-    || !('databases' in indexedDB) || (await indexedDB.databases()).some(db => db.name === name)
+  const directory = 'getDirectory' in navigator.storage ? await navigator.storage.getDirectory() : undefined
+  const { name, useIDB: storedInIDB, storedFile } = await databaseName('.db', directory)
+  const useIDB = storedInIDB || !directory || !('createSyncAccessHandle' in FileSystemFileHandle.prototype)
+  if (storedFile && useIDB) throw new Error('此浏览器无法读取原资料库。 This browser cannot open the existing database.')
   const vfs = useIDB ? new IDBBatchAtomicVFS(name, { durability: 'strict' }) : new OriginPrivateFileSystemVFS()
   sqlite.vfs_register(vfs, true)
   return { sqlite, name, useIDB }
@@ -20,7 +21,7 @@ type Query = { select: boolean; sql: string; args?: (string | number)[] }
 let next: ((query?: Query) => void) | undefined
 
 // Another tab can request the file immediately, even during a pause between strokes.
-const handoff = new BroadcastChannel('openmind:connection')
+const handoff = new BroadcastChannel('verafolio:connection')
 handoff.onmessage = () => next?.()
 
 // Reuse OPFS handles for bursts of input. Each statement still commits before its caller resumes.
@@ -58,7 +59,7 @@ self.onmessage = event => {
   if (next) next(event.data)
   else {
     handoff.postMessage('release')
-    navigator.locks.request('openmind:connection', () => serve(event.data))
+    navigator.locks.request('verafolio:connection', () => serve(event.data))
       .catch(error => self.postMessage({ error }))
   }
 }

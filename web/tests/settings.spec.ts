@@ -16,7 +16,7 @@ test('hub readiness uses the managed provider and respects the independent langu
     await expect(statuses).toContainText('AI tutoringReady', { timeout: 15000 })
     await panel.getByText('Middleware', { exact: true }).click()
     await expect(panel).toContainText('Hub-managed credentials')
-    await expect(panel).toContainText('openmind-test')
+    await expect(panel).toContainText('verafolio-test')
     await expect(panel.getByLabel('Vector database')).toHaveValue('pgvector')
     await expect(panel.getByLabel('Embedding provider')).toHaveValue('local')
     await expect(panel.getByText('Index ready', {exact:true})).toBeVisible()
@@ -29,7 +29,7 @@ test('hub readiness uses the managed provider and respects the independent langu
     const outbound = page.waitForRequest('**/tutor/preview')
     await tutor.getByRole('button', { name: 'Preview request' }).click()
     expect((await outbound).postDataJSON()).toMatchObject({ model_role: 'task', output_language: 'zh-CN' })
-    await expect(tutor.getByRole('region', { name: 'Request preview' })).toContainText('openmind-test')
+    await expect(tutor.getByRole('region', { name: 'Request preview' })).toContainText('verafolio-test')
     await page.getByText(/Source inventory.*1/).first().click()
     await expect(page.getByText(/讲义.*1 units.*Parsed/).first()).toBeVisible()
   } finally {

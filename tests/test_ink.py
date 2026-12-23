@@ -7,7 +7,7 @@ from conftest import workbench_client
 from httpx import AsyncClient, MockTransport, Response
 from PIL import Image
 
-from openmind.tutor import OpenAICompatibleLLM
+from verafolio.tutor import OpenAICompatibleLLM
 
 
 async def test_scratchpad_vectors_are_scoped_to_questions_and_relayed_as_individual_edits(client):

@@ -29,6 +29,8 @@
 <a id="english"></a>
 **English quick start** · To study offline with your own notes, use the unreleased v0.2.0 workbench on `main`. Install Git, Node.js 24 and pnpm 12.15.0, then [run the commands below](#quick-start). Open the avatar menu and set **界面语言** to English. Try **Quiz now** in the sample chapter. The [v0.1.0 downloads](#client-downloads) require a backend and still display the previous app name.
 
+If upgrading, [keep the existing vault and Hub database](docs/migration.md). From the v0.2.0 standalone workbench, export a `.verafolio.zip` from **Sync** before switching devices. Both archive generations can be imported.
+
 <a id="quick-start"></a>
 ## 从源码启动独立工作台
 
@@ -104,14 +106,16 @@ pnpm --dir web dev
 
 1. 解压题库，保留 `_assets` 目录及原有文件结构。
 2. 在本地独立模式下打开「设置 → 记忆与技能」，将「学科包」设为「11408 考研」。
-3. 切换到「先学后测」，在「11408 考研」下展开「使用示例题 · 打开本机题库」，选择包含 `_assets` 的 DeepTutor-v2 题库根目录。下次打开时重选同一目录，可恢复已提交的练习与批注。
+3. 切换到「先学后测」，在「11408 考研」下展开「使用示例题 · 打开本机题库」，选择包含 `_assets` 的 Obsidian-v2 或 DeepTutor-v2 题库根目录。
+
+自备题库请参照[单题 Markdown 题卡示例](web/src/packs/11408/examples/q001.md)，一题一个文件。整卷 Markdown 不会自动拆题。要恢复已提交的练习与批注，请重新选择原题库，保留题卡的父目录、文件名、科目、题干和材料。
 
 题库共 5,206 张题卡，涵盖 408、数学一、英语一和政治。4,078 张附有全部或部分答案。题库中有 2,297 张暂停使用，其余 2,909 张仅供练习。全部题卡均按未核验处理，不计入掌握证据。
 
 <a id="sync"></a>
 ## 备份与同步
 
-在 v0.2.0 独立模式下，点击头像进入「同步」。第一次同步前，建议先导出一份归档。在线同步会合并全部空间的原文件、学习记录和删除操作。
+在 v0.2.0 独立模式下，点击头像进入「同步」。第一次同步前，建议先导出一份 `.verafolio.zip` 归档。旧版备份可直接导入，详见[升级与数据保留](docs/migration.md)。在线同步会合并全部空间的原文件、学习记录和删除操作。
 
 - 在「**离线归档**」中勾选空间，点「导出所选空间」，在另一台设备上选择「导入归档」。归档包含原文件和学习历史，不含设置与密钥。文件未加密，解压后上限为 256 MB。
 - 选择 **WebDAV 或 S3**，输入自己的 HTTPS 文件夹或存储桶地址和凭据。S3 还需填写区域，R2 填 `auto`。网页端需允许跨域请求。点「检查读写并保存」，再点「立即同步」。
@@ -125,21 +129,21 @@ Web、Windows 和 Android 共用 React 19 与 Vite 前端。Windows 和 Android 
 <details>
 <summary><strong>运行可选的 FastAPI 服务端</strong></summary>
 
-准备 Python 3.12、uv 和 Docker。保持 Web 版运行，另开 PowerShell 7.1 或更高版本的终端，在仓库根目录执行以下命令。首次启动会创建持久化数据库，后续启动请使用同一密码。
+**已有数据库请先按[升级说明](docs/migration.md)保留原连接和数据卷。** 以下示例用于新建本地服务。准备 Python 3.12、uv 和 Docker。保持 Web 版运行，另开 PowerShell 7.1 或更高版本的终端，在仓库根目录执行以下命令。首次启动会创建持久化数据库，后续启动请使用同一密码。
 
 ```powershell
 uv sync --locked
-$env:OPENMIND_DB_PASSWORD = Read-Host '本地数据库密码' -MaskInput
-$env:OPENMIND_DB_PORT = '55432'
+$env:VERAFOLIO_DB_PASSWORD = Read-Host '本地数据库密码' -MaskInput
+$env:VERAFOLIO_DB_PORT = '55432'
 docker compose up -d --wait db
-$password = [Uri]::EscapeDataString($env:OPENMIND_DB_PASSWORD)
-$env:OPENMIND_DATABASE_URL = "postgresql://openmind:${password}@127.0.0.1:${env:OPENMIND_DB_PORT}/openmind"
-uv run --locked python -m openmind
+$password = [Uri]::EscapeDataString($env:VERAFOLIO_DB_PASSWORD)
+$env:VERAFOLIO_DATABASE_URL = "postgresql://verafolio:${password}@127.0.0.1:${env:VERAFOLIO_DB_PORT}/verafolio"
+uv run --locked python -m verafolio
 ```
 
 打开 [API 文档](http://127.0.0.1:8000/docs) 确认服务可用。要在浏览器中使用服务端空间，进入「同步 → 连接设置」，选择「使用本站地址」和「检查并连接」。Vite 会将 `/api/` 转发到本机服务。
 
-跨设备部署时，在启动后端前设置单用户令牌 `ACCESS_TOKEN`，通过 HTTPS 反向代理转发 `/api/`，保留 `Authorization` 请求头并关闭 SSE 缓冲。前后端分站时，在 `OPENMIND_WEB_ORIGIN` 中填写前端的确切来源。客户端填写受信任的 HTTPS 服务地址，不含 `/api`、凭据或查询参数。
+跨设备部署时，在启动后端前设置单用户令牌 `VERAFOLIO_ACCESS_TOKEN`，通过 HTTPS 反向代理转发 `/api/`，保留 `Authorization` 请求头并关闭 SSE 缓冲。前后端分站时，在 `VERAFOLIO_WEB_ORIGIN` 中填写前端的确切来源。客户端填写受信任的 HTTPS 服务地址，不含 `/api`、凭据或查询参数。
 
 </details>
 
@@ -150,18 +154,18 @@ uv run --locked python -m openmind
 
 | 服务端选项 | 配置 |
 |---|---|
-| 本机演示 | `OPENMIND_FAKE_LLM` 设为 `1`，或设为 `fail_once` 验证断流恢复。接入真实模型前先移除此变量。 |
-| 兼容 OpenAI 的模型 | `OPENMIND_LLM_BASE_URL`、`OPENMIND_LLM_MODEL`、`OPENMIND_LLM_API_KEY` |
-| 嵌入模型 | `OPENMIND_EMBEDDING_BASE_URL`、`OPENMIND_EMBEDDING_MODEL`、`OPENMIND_EMBEDDING_API_KEY` |
-| Qdrant | `OPENMIND_QDRANT_BASE_URL` 和可选的 `OPENMIND_QDRANT_API_KEY`。保留旧端点访问权限直至旧索引清理完成。 |
+| 本机演示 | `VERAFOLIO_FAKE_LLM` 设为 `1`，或设为 `fail_once` 验证断流恢复。接入真实模型前先移除此变量。 |
+| 兼容 OpenAI 的模型 | `VERAFOLIO_LLM_BASE_URL`、`VERAFOLIO_LLM_MODEL`、`VERAFOLIO_LLM_API_KEY` |
+| 嵌入模型 | `VERAFOLIO_EMBEDDING_BASE_URL`、`VERAFOLIO_EMBEDDING_MODEL`、`VERAFOLIO_EMBEDDING_API_KEY` |
+| Qdrant | `VERAFOLIO_QDRANT_BASE_URL` 和可选的 `VERAFOLIO_QDRANT_API_KEY`。保留旧端点访问权限直至旧索引清理完成。 |
 
 在「证据与图示」打开代码执行轨迹图。离线示例支持逐行 Python 赋值、整数数组和 `Node(值)`。服务端通过禁用网络的 Docker 沙箱运行 Python 或编译带 `main` 的 C/C++ 程序。原生程序从标准输入读取空格分隔的整数，建议每行只写一条语句，便于观察栈帧、数组和指针。
 
 在仓库根目录构建并测试沙箱。
 
 ```powershell
-docker build -t openmind-verifier:2 verifier
-$env:OPENMIND_TEST_DOCKER = '1'
+docker build -t verafolio-verifier:2 verifier
+$env:VERAFOLIO_TEST_DOCKER = '1'
 uv run --locked pytest tests/test_sandbox.py tests/test_trace.py -q
 ```
 

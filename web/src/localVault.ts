@@ -804,7 +804,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
 let vault: LocalVaultPort | undefined
 
 export async function localRequest<T>(path: string, method: string, body?: object): Promise<T> {
-  const locked = (reply?: string) => navigator.locks.request('openmind-vault', async () => {
+  const locked = (reply?: string) => navigator.locks.request('verafolio-vault', async () => {
     vault ??= await openVault()
     return request(vault, path, method, body, reply)
   })

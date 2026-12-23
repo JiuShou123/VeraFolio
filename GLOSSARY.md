@@ -1,6 +1,6 @@
-# OpenMind
+# VeraFolio · 知隅
 
-OpenMind is a subject-agnostic adaptive learning workbench. It guides a student from personal study materials to independently solving an unseen question on every weak knowledge point.
+VeraFolio is a subject-agnostic adaptive learning workbench. It guides a student from personal study materials to independently solving an unseen question on every weak knowledge point.
 
 ## Workspace & Materials
 

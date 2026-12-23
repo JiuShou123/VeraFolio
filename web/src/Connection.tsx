@@ -83,7 +83,7 @@ export function Connection({ open = false, onReady }: { open?: boolean; onReady?
             <button type="button" onClick={() => changeAddress(webOrigin)}>{t('使用本站地址', 'Use this site')}</button>
           )}
           <label>
-            {t('访问令牌（ACCESS_TOKEN，可选）', 'Access token (optional)')}
+            {t('访问令牌（VERAFOLIO_ACCESS_TOKEN，可选）', 'Access token (optional)')}
             <input type="password" value={token} onChange={(event) => setToken(event.target.value)} />
           </label>
           <p>

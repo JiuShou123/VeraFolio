@@ -1,3 +1,4 @@
+import { preferenceKey } from './persistence'
 import { useState } from 'react'
 import { serverURL } from './Connection'
 import { useLanguage } from './language'
@@ -6,7 +7,7 @@ import { StorageSettings } from './StorageSettings'
 import { ArchiveSettings } from './ArchiveSettings'
 import type { Space } from './api'
 
-const hubKey = 'openmind:sync-hub'
+const hubKey = preferenceKey('sync-hub')
 
 export function HubSync({catalog}: {catalog:Space[]}) {
   const { t } = useLanguage()

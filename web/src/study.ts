@@ -35,15 +35,14 @@ export type StudySummary = {
 function blocks(body: string) {
   const found = new Map<Block['kind'], Block>()
   const rules: [Block['kind'], RegExp][] = [
-    ['widget', /^```openmind-/],
     ['pitfall', /注意|边界|不能|仅当|误区|例外|pitfall|except|must not|boundary/i],
     ['convention', /约定|规定|记作|指向|convention|denote|notation/i],
     ['formula', /公式|[=≠≤≥$∑∫]|\\[\[(]|formula/i],
     ['definition', /定义|是指|称为|definition|defined as|\bis\b/i],
   ]
-  for (const match of body.matchAll(/^```openmind-\w+.*?^```[ \t]*$|\S[^\n]*?(?:[。！？!?]|\.(?=\s)|$)/gmsu)) {
+  for (const match of body.matchAll(/^(```(?:verafolio|openmind)-)\w+.*?^```[ \t]*$|\S[^\n]*?(?:[。！？!?]|\.(?=\s)|$)/gmsu)) {
     const text = match[0]
-    const kind = rules.find(([, pattern]) => pattern.test(text))?.[0] ?? 'excerpt'
+    const kind = match[1] ? 'widget' : rules.find(([, pattern]) => pattern.test(text))?.[0] ?? 'excerpt'
     if (!found.has(kind)) found.set(kind, { kind, text, start: Array.from(body.slice(0, match.index)).length })
   }
   return Array.from(found.values())

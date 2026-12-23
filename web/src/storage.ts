@@ -1,3 +1,4 @@
+import { databaseName } from './persistence'
 import type { Workbench } from './api'
 
 type LocalDraft = { space: Workbench; pending: boolean }
@@ -13,13 +14,16 @@ export function unsavedSheet(id: string, batch: string) {
   return typeof value === 'object' ? value.space.draft : undefined
 }
 
-export function transaction<T>(
+const profile = databaseName('')
+
+export async function transaction<T>(
   store: 'drafts' | 'settings',
   mode: IDBTransactionMode,
   run: (store: IDBObjectStore) => IDBRequest<T> | void,
 ): Promise<T | undefined> {
+  const { name } = await profile
   return new Promise((resolve, reject) => {
-    const open = indexedDB.open('openmind', 2)
+    const open = indexedDB.open(name, 2)
     open.onupgradeneeded = (event) => {
       if (!event.oldVersion) open.result.createObjectStore('drafts')
       open.result.createObjectStore('settings')
@@ -42,12 +46,13 @@ export const webOrigin = location.hostname === 'tauri.localhost' || location.pro
 const saved = await transaction<string>('settings', 'readonly', (store) => store.get('server')).catch(() => null)
 export const storageUnavailable = saved === null
 export let server = saved ?? ''
+const sessionPrefix = storageUnavailable ? '' : (await profile).name + ':'
 let temporaryToken = ''
 
 export function tokenForServer() {
   if (storageUnavailable) return temporaryToken
   try {
-    return sessionStorage.getItem('openmind:' + server) ?? ''
+    return sessionStorage.getItem(sessionPrefix + server) ?? ''
   } catch {
     return ''
   }
@@ -61,8 +66,8 @@ export async function saveConnection(address: string, token: string) {
     return
   }
   await transaction('settings', 'readwrite', (store) => store.put(address, 'server'))
-  sessionStorage.removeItem('openmind:' + server)
-  if (token) sessionStorage.setItem('openmind:' + address, token)
+  sessionStorage.removeItem(sessionPrefix + server)
+  if (token) sessionStorage.setItem(sessionPrefix + address, token)
   if (address === server) location.reload()
   else location.replace('/')
 }

@@ -1,6 +1,6 @@
 # Build a SQL-native PostgreSQL Hybrid RAG module instead of using LlamaIndex
 
-OpenMind requires strict retrieval guarantees: **Space** isolation with cascade deletion (`T08`), hard pre-filtering of **ExcludedPage** numbers (`T01`), exact PDF page **Citation** spans, **ConventionConflict** comparison (`T05`), and accurate recall on mixed Chinese prose and technical identifiers (`rear`, `(rear - front + N) mod N`, `B+树`). We chose one deep `KnowledgeVault` module running SQL-native Reciprocal Rank Fusion (RRF) over `pgvector` (`1024`-dim HNSW) and `jieba`-segmented PostgreSQL `tsvector('simple')` GIN indexes inside stock `pgvector/pgvector:pg17`, rather than `LlamaIndex`.
+VeraFolio requires strict retrieval guarantees: **Space** isolation with cascade deletion (`T08`), hard pre-filtering of **ExcludedPage** numbers (`T01`), exact PDF page **Citation** spans, **ConventionConflict** comparison (`T05`), and accurate recall on mixed Chinese prose and technical identifiers (`rear`, `(rear - front + N) mod N`, `B+树`). We chose one deep `KnowledgeVault` module running SQL-native Reciprocal Rank Fusion (RRF) over `pgvector` (`1024`-dim HNSW) and `jieba`-segmented PostgreSQL `tsvector('simple')` GIN indexes inside stock `pgvector/pgvector:pg17`, rather than `LlamaIndex`.
 
 ## Considered Options
 

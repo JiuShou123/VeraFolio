@@ -73,7 +73,7 @@ class DeterministicFakeLLM:
     fail_once: bool = False
     delay: float = 0
     provider = "本机演示（不联网）"
-    model = "openmind-test"
+    model = "verafolio-test"
     client = None
 
     async def stream(self, question, passages, model, manifest):

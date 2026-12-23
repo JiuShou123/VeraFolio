@@ -1,4 +1,4 @@
-# OpenMind
+# VeraFolio · 知隅
 
 Subject-agnostic adaptive learning workbench (Web, Windows, and Android) grounded in personal study materials, standalone local-first storage, conflict-free cross-device sync, and deterministic mastery replay. Exam specializations (such as 11408 and National Civil Service) mount strictly as pluggable **DomainPack** bundles without altering the subject-agnostic core.
 
@@ -7,7 +7,7 @@ Subject-agnostic adaptive learning workbench (Web, Windows, and Android) grounde
 - **Backend (Optional Sync & Heavy-Compute Hub)**: Python `3.12` managed via `uv` (`FastAPI`, `Pydantic v2`, `LangGraph`, `SQLAlchemy 2.0 async`, `psycopg3`, `PyMuPDF`, `python-docx`, `python-pptx`, `openpyxl`, `jieba`).
 - **Frontend & Standalone Multi-platform**: `pnpm`, `React 19`, `TypeScript`, `Vite`, `Tailwind CSS v4`, packaged for Windows and Android via `Tauri v2` (`@tauri-apps/plugin-sql` native SQLite + Tauri FS on Windows/Android; OPFS/IndexedDB `wa-sqlite` on Web).
 - **Storage & Vector Ports**: Authoritative relational storage (`LocalVault` SQLite on standalone clients; `PostgreSQL 17` in hub deployments) paired with selectable `VectorStorePort` (`LocalSqliteVec`, `pgvector`, `Qdrant` HTTP) and `EmbedderPort` (zero-config local lexical-vector fallback + OpenAI-compatible Embedding APIs).
-- **Sync**: HLC-ordered append-only **SyncEnvelope** event log + `SHA-256` content-addressed blobs over `FastApiSyncAdapter`, serverless `WebDavS3SyncAdapter` (Jianguoyun WebDAV / Nextcloud / Cloudflare R2), and `.openmind.zip` archives.
+- **Sync**: HLC-ordered append-only **SyncEnvelope** event log + `SHA-256` content-addressed blobs over `FastApiSyncAdapter`, serverless `WebDavS3SyncAdapter` (Jianguoyun WebDAV / Nextcloud / Cloudflare R2), and `.verafolio.zip` archives.
 - **Verification & Code Traces**: Isolated `--network=none` Docker container runner (`SymPy` / Python / C / C++) for deterministic `VariantQuestion` verification and **ExecutionTraceDiagram** state snapshots.
 
 ## Architecture: Deep Modules & Pre-agreed Test Seams

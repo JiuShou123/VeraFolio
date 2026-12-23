@@ -15,9 +15,9 @@ from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
 from httpx import AsyncClient, ConnectError, MockTransport, Response
 
-from openmind.main import create_app
-from openmind.sandbox import LocalDeterministicSandboxAdapter
-from openmind.tutor import DeterministicFakeLLM, OpenAICompatibleLLM
+from verafolio.main import create_app
+from verafolio.sandbox import LocalDeterministicSandboxAdapter
+from verafolio.tutor import DeterministicFakeLLM, OpenAICompatibleLLM
 
 
 async def test_health_checks_the_connection_without_returning_personal_data(client):
@@ -34,14 +34,15 @@ async def restarted_server(database_url, **settings):
         port = listener.getsockname()[1]
     env = {
         **os.environ,
-        "OPENMIND_DATABASE_URL": database_url,
-        "OPENMIND_API_PORT": str(port),
-        "OPENMIND_FAKE_LLM": "1",
+        "VERAFOLIO_DATABASE_URL": database_url,
+        "VERAFOLIO_API_PORT": str(port),
+        "VERAFOLIO_FAKE_LLM": "1",
         "ACCESS_TOKEN": "",
+        "VERAFOLIO_ACCESS_TOKEN": "",
         **settings,
     }
     with await asyncio.to_thread(
-        subprocess.Popen, [sys.executable, "-m", "openmind"], env=env, stdout=subprocess.DEVNULL
+        subprocess.Popen, [sys.executable, "-m", "verafolio"], env=env, stdout=subprocess.DEVNULL
     ) as server:
         try:
             async with AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False) as client:
@@ -59,9 +60,10 @@ async def restarted_server(database_url, **settings):
             await asyncio.to_thread(server.wait, timeout=10)
 
 
-async def test_private_workbench_requires_the_access_token_for_health_http_and_sse(database_url):
+@pytest.mark.parametrize("setting", ["VERAFOLIO_ACCESS_TOKEN", "ACCESS_TOKEN"])
+async def test_private_workbench_requires_the_access_token_for_health_http_and_sse(database_url, setting):
     key = token_urlsafe()
-    async with restarted_server(database_url, ACCESS_TOKEN=key) as client:
+    async with restarted_server(database_url, **{setting: key}) as client:
         denied = await client.get("/api/health")
         assert denied.status_code == 401
         assert denied.headers["www-authenticate"] == "Bearer"
@@ -82,7 +84,7 @@ async def test_only_trusted_web_and_tauri_origins_can_read_private_responses(dat
     origin = "https://study.example"
     key = token_urlsafe()
     async with restarted_server(
-        database_url, ACCESS_TOKEN=key, OPENMIND_WEB_ORIGIN=origin
+        database_url, VERAFOLIO_ACCESS_TOKEN=key, VERAFOLIO_WEB_ORIGIN=origin
     ) as client:
         preflight = {
             "Access-Control-Request-Method": "PUT",
@@ -200,7 +202,7 @@ async def test_preview_only_includes_live_in_scope_passages_before_consent(datab
         assert preview.headers["cache-control"] == "no-store"
         data = preview.json()
         assert data["provider"] == "本机演示（不联网）"
-        assert data["model"] == "openmind-test"
+        assert data["model"] == "verafolio-test"
         assert not data["granted"]
         assert [p["passage"] for p in data["passages"]] == ["指数极限趋于零"]
         state = (await client.get(url)).json()
@@ -317,8 +319,8 @@ async def test_configured_embeddings_request_separate_approval_for_pdf_and_suppl
         loopback(provider) as upstream,
         restarted_server(
             database_url,
-            OPENMIND_EMBEDDING_BASE_URL=str(upstream.base_url),
-            OPENMIND_EMBEDDING_MODEL="embed",
+            VERAFOLIO_EMBEDDING_BASE_URL=str(upstream.base_url),
+            VERAFOLIO_EMBEDDING_MODEL="embed",
         ) as client,
     ):
         url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"] + "/documents"
@@ -1189,7 +1191,9 @@ async def test_retrieval_switch_publishes_only_a_complete_approved_embedding_ver
         assert (await client.post(path, json={})).json()["active"] == original["active"]
 
 
-async def test_qdrant_scopes_remote_points_before_ranking_and_purges_space(database_url):
+@pytest.mark.parametrize("prefix", ["verafolio", "openmind"])
+async def test_qdrant_scopes_remote_points_before_ranking_and_purges_space(database_url, prefix):
+    collections = []
     points = []
     removed = []
     broken = True
@@ -1197,7 +1201,7 @@ async def test_qdrant_scopes_remote_points_before_ranking_and_purges_space(datab
     def qdrant(request):
         assert "authorization" not in request.headers
         if request.method == "GET":
-            return Response(200, json={"result": {"collections": []}})
+            return Response(200, json={"result": {"collections": collections}})
         if request.method == "DELETE":
             removed.append(request.url.path)
             return Response(200, json={"result": True})
@@ -1208,10 +1212,12 @@ async def test_qdrant_scopes_remote_points_before_ranking_and_purges_space(datab
             points.extend(body["points"])
             return Response(200, json={"result": {"status": "completed"}})
         if request.url.path.endswith("/points/search"):
+            assert request.url.path == f"/collections/{name}/points/search"
             tenant, allowed = body["filter"]["must"]
             assert tenant == {"key": "space_id", "match": {"value": space}}
             assert set(allowed["has_id"]) == {p["id"] for p in points[:2]}
             return Response(200, json={"result": [{"id": p["id"], "score": 0.9} for p in points]})
+        assert request.url.path.startswith("/collections/verafolio_")
         assert body["vectors"]["size"] == 1024
         return Response(200, json={"result": True})
 
@@ -1233,6 +1239,11 @@ async def test_qdrant_scopes_remote_points_before_ranking_and_purges_space(datab
         broken = False
         result = (await client.post(path, json={"embedding_consent": preview})).json()
         assert result["active"]["backend"] == "qdrant" and len(points) == 3
+        name = f"{prefix}_{space}_{result['version']}"
+        collections.extend({"name": f"{p}_{space}_{result['version']}"} for p in ("verafolio", "openmind"))
+        assert (await client.delete(url)).status_code == 422
+        assert removed == []
+        collections[:] = [{"name": name}]
         assert "Alpha" not in str(points)
         await client.patch(doc, json={"excluded_pages": [2]})
         ask = {"query": "different"}
@@ -1240,11 +1251,11 @@ async def test_qdrant_scopes_remote_points_before_ranking_and_purges_space(datab
         hits = await client.post(url + "/search", json={**ask, "embedding_consent": query})
         assert [hit["page"] for hit in hits.json()] == [1]
         assert (await client.delete(url)).status_code == 204
-        assert len(removed) == 1 and result["version"] in removed[0]
+        assert removed == [f"/collections/{name}"]
 
 
 async def test_changed_deployment_embedding_marks_existing_space_for_rebuild(database_url):
-    from openmind.vault import OpenAICompatibleEmbedder
+    from verafolio.vault import OpenAICompatibleEmbedder
 
     async with workbench_client(database_url) as client:
         url, _ = await notes(client)
@@ -1271,7 +1282,7 @@ async def test_hub_refuses_invalid_input_and_unavailable_native_runtime(client):
     assert (await client.get(path + "/middleware")).json()["readiness"]["native"] == "blocked"
 
 
-@pytest.mark.skipif(os.getenv("OPENMIND_TEST_DOCKER") != "1", reason="requires Docker")
+@pytest.mark.skipif(os.getenv("VERAFOLIO_TEST_DOCKER") != "1", reason="requires Docker")
 async def test_trace_only_returns_completed_frames_and_preserves_workbench(database_url):
     async with workbench_client(database_url) as client:
         space = (await client.get("/api/spaces")).json()[0]["id"]

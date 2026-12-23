@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { openPane, openRightTab, openSprint } from './nav'
 
-const server = 'http://127.0.0.1:' + process.env.OPENMIND_AUTH_PORT
+const server = 'http://127.0.0.1:' + process.env.VERAFOLIO_AUTH_PORT
 
 async function openConnection(page: Page) {
   const tablist = page.getByRole('tablist', { name: '右栏功能切换' })
@@ -18,9 +18,9 @@ async function openConnection(page: Page) {
 async function switchServer(page: Page, address: string) {
   await openConnection(page)
   await page.getByLabel('Server URL').fill(address)
-  const token = page.getByLabel('ACCESS_TOKEN')
+  const token = page.getByLabel('VERAFOLIO_ACCESS_TOKEN')
   await expect(token).toHaveValue('')
-  if (address === server) await token.fill(process.env.OPENMIND_TEST_AUTH_TOKEN!)
+  if (address === server) await token.fill(process.env.VERAFOLIO_TEST_AUTH_TOKEN!)
   await Promise.all([
     page.waitForEvent('load'),
     page.getByRole('button', { name: '检查并连接' }).click(),
@@ -33,16 +33,16 @@ test('connection settings recover from a failed start and check credentials befo
   await page.route('**/api/spaces', (route) => route.abort('connectionrefused'), { times: 1 })
   await page.goto('/')
   const address = page.getByLabel('Server URL')
-  const token = page.getByLabel('ACCESS_TOKEN')
+  const token = page.getByLabel('VERAFOLIO_ACCESS_TOKEN')
   await expect(address).toBeVisible()
   await address.fill(server + '/')
   await expect(token).toHaveAttribute('type', 'password')
   await token.fill('wrong')
   const connect = page.getByRole('button', { name: '检查并连接' })
   await connect.click()
-  await expect(page.getByText('访问令牌无效，请检查 ACCESS_TOKEN。')).toBeVisible()
+  await expect(page.getByText('访问令牌无效，请检查 VERAFOLIO_ACCESS_TOKEN。')).toBeVisible()
   await page.screenshot({ path: info.outputPath('connection-check.png') })
-  await token.fill(process.env.OPENMIND_TEST_AUTH_TOKEN!)
+  await token.fill(process.env.VERAFOLIO_TEST_AUTH_TOKEN!)
   const catalog = page.waitForResponse(server + '/api/spaces')
   await connect.click()
   await expect(page.getByRole('banner')).toContainText('408')
@@ -84,7 +84,7 @@ test('reject unsafe addresses and require trust for each plaintext token destina
   await page.goto('/')
   await openConnection(page)
   const address = page.getByLabel('Server URL')
-  const token = page.getByLabel('ACCESS_TOKEN')
+  const token = page.getByLabel('VERAFOLIO_ACCESS_TOKEN')
   const connect = page.getByRole('button', { name: '检查并连接' })
   const lan = 'http://study.test:8000'
   const checked: string[] = []
@@ -136,7 +136,7 @@ test('a settings read failure never silently sends work to the default server', 
   await expect(page.getByRole('alert')).toContainText('无法读取本机连接设置')
   await expect(page.getByRole('banner')).toHaveCount(0)
   await page.getByLabel('Server URL').fill(server)
-  await page.getByLabel('ACCESS_TOKEN').fill(process.env.OPENMIND_TEST_AUTH_TOKEN!)
+  await page.getByLabel('VERAFOLIO_ACCESS_TOKEN').fill(process.env.VERAFOLIO_TEST_AUTH_TOKEN!)
   await page.getByRole('button', { name: '检查并连接' }).click()
   await expect(page.getByRole('banner')).toContainText('408')
   await expect(page.getByText(/本次临时连接/)).toBeVisible()
@@ -144,7 +144,7 @@ test('a settings read failure never silently sends work to the default server', 
 })
 
 test('step explanations and tutor answers both stream from the private server', async ({ page, request }) => {
-  const headers = { Authorization: 'Bearer ' + process.env.OPENMIND_TEST_AUTH_TOKEN }
+  const headers = { Authorization: 'Bearer ' + process.env.VERAFOLIO_TEST_AUTH_TOKEN }
   const created = await request.post(server + '/api/spaces', {
     headers,
     data: { subject: '跨端学习', chapter: '循环队列' },

@@ -11,11 +11,11 @@
     apply()
   }
   try {
-    choose(localStorage.getItem('openmind.theme') ?? 'system')
+    choose(localStorage.getItem('verafolio.theme') ?? localStorage.getItem('openmind.theme') ?? 'system')
   } catch (error) {
     if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error
     choose('system')
   }
   system.addEventListener('change', apply)
-  window.addEventListener('openmind:theme', event => choose(event.detail))
+  window.addEventListener('verafolio:theme', event => choose(event.detail))
 }

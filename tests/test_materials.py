@@ -6,9 +6,9 @@ import pytest
 from conftest import events, workbench_client
 from httpx import ASGITransport, AsyncClient, MockTransport, Response
 
-from openmind.main import create_app
-from openmind.tutor import DeterministicFakeLLM
-from openmind.vault import OpenAICompatibleEmbedder
+from verafolio.main import create_app
+from verafolio.tutor import DeterministicFakeLLM
+from verafolio.vault import OpenAICompatibleEmbedder
 from scripts.ingestion_fixtures import generate
 
 

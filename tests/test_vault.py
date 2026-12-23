@@ -8,8 +8,8 @@ import pymupdf
 import pytest
 from httpx import ASGITransport, AsyncClient, MockTransport, Response
 
-from openmind.main import CURATED_ID, create_app
-from openmind.vault import (
+from verafolio.main import CURATED_ID, create_app
+from verafolio.vault import (
     ConsentRequired,
     InvalidMaterial,
     OpenAICompatibleEmbedder,
@@ -372,7 +372,7 @@ async def test_rank_fusion_combines_lexical_and_dense_candidates_inside_live_spa
 
 
 def test_retrieval_evaluation_counts_distinct_relevant_passages_and_full_first_rank():
-    from openmind.vault import evaluate_retrieval
+    from verafolio.vault import evaluate_retrieval
 
     golden = {"formula": {"a", "b"}, "proof": {"c"}, "absent": {"d"}}
     results = {"formula": ["a", "a", "b"], "proof": ["x", "y", "c"], "absent": []}

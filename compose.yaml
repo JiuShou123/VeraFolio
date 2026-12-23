@@ -2,15 +2,15 @@ services:
   db:
     image: pgvector/pgvector:pg17
     environment:
-      POSTGRES_USER: openmind
-      POSTGRES_DB: openmind
-      POSTGRES_PASSWORD: ${OPENMIND_DB_PASSWORD:?Set OPENMIND_DB_PASSWORD}
+      POSTGRES_USER: ${VERAFOLIO_DB_USER:-verafolio}
+      POSTGRES_DB: ${VERAFOLIO_DB_NAME:-verafolio}
+      POSTGRES_PASSWORD: ${VERAFOLIO_DB_PASSWORD:?Set VERAFOLIO_DB_PASSWORD}
     ports:
-      - "127.0.0.1:${OPENMIND_DB_PORT:-55432}:5432"
+      - "127.0.0.1:${VERAFOLIO_DB_PORT:-55432}:5432"
     volumes:
       - study:/var/lib/postgresql/data
     healthcheck:
-      test: [CMD, pg_isready, -h, 127.0.0.1, -U, openmind]
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, "${VERAFOLIO_DB_USER:-verafolio}", -d, "${VERAFOLIO_DB_NAME:-verafolio}"]
       interval: 2s
       timeout: 2s
       retries: 20

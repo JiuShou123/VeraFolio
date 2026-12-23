@@ -159,7 +159,7 @@ test.describe('VeraFolio study workbench', () => {
     await expect(privacyTab).toBeFocused()
     await expect(privacyTab).toHaveAttribute('aria-selected', 'true')
     await expect(panel.getByLabel('Server URL')).toBeVisible()
-    await expect(panel.getByLabel('ACCESS_TOKEN')).toBeVisible()
+    await expect(panel.getByLabel('VERAFOLIO_ACCESS_TOKEN')).toBeVisible()
     await expect(panel.getByRole('button', { name: '检查并连接' })).toBeVisible()
     await expect(page.getByRole('complementary', { name: '资料与目录' }).getByLabel('Server URL')).toHaveCount(0)
 

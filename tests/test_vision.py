@@ -6,7 +6,7 @@ from conftest import workbench_client
 from httpx import AsyncClient, MockTransport, Response
 from PIL import Image
 
-from openmind.tutor import OpenAICompatibleLLM
+from verafolio.tutor import OpenAICompatibleLLM
 
 
 async def test_vision_requires_one_scoped_preview_and_never_indexes_the_model_reply(database_url):

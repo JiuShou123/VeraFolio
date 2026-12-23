@@ -14,7 +14,7 @@ async function lesson(page: Page, blocks: Record<string, string>) {
   await openPane(page, '资料与目录')
   await button('粘贴文字').click()
   await page.getByLabel('资料名称').fill('课堂笔记')
-  const fences = Object.entries(blocks).map(([kind, raw]) => '```openmind-' + kind + '\n' + raw + '\n```')
+  const fences = Object.entries(blocks).map(([kind, raw]) => '```verafolio-' + kind + '\n' + raw + '\n```')
   await page.getByLabel('资料正文').fill(['面积随边长变化。', ...fences, '比较不同边长。'].join('\n'))
   await button('导入文字').click()
   await expect(page.getByText('已导入，请核对学习范围。')).toBeVisible()
@@ -110,7 +110,7 @@ test('GeoGebra point and tangent controls reconstruct the graph and reset locall
 
 test('a diagram in an approved tutor response prefills a draft under an inherited nonce policy', async ({ page }) => {
   let requests = 0
-  const reply = ['观察结果。', '```openmind-html', '<button data-prompt="为什么？">追问</button><button type="reset">重置</button>', '```'].join('\n')
+  const reply = ['观察结果。', '```verafolio-html', '<button data-prompt="为什么？">追问</button><button type="reset">重置</button>', '```'].join('\n')
   await page.route('https://widget.example/**', route => {
     const probe = route.request().postDataJSON().messages[0].content === 'Reply OK'
     if (!probe) requests++
@@ -153,7 +153,7 @@ test('a diagram in an approved tutor response prefills a draft under an inherite
 
 test('geometry notes cannot allocate unbounded frames in one block', async ({ page }) => {
   const svg = '<svg viewBox="0 0 10 10"><title>A</title><desc>B</desc><circle r="1"/></svg>'
-  await lesson(page, { svg: Array(9).fill(svg).join('\n```\n```openmind-svg\n') })
+  await lesson(page, { svg: Array(9).fill(svg).join('\n```\n```verafolio-svg\n') })
   await expect(page.locator('iframe')).toHaveCount(8)
   await expect(page.getByRole('alert')).toContainText('8')
 })

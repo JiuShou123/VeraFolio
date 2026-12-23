@@ -1,7 +1,8 @@
+import { preferenceKey } from './persistence'
 import { useSyncExternalStore } from 'react'
 import type { Translate } from './language'
 
-const key = 'openmind:sync-state'
+const key = preferenceKey('sync-state')
 
 export function syncReady() {
   const state = localStorage.getItem(key)

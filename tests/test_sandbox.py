@@ -4,7 +4,7 @@ from itertools import count
 
 import pytest
 
-from openmind.sandbox import (
+from verafolio.sandbox import (
     DockerSandboxAdapter,
     LocalDeterministicSandboxAdapter,
     VerificationSandbox,
@@ -13,8 +13,8 @@ from openmind.sandbox import (
 
 @pytest.fixture(params=[LocalDeterministicSandboxAdapter, DockerSandboxAdapter])
 def sandbox(request) -> VerificationSandbox:
-    if request.param is DockerSandboxAdapter and os.getenv("OPENMIND_TEST_DOCKER") != "1":
-        pytest.skip("set OPENMIND_TEST_DOCKER=1 to run against the verification image")
+    if request.param is DockerSandboxAdapter and os.getenv("VERAFOLIO_TEST_DOCKER") != "1":
+        pytest.skip("set VERAFOLIO_TEST_DOCKER=1 to run against the verification image")
     return request.param()
 
 
@@ -70,7 +70,7 @@ def test_variant_without_a_matching_pure_calculation_is_practice_only(sandbox, s
     assert sandbox.verify_variant(script, "4", 5000) == "unverified"
 
 
-@pytest.mark.skipif(os.getenv("OPENMIND_TEST_DOCKER") != "1", reason="requires Docker")
+@pytest.mark.skipif(os.getenv("VERAFOLIO_TEST_DOCKER") != "1", reason="requires Docker")
 def test_docker_timeout_does_not_promote_a_correct_variant():
     script = "from sympy import sqrt\nprint(sqrt(81))"
     assert DockerSandboxAdapter().verify_variant(script, "9", 100) == "unverified"

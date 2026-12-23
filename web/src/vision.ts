@@ -11,7 +11,7 @@ export async function checkedImage(hash: string, image: string) {
 }
 
 export async function recognize(sources: string[], signal: AbortSignal) {
-  return navigator.locks.request('openmind-ocr', { signal }, async () => {
+  return navigator.locks.request('verafolio-ocr', { signal }, async () => {
     signal.throwIfAborted()
     const worker = new OCR()
     try {

@@ -1,6 +1,6 @@
 # 07: LangGraph Stateful TutorWorkflow, SSE Streaming, OutboundConsent & Golden Eval Suite
 
-**What to build:** Unify live AI tutoring, grounded follow-up Q&A, quiz `interrupt`/resume checkpointing, and on-demand **VariantQuestion** generation under a PostgreSQL-checkpointed `LangGraph` workflow streamed over SSE—gated strictly by revocable per-**Space** **OutboundConsent**, pre-submit zero-leakage quiz guardrails, graceful mid-stream outage recovery, and an automated Golden Evaluation Suite validating `T01–T08` over the curated 408 benchmark fixture.
+**What to build:** Unify live AI tutoring, grounded follow-up Q&A, quiz `interrupt`/resume checkpointing, and on-demand **VariantQuestion** generation under a PostgreSQL-checkpointed `LangGraph` workflow streamed over SSE, gated strictly by revocable per-**Space** **OutboundConsent**, pre-submit zero-leakage quiz guardrails, graceful mid-stream outage recovery, and an automated Golden Evaluation Suite validating `T01–T08` over the curated 408 benchmark fixture.
 
 **Blocked by:** 05: ConventionConflict Suspension & Attempt Dispute Replay; 06: VerificationSandbox & Rule-Verified VariantQuestion Pipeline
 

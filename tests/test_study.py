@@ -1,3 +1,19 @@
+async def test_summary_keeps_widget_fences_and_source_offsets_across_upgrades(client):
+    response = await client.post("/api/spaces", json={"subject": "物理", "chapter": "速度"})
+    space = "/api/spaces/" + response.json()["id"]
+    pages = [f"```{prefix}-html\n<button>重置</button>\n```" for prefix in ("verafolio", "openmind")]
+    text = "\n\n".join("🛰️。\n" + page for page in pages)
+    doc = await client.post(space + "/documents", json={"name": "讲义", "text": text})
+    change = {"chapter": "速度", "topics": ["速度"], "excluded_pages": []}
+    assert (await client.patch(space + "/documents/" + doc.json()["id"], json=change)).status_code == 204
+    url = space + "/study"
+    outline = (await client.get(url)).json()["outline"]
+    result = await client.put(url, json={"outline": outline})
+    assert result.status_code == 200, result.text
+    for section, page in zip(result.json()["sections"], pages, strict=True):
+        assert section["blocks"][-1] == {"kind": "widget", "start": 4, "text": page}
+
+
 async def material(client):
     response = await client.post("/api/spaces", json={"subject": "物理", "chapter": "运动"})
     url = "/api/spaces/" + response.json()["id"]
@@ -44,7 +60,7 @@ async def test_summary_requires_current_outline_and_withdraws_only_affected_clai
 
 async def test_selection_thread_previews_only_the_quote_and_does_not_take_main_consent(database_url):
     from conftest import events, workbench_client
-    from openmind.tutor import DeterministicFakeLLM
+    from verafolio.tutor import DeterministicFakeLLM
 
     llm = DeterministicFakeLLM()
     async with workbench_client(database_url, llm=llm) as client:
@@ -66,7 +82,7 @@ async def test_selection_thread_previews_only_the_quote_and_does_not_take_main_c
         consent = preview.json()["preview"]
         assert consent["quote"] == "v=s/t"
         assert "向东" not in preview.text
-        assert "openmind-test" == consent["model"]
+        assert "verafolio-test" == consent["model"]
         confirm = {**payload, "consent": consent}
         changed = await client.post(url, json={**confirm, "query": "无关"})
         assert changed.status_code == 409

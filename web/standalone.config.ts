@@ -1,6 +1,6 @@
 import { defineConfig } from '@playwright/test'
 
-const port = process.env.OPENMIND_WEB_PORT ?? '58221'
+const port = process.env.VERAFOLIO_WEB_PORT ?? '58221'
 const baseURL = 'http://127.0.0.1:' + port
 
 export default defineConfig({
