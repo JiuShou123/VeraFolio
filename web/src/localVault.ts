@@ -375,7 +375,18 @@ function repair(space: Workspace, revision: string = crypto.randomUUID()) {
 }
 
 async function request(db: LocalVaultPort, path: string, method: string, body?: object, reply?: string) {
-  if (path === '/sync' && method === 'POST') return fastApiSync(db, body as Hub, repair)
+  if (path === '/archive') {
+    const { backup, restore } = await import('./workspaceZip')
+    if (method === 'GET') return backup(db,body as string[])
+    if (method === 'POST') return restore(db,body as {file: File; confirmed: string[]},repair)
+    throw new Error('Invalid archive operation')
+  }
+  if (path === '/sync' && method === 'POST') {
+    const config = body as Hub | {revision:string}
+    if (!('revision' in config)) return fastApiSync(db, config, repair)
+    const {webDavS3Sync} = await import('./storageSync')
+    return webDavS3Sync(db, config.revision, repair)
+  }
   if (path === '/sync' && method === 'GET') return snapshot(db)
   if (path === '/sync' && method === 'PUT') return mergeArchive(db, body as Archive, repair)
   if (!path) {
