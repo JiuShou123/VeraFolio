@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: LocalVault Standalone Storage & Cross-Language LearningLedger Parity, 04: Observable Multi-Format Ingestion, Embedded Figure Extraction & Single-File Recovery
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Every **Space**-scoped state transition emits an idempotent **SyncEnvelope** (`event_id`, `space_id`, `hlc`, `device_id`, `entity_kind`, `op`, `payload`, `blob_hashes`) persisted in **LocalVault** (Seam 1 and Seam 2).
 - [ ] Two simulated offline devices making concurrent mutations (Device A imports a document, excludes page 2, and records three **Attempt** entries; Device B records two **Attempt** entries and files a **Dispute**) converge to byte-identical **MasteryState**, **RemediationQueue**, and document state regardless of sync order, and re-running sync is idempotent (Seam 1).
