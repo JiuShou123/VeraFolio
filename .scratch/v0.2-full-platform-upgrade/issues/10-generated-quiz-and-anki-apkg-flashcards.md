@@ -1,0 +1,12 @@
+# 10: On-Demand GeneratedQuiz & Dual-Track Anki .apkg / TSV FlashcardDeck Exporter
+
+**What to build:** From any **Space** with imported materials, a student can assemble an on-demand **GeneratedQuiz** scoped to chosen chapters, **Topic** items, and question counts, where computationally verifiable candidates run through `VerificationSandbox` to earn `rule_verified` status while unverified AI items remain clearly badged `unverified` (practice-only, barred from altering **MasteryState** unless confirmed). In parallel, the student can generate and edit a **FlashcardDeck** from two tracks (key definitions/formulas in a **StudySummary**, plus mistake-remediation cards automatically harvested from wrong, hint-aided, or uncertain `B?` **Attempt** records), exporting valid standard Anki `.apkg` packages and TSV decks ready for desktop Anki and mobile AnkiDroid.
+
+**Blocked by:** 01: LocalVault Standalone Storage & Cross-Language LearningLedger Parity, 04: Observable Multi-Format Ingestion, Embedded Figure Extraction & Single-File Recovery, 09: Inline Selection MicroTutorThread, TTS Read-Aloud & Outline-First StudySummary with Source-Drift Alerts
+
+**Status:** ready-for-agent
+
+- [ ] **GeneratedQuiz** filters source passages strictly within the selected **Scope** and non-excluded units, badges every item with its **VerificationStatus** (`rule_verified`, `user_confirmed`, or `unverified`), and guarantees that `unverified` practice attempts never produce **MasteryEvidence** or downgrade **MasteryState** (`ADR-0003`, Seam 1 and Seam 4).
+- [ ] Mistake-track **FlashcardDeck** generation deterministically selects cards from wrong, hint-aided, and uncertain (`B?`) **Attempt** records in `LearningLedger`, attaching the exact **Citation** (and optional extracted source figure) to each card back (Seam 1 and Seam 2).
+- [ ] Summary-track **FlashcardDeck** generation produces Q&A and Cloze active-recall cards preserving LaTeX math delimiters and stable deterministic note GUIDs so re-importing an updated deck into Anki updates existing notes rather than creating duplicates.
+- [ ] Exporting `.apkg` builds a valid Anki21 SQLite + ZIP archive using standard library / lightweight local packaging (zero external AnkiConnect daemon required), verified by opening and querying the generated SQLite `notes` and `cards` tables in automated tests alongside TSV export download checks in Playwright (Seam 4 and Seam 5).

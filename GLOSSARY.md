@@ -105,3 +105,77 @@ _Avoid_: Wrong-answer book, review deck, todo list
 **IndependentRetestPassRate**（补弱后新题独立通过率）:
 The primary outcome metric for a round: the fraction of **RemediationQueue** items whose first unseen, verified **VariantQuestion** after explanation yields **MasteryEvidence**. Aided completions, missing questions, and dropouts are reported separately.
 _Avoid_: Accuracy, pass rate, predicted exam score
+
+## Ink & Study Outputs
+
+**InkLayer**（手写笔迹层）:
+Freehand stylus strokes and highlights anchored to a **SourceDocument** page or passage within a **Space** and persisted across sessions without altering the underlying source text.
+_Avoid_: Drawing, doodle, overlay canvas
+
+**Scratchpad**（演算草稿纸）:
+An expandable stylus workspace paired with an active **Question** where a student writes intermediate derivations by hand and optionally submits the snapshot for step-level error diagnosis.
+_Avoid_: Whiteboard, note pad, draftsubmission
+
+**StudySummary**（资料信息汇总）:
+A structured, **Citation**-backed synthesis of selected **Scope** materials separating core definitions, textbook conventions, formulas, and boundary pitfalls.
+_Avoid_: Cheat sheet, abstract, digest
+
+**GeneratedQuiz**（按需生成测验）:
+A custom assessment set assembled on demand from chosen **Scope** chapters and **Topic** priorities, explicitly labeling each item's **VerificationStatus** so unverified items never alter **MasteryState**.
+_Avoid_: Mock exam, random test, auto quiz
+
+**FlashcardDeck**（记忆卡组）:
+An exportable collection of active-recall cards derived either from a **StudySummary** or from weak and uncertain **Attempt** records, linking each card back to its supporting **Citation**.
+_Avoid_: Word list, review notes, card pack
+
+## Local-First & Sync
+
+**LocalVault**（本地主库）:
+The on-device persistent store holding **Space** boundaries, **SourceDocument** units, **Attempt** history, and **InkLayer** strokes so Web, Windows, and Android clients operate independently without a running server.
+_Avoid_: Cache, local db, temp storage
+
+**SyncEnvelope**（同步事件信封）:
+An immutable, idempotently identified change record carrying a causal timestamp and **Space** scope so offline edits from multiple devices merge deterministically by replay without overwriting prior facts.
+_Avoid_: Patch, diff, backup record
+
+**SyncEndpoint**（同步通道）:
+A user-configured synchronization target (such as a self-hosted hub or a WebDAV/S3 storage bucket) through which **SyncEnvelope** streams and content-addressed document blobs exchange across devices.
+_Avoid_: Cloud drive, remote server, mirror
+
+**WorkspaceManifest**（资料清单）:
+The authoritative inventory of **SourceDocument** entries, parse status, and active index fingerprint inside a **Space**, consulted directly for file counts and presence checks rather than inferred from retrieved passages.
+_Avoid_: File list, index stats, directory tree
+
+**ReadinessMatrix**（能力就绪矩阵）:
+The diagnostic summary classifying each study capability as ready, running on local fallback, or blocked by missing configuration.
+_Avoid_: Health page, status widget, error list
+
+## Interactive Visuals, Domain Packs & Memory
+
+**MicroTutorThread**（划词微追问）:
+A focused side conversation anchored to a selected sentence, formula, or block inside a **SourceDocument** or **StudySummary** that resolves local doubts without polluting the main session stream.
+_Avoid_: Comment thread, popup chat, inline note
+
+**InteractiveWidget**（交互式教学组件）:
+A declarative, sandboxed visual block (diagram, coordinate construction, chart, or parameter simulation) embedded inside an explanation with interactive learner controls and a reset state, barred from mutating **MasteryState**.
+_Avoid_: Embed, applet, raw HTML
+
+**ExecutionTraceDiagram**（代码执行轨迹图）:
+A step-by-step visual state graph derived deterministically from executing data-structure or algorithm code on concrete inputs inside an isolated sandbox, depicting nodes, array slots, and pointer transitions at each step.
+_Avoid_: Flowchart, static UML, AI sketch
+
+**VisualPractice**（原图识图练习）:
+A **Question** anchored to one or two extracted **SourceDocument** figures or tables whose answer key is verified against cited source text without leaking visible answer cues.
+_Avoid_: Image quiz, OCR test, picture card
+
+**DomainPack**（学科特化包）:
+A pluggable bundle of subject-specific **Topic** taxonomies, **ActiveConvention** presets, grading rubrics, importers, and `SKILL.md` instruction playbooks (such as 11408 or National Civil Service) mounted into a **Space** without altering the subject-agnostic core.
+_Avoid_: Hardcoded mode, vertical edition, theme
+
+**LearnerMemory**（三层透明记忆）:
+An inspectable, human-editable three-tier personalization record linking raw study traces (`L1`), evidence-cited surface facts (`L2`), and a synthesized learner profile (`L3`).
+_Avoid_: Hidden persona, black-box vector memory, profile cache
+
+**ProactiveBrief**（主动督学简报）:
+A ledger-grounded, dismissible study prompt (opening brief, stall nudge, or cross-topic synthesis challenge) triggered by deterministic **MasteryState** and **LearnerMemory** evidence rather than arbitrary timers.
+_Avoid_: Push notification, pop-up ad, chatbot greeting
