@@ -6,7 +6,11 @@
 
 **Status:** claimed
 
-**Implementation plan:** [Six ordered stages and shared acceptance checks](../../verafolio-design-system/spec.md). Keep this issue open until UI-01 through UI-06 and all criteria below pass.
+**Implementation plan:** Implement #17 as one workbench redesign. Follow the layout, typography, spacing and controls in DeepTutor at `D:/Projects/DeepTutor`, commit `37d9d98`. Compare `docs/media/screenshots/dev/book-detail.png` and `appearance.png` with the corresponding `web/app/(workspace)/learning/books/` and `web/features/settings/sections/AppearanceSettingsSection.tsx` views. Adapt the reading workspace and appearance settings to VeraFolio's approved branding, light and dark themes, and existing workflows. Preserve business logic, data and sync formats, consent, accessibility and offline operation. Fonts and runtime assets must work locally.
+
+Verify the running workbench with synthetic data. Capture and inspect light and dark screenshots at both 1440x900 and 360x800, check both languages, and record findings, fixes and fresh captures. Check scrolling, keyboard focus and motion in use. Run the locked build and full frontend regression suite including standalone and Hub, and report commands, counts and results. Attach reviewed desktop and mobile screenshots to the documentation.
+
+The [six-stage plan](../../verafolio-design-system/spec.md) stopped before completion. UI-01 through UI-06 are superseded and do not gate #17 or #15. Resolve #17 only after all criteria below and the checks above pass. #15 still depends on #17 being resolved.
 
 ## Acceptance Criteria
 

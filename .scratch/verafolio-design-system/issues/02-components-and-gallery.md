@@ -4,7 +4,9 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** wontfix
+
+[六阶段计划](../spec.md)已停止，本项未执行，未通过验收。改版由[主线 17](../../v0.2-full-platform-upgrade/issues/17-verafolio-workbench-redesign.md) 单独推进。以下验收项仅供追溯。
 
 ## Acceptance Criteria
 
