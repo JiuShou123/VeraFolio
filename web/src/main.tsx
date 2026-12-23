@@ -417,7 +417,9 @@ function Chapter({
 
   const quizDock = isDesktop && stageKey === 'draft'
   const offline = !!offlineError || !online
-  const backendBadge = offline
+  const backendBadge = !server
+    ? { label: '本地独立', tone: 'om-badge om-badge-ok' }
+    : offline
     ? { label: '连接异常', tone: 'om-badge om-badge-err' }
     : storageUnavailable
       ? { label: '临时连接', tone: 'om-badge om-badge-warn' }
@@ -977,7 +979,7 @@ function Chapter({
                       : '10 分钟冲刺'}
                   </span>
                 </button>
-                {server !== webOrigin && (
+                {(!server || server !== webOrigin) && (
                   <span className={'om-desktop-only ' + backendBadge.tone}>{backendBadge.label}</span>
                 )}
                 <button
@@ -1251,18 +1253,19 @@ function Chapter({
 }
 
 function App() {
-  const [ready, setReady] = useState(!!server)
+  const [ready, setReady] = useState(!storageUnavailable)
   if (!ready)
     return (
       <main className="om-standalone">
         <h1>连接 OpenMind</h1>
-        {storageUnavailable && <p role="alert">无法读取本机连接设置，请确认服务器地址后重试。</p>}
+        <p role="alert">无法读取本机连接设置。可以使用本机资料库，或临时连接服务器。</p>
+        <button type="button" onClick={() => setReady(true)}>打开本地独立模式</button>
         <Connection open onReady={() => setReady(true)} />
       </main>
     )
   return (
     <>
-      {storageUnavailable && (
+      {storageUnavailable && server && (
         <p className="om-temp-banner wrap-anywhere">
           本次临时连接 {server}，请在离开前确认作答已保存。
         </p>
@@ -1300,7 +1303,7 @@ function Workspace() {
   const offline = useQuery({
     queryKey: ['offline', selected],
     gcTime: 0,
-    enabled: !!error && !(error instanceof AccessDenied) && !study.data,
+    enabled: !!server && !!error && !(error instanceof AccessDenied) && !study.data,
     queryFn: async () => (await localReview(fallbackId)) ?? (await localDraft(fallbackId))?.space ?? null,
   })
   if (offline.isLoading)
@@ -1325,7 +1328,7 @@ function Workspace() {
           {error instanceof AccessDenied
             ? error.message
             : error
-              ? '无法打开学习空间，请检查连接后重试。'
+              ? server ? '无法打开学习空间，请检查连接后重试。' : '无法打开本机资料库。' + error.message
               : '学习空间不存在'}
         </p>
         <Connection open={!!error} />

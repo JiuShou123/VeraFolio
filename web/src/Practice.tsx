@@ -4,11 +4,11 @@ import { AttemptGrade } from './AttemptGrade'
 import { choiceKeys, type Action, type Attempt, type Workbench, type PracticeCard, type VariantOrigin } from './api'
 import { Reading } from './Reading'
 import { pendingSync, Privacy, storageError, SyncStatus } from './Privacy'
-import { practiceSelection } from './storage'
+import { practiceSelection, server } from './storage'
 import { Tutor } from './Tutor'
 
 export function variantLabel(origin: VariantOrigin, status: Attempt['verification_status']) {
-  if (origin.provenance === 'curated') return '自编变式 · 已核验'
+  if (origin.provenance === 'curated') return status === 'rule_verified' ? '原文回忆 · 规则已核验' : '自编变式 · 已核验'
   if (origin.provenance === 'imported') return '个人题库 · 已确认'
   const source = origin.sample ? 'AI 生成样例' : 'AI 生成变式'
   return source + (status === 'rule_verified' ? ' · 规则已核验' : ' · 待核验 · 仅供练习')
@@ -63,7 +63,7 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
   function pick(selection: string) {
     setSelection({ sheet: selection })
     study({ practice_token, selection }, {
-      onError: (_, __, stored) => setSelection({ sheet: selection, local: !!stored }),
+      onError: (_, __, stored) => setSelection({ sheet: selection, local: !!stored && !!server }),
     })
   }
   const { result } = space

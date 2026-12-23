@@ -1,0 +1,5 @@
+{
+  "identifier": "local-vault",
+  "windows": ["main"],
+  "permissions": ["sql:allow-select", "sql:allow-execute"]
+}

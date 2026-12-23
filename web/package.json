@@ -8,14 +8,19 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri",
-    "test": "playwright test"
+    "test": "playwright test",
+    "test:ledger": "node --test tests/*.test.ts",
+    "test:standalone": "playwright test -c standalone.config.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5",
     "@tanstack/react-router": "^1",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-sql": "^2.7.0",
     "lucide-react": "^0.560.0",
     "react": "^19",
-    "react-dom": "^19"
+    "react-dom": "^19",
+    "wa-sqlite": "^1.0.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

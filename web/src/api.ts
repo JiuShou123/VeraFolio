@@ -1,5 +1,6 @@
 import { server, tokenForServer } from './storage'
 
+
 export type Space = { id: string; subject: string; chapter: string }
 export type Citation = {
   document_id?: string
@@ -37,6 +38,7 @@ export function choiceKeys(options: string[]) {
 export type DraftSubmission = { batch_token: string; sheet: string; revision: number }
 export type QueueDiagram = { path: number[]; rear: number; captions: string[]; notes: string[] }
 export type Attempt = {
+  variant: boolean
   verification_status: 'curated' | 'user_confirmed' | 'rule_verified' | 'unverified'
   batch_token: string
   round_token: string | null
@@ -124,6 +126,7 @@ export type SprintRequest = {
   estimates?: Record<string, number>
 }
 export type SprintOverlay = {
+  page_keys: string[] | null
   brief: boolean
   minutes: number | null
   covered: SprintItem[]
@@ -207,6 +210,7 @@ function spaces(path: string, method: string, body?: object, signal?: AbortSigna
 }
 
 export async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
+  if (!server) return (await import('./localVault')).localRequest<T>(path, method, body)
   const response = await spaces(path, method, body)
   if (response.status === 204) return undefined as T
   return response.json()
@@ -236,6 +240,7 @@ async function* events(response: Response) {
 }
 
 export async function readStep(path: string, signal: AbortSignal) {
+  if (!server) return (await import('./localVault')).localRequest<string>(path, 'GET')
   const response = await spaces(path, 'GET', undefined, signal)
   for await (const { event, data } of events(response)) {
     if (event === 'step' && typeof data === 'string') return data

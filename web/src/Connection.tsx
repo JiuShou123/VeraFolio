@@ -49,9 +49,16 @@ export function Connection({ open = false, onReady }: { open?: boolean; onReady?
     }
   }
 
+  if (storageUnavailable && !onReady && !server)
+    return <p>本机连接设置不可用，刷新后可选择临时连接。</p>
+
   return (
     <details className="om-connection" open={open}>
       <summary>连接设置</summary>
+      {server && !storageUnavailable && (
+        <button type="button" disabled={pending} onClick={() => saveConnection('', '').catch(() =>
+          setError('切换失败，请检查本机存储。'))}>返回本地独立模式</button>
+      )}
       <form
         autoComplete="off"
         onSubmit={(event) => {

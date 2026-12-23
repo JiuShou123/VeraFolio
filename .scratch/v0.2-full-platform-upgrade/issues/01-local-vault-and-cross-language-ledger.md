@@ -4,10 +4,10 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Launching Web, Windows, or Android without configuring a server URL opens directly into standalone **LocalVault** mode (never blocking behind a mandatory backend connection gate).
-- [ ] **LocalVault** persists **Space** records, **SourceDocument** units, **ExcludedPage** selections, **Question** pools, **DraftSubmission** state, **Attempt** facts, **Dispute** flags, and **ActiveConvention** choices across page reloads and app restarts (native SQLite on Tauri targets; OPFS/IndexedDB SQLite on Web).
-- [ ] Shared cross-language golden JSON replay fixtures execute against both Python and TypeScript `LearningLedger` engines with identical **MasteryState**, **MasteryEvidence**, **RemediationQueue**, **SprintOverlay**, and **IndependentRetestPassRate** outputs (Seam 1).
-- [ ] Deleting a **Space** in standalone mode purges every contained document, draft, and **Attempt** without affecting sibling **Space** instances (`T08` parity at Seam 2 and Seam 5).
-- [ ] Playwright E2E tests at `1440x900` and `360x800` verify a complete zero-server study round (create **Space**, import text, complete **BatchAnswerSheet**, enter remediation, reload browser, confirm preserved **MasteryState**) at Seam 5.
+- [x] Launching Web, Windows, or Android without configuring a server URL opens directly into standalone **LocalVault** mode (never blocking behind a mandatory backend connection gate).
+- [x] **LocalVault** persists **Space** records, **SourceDocument** units, **ExcludedPage** selections, **Question** pools, **DraftSubmission** state, **Attempt** facts, **Dispute** flags, and **ActiveConvention** choices across page reloads and app restarts (native SQLite on Tauri targets; OPFS/IndexedDB SQLite on Web).
+- [x] Shared cross-language golden JSON replay fixtures execute against both Python and TypeScript `LearningLedger` engines with identical **MasteryState**, **MasteryEvidence**, **RemediationQueue**, **SprintOverlay**, and **IndependentRetestPassRate** outputs (Seam 1).
+- [x] Deleting a **Space** in standalone mode purges every contained document, draft, and **Attempt** without affecting sibling **Space** instances (`T08` parity at Seam 2 and Seam 5).
+- [x] Playwright E2E tests at `1440x900` and `360x800` verify a complete zero-server study round (create **Space**, import text, complete **BatchAnswerSheet**, enter remediation, reload browser, confirm preserved **MasteryState**) at Seam 5.
