@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: LocalVault Standalone Storage & Cross-Language LearningLedger Parity, 04: Observable Multi-Format Ingestion, Embedded Figure Extraction & Single-File Recovery, 09: Inline Selection MicroTutorThread, TTS Read-Aloud & Outline-First StudySummary with Source-Drift Alerts
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] **GeneratedQuiz** filters source passages strictly within the selected **Scope** and non-excluded units, badges every item with its **VerificationStatus** (`rule_verified`, `user_confirmed`, or `unverified`), and guarantees that `unverified` practice attempts never produce **MasteryEvidence** or downgrade **MasteryState** (`ADR-0003`, Seam 1 and Seam 4).
 - [ ] Mistake-track **FlashcardDeck** generation deterministically selects cards from wrong, hint-aided, and uncertain (`B?`) **Attempt** records in `LearningLedger`, attaching the exact **Citation** (and optional extracted source figure) to each card back (Seam 1 and Seam 2).

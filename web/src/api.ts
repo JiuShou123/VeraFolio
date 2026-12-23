@@ -104,6 +104,7 @@ export type BatchResult = {
     mastery: Record<string, string>
     queue: string[]
     skipped: string[]
+    mistakes: Record<string, string>
     evidence: Record<string, Attempt[]>
     retest: {
       total: number
