@@ -49,7 +49,7 @@ export type Card = {
   comparison?: string[][]
   citation?: Citation
 }
-export type Question = { id: string; prompt: string; options: string[] }
+export type Question = { verification_status?: Attempt["verification_status"]; id: string; prompt: string; options: string[] }
 export function choiceKeys(options: string[]) {
   return options.length === 2 ? '√×' : 'ABCD'
 }
@@ -104,6 +104,7 @@ export type BatchResult = {
     mastery: Record<string, string>
     queue: string[]
     skipped: string[]
+    mistakes: Record<string, string>
     evidence: Record<string, Attempt[]>
     retest: {
       total: number
@@ -117,7 +118,9 @@ export type BatchResult = {
   }
   diagram: QueueDiagram | null
 }
+export type QuizScope = { chapters: string[]; topics: string[]; count: number; output_language: 'zh-CN' | 'en-US' }
 export type Action =
+  | { generate_quiz: QuizScope }
   | { coverage: Workbench['coverage'] }
   | { batch_token: string; question_id: string; doubt: string }
   | { batch_token: string; question_id: string; confirm_aid: true }
@@ -236,6 +239,7 @@ function spaces(path: string, method: string, body?: object, signal?: AbortSigna
 export async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
   if (!server) return (await import('./localVault')).localRequest<T>(path, method, body)
   const response = await spaces(path, method, body)
+  if (path.endsWith('/deck.apkg')) return new Uint8Array(await response.arrayBuffer()) as T
   if (response.status === 204) return undefined as T
   return response.json()
 }

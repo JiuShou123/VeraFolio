@@ -362,6 +362,11 @@ export function Quiz({
             <legend>
               {index + 1}. {question.prompt}
             </legend>
+            {question.verification_status && question.verification_status !== 'curated' &&
+              <span className="om-badge">{question.verification_status === 'unverified'
+                ? t('未核验 · 仅供练习', 'Unverified · Practice only')
+                : question.verification_status === 'user_confirmed'
+                  ? t('自行确认', 'User confirmed') : t('规则核验通过', 'Rule verified')}</span>}
             {question.options.map((option, i) => {
               const key = choiceKeys(question.options)[i]
               return (
