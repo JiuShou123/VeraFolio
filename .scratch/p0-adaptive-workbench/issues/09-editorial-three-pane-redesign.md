@@ -1,13 +1,13 @@
 # 09: Editorial Three-Pane Workbench Redesign (Variant A)
 
-**What to build:** A student opening OpenMind on Web, the Windows App, or the Android App sees the Variant A "Editorial Academic Stone" workbench instead of the current green card layout. A single-row top bar holds the **Space** selector (with an inline create action), a compact **Scope** summary trigger, a one-row three-option **StudyMode** segmented control, and the sprint toggle. **SourceDocument** management moves from the bottom of the center column into the left Sources & Outline pane. The center Focus Stage shows one task at a time inside a reading measure of at most `760px`. The right pane becomes three tabs: evidence and diagrams, mastery ledger, and model and privacy (which hosts the existing server connection and sync panel). On `360px` screens and the Android App, an in-flow three-segment switcher replaces stacked panes and the layout respects device safe areas. Behaviour, data, and stored drafts are unchanged; only presentation and placement change.
+**What to build:** A student opening VeraFolio on Web, the Windows App, or the Android App sees the Variant A "Editorial Academic Stone" workbench instead of the current green card layout. A single-row top bar holds the **Space** selector (with an inline create action), a compact **Scope** summary trigger, a one-row three-option **StudyMode** segmented control, and the sprint toggle. **SourceDocument** management moves from the bottom of the center column into the left Sources & Outline pane. The center Focus Stage shows one task at a time inside a reading measure of at most `760px`. The right pane becomes three tabs: evidence and diagrams, mastery ledger, and model and privacy (which hosts the existing server connection and sync panel). On `360px` screens and the Android App, an in-flow three-segment switcher replaces stacked panes and the layout respects device safe areas. Behaviour, data, and stored drafts are unchanged; only presentation and placement change.
 
 **Blocked by:** 08: Tauri v2 Windows & Android Packaging & Dual-Viewport Quality Acceptance
 
 **Status:** resolved
 
 **Visual contract (context pointers):**
-- Chosen design: Variant A, `OpenMind-多端高保真视觉稿/variant-a-editorial.html` with `shared/openmind-base.css` and `shared/openmind-app.js` on branch `prototype/ui-variants` (read via `git show prototype/ui-variants:<path>`). Read `DESIGN-HANDOFF.md` and `DESIGN-MANIFEST.json` in the same folder first.
+- Chosen design: Variant A, `variant-a-editorial.html` on branch `prototype/ui-variants`. The high-fidelity prototype includes shared styles and scripts, `DESIGN-HANDOFF.md` and `DESIGN-MANIFEST.json`.
 - Token and layout rules: `DESIGN.md`. Where the export and `DESIGN.md` disagree, `DESIGN.md` wins.
 - The export's review chrome is not product UI: the review bar, variant links, platform switcher, viewport stage, simulated keyboard toggle, and preview captions stay out of production code.
 
