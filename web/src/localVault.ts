@@ -2,7 +2,7 @@ import type { Action, Attempt, BatchResult, Card, Citation, DraftSubmission, Que
 import { convention, demo, lesson, permits, rearTopics, type LocalQuestion } from './demo'
 import { planSprint, replay, submit } from './ledger'
 import {
-  vision, confirmTutor, consentActive, localSettings, previewTutor, revoke, type Confirmation, type TutorRequest,
+  vision, confirmTutor, consentActive, localSettings, microTutor, previewTutor, revoke, type Confirmation, type TutorRequest,
 } from './providers'
 import { inventory, purgeDocument, purgeSlots, configure, indexDocument, search, retrieval, type IndexState, type Unit, type Selection, type Approval } from './retrieval'
 import { openSQLite, type LocalVaultPort } from './sqlite'
@@ -11,6 +11,7 @@ import { forgetFolder, planFolder, type FolderEntry, type FolderLink } from './f
 import { tables, start } from './syncEngine'
 import { digest, editSpace, installSync, snapshot, mergeArchive, fastApiSync, type Hub, type Archive } from './syncVault'
 import { parseDocument } from './parseDocument'
+import { selection, studySummary, type Heading, type StudyRecords, type SelectionRequest } from './study'
 
 type Document = Omit<SourceDocument, 'unit_labels' | 'figure_hashes' | 'figure_count' | 'indexed_chunks'> & {source_hash?: string; source_mime?: string}
 type Upload = Approval & { link?: FolderLink; file: File; stage: (name: IngestionStage) => Promise<void> }
@@ -35,7 +36,7 @@ type Session = Pick<Workbench, 'coverage' | 'position' | 'study_mode' | 'sprint'
   paused: Practice[]
 }
 type Dispute = { id: string; batches: string[]; corrections: string[] }
-export type Workspace = Space & {
+export type Workspace = Space & StudyRecords & {
   session: Session; documents: Document[]; units: Unit[]; questions: LocalQuestion[]
   attempts: (Attempt & { id: string })[]; disputes: Dispute[]
 }
@@ -373,7 +374,7 @@ function repair(space: Workspace, revision: string = crypto.randomUUID()) {
   }
 }
 
-async function request(db: LocalVaultPort, path: string, method: string, body?: object) {
+async function request(db: LocalVaultPort, path: string, method: string, body?: object, reply?: string) {
   if (path === '/archive') {
     const { backup, restore } = await import('./workspaceZip')
     if (method === 'GET') return backup(db,body as string[])
@@ -390,7 +391,8 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     if (!subject.trim() || !chapter.trim()) throw new Error('请填写学科与章节')
     const id = crypto.randomUUID()
     const session = start({ [subject]: [chapter] })
-    const space: Workspace = { id, subject, chapter, session, documents: [], units: [], questions: [], attempts: [], disputes: [] }
+    const space: Workspace = { id, subject, chapter, session, documents: [], units: [], questions: [], attempts: [], disputes: [],
+      threads: [], flashcards: [], summaries: [] }
     await editSpace(db, space, true).commit()
     return view(space)
   }
@@ -402,6 +404,29 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     await commit({}, undefined, true)
     revoke(id)
     return
+  }
+  if (resource === 'study') {
+    if (space.session.batch && !space.session.batch.submitted) throw new Error('请先交卷。')
+    const chapters = new Set(Object.values(space.session.coverage).flat())
+    const cards = cardsFor({ ...space, documents: space.documents.filter(doc => chapters.has(doc.chapter)) })
+    if (id === demoId) cards.push(...pool(space).cards)
+    if (key === 'selection' && method === 'POST') {
+      const change = body as SelectionRequest
+      const result = await selection(space, cards, change, reply)
+      if (!reply && (change.preview || change.consent)) {
+        const { conflict } = pool(space)
+        if (conflict && !permits(conflict, change.anchor.quote)) throw new Error('请先核对教材约定。')
+        return microTutor(space.id, change)
+      }
+      if (change.query || change.flashcard) await commit()
+      return result
+    }
+    if (!key && method === 'GET') return studySummary(space, cards)
+    if (!key && (method === 'PUT' || method === 'PATCH')) {
+      const result = await studySummary(space, cards, body as { outline: Heading[] } | { id: string })
+      await commit()
+      return result
+    }
   }
   if (resource === 'tutor') {
     if (method === 'DELETE' && key === 'consent') return revoke(id)
@@ -631,6 +656,9 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
       space.units = space.units.filter(u => u.document_id !== key)
       for (const unit of space.units) for (const hash of unit.figure_hashes) delete removed[hash]
       space.questions = space.questions.filter(q => q.citation.document_id !== key)
+      space.threads = space.threads.filter(t => t.document_id !== key)
+      space.flashcards = space.flashcards.filter(c => c.document_id !== key)
+      space.summaries = space.summaries.filter(s => s.document_id !== key)
     } else throw new Error('无效的资料操作')
     space.session.position = 0
     repair(space)
@@ -642,9 +670,15 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
 
 let vault: LocalVaultPort | undefined
 
-export function localRequest<T>(path: string, method: string, body?: object): Promise<T> {
-  return navigator.locks.request('openmind-vault', async () => {
+export async function localRequest<T>(path: string, method: string, body?: object): Promise<T> {
+  const locked = (reply?: string) => navigator.locks.request('openmind-vault', async () => {
     vault ??= await openVault()
-    return await request(vault, path, method, body) as T
+    return request(vault, path, method, body, reply)
   })
+  const result = await locked()
+  if (path.endsWith('/study/selection') && (body as SelectionRequest).consent) {
+    // Release the vault during generation, then recheck the anchor before saving.
+    return await locked(await (result as { reply: Promise<string> }).reply) as T
+  }
+  return result as T
 }

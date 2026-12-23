@@ -1,6 +1,6 @@
 import type { Workspace } from './localVault'
 
-export const tables = ['documents', 'units', 'questions', 'attempts', 'disputes'] as const
+export const tables = ['documents', 'units', 'questions', 'attempts', 'disputes', 'threads', 'flashcards', 'summaries'] as const
 type Session = Workspace['session']
 type HLC = [number, number]
 export type SyncEnvelope = {
@@ -49,6 +49,17 @@ function valid(e: SyncEnvelope) {
       !('point' in p) && JSON.stringify(p.figure_hashes) === JSON.stringify(hashes)
     case 'questions': return p.id === id && !!p.citation && Array.isArray(p.options) && typeof p.prompt === 'string'
     case 'attempts': return p.id === id && typeof p.question_id === 'string' && typeof p.batch_token === 'string'
+    case 'summaries':
+    case 'threads':
+    case 'flashcards':
+      if (p.id !== id || !uuid.test(String(p.document_id)) || !Number.isInteger(p.unit_index) ||
+          Number(p.unit_index) < 1 || !hash.test(String(p.fingerprint))) return false
+      if (k === 'summaries') return id === p.document_id + ':' + p.unit_index && typeof p.title === 'string' &&
+        Number.isInteger(p.position) && Number(p.position) >= 0
+      if (!['source', 'body', 'formula'].includes(String(p.field)) || typeof p.quote !== 'string' ||
+          !Number.isInteger(p.start) || Number(p.start) < 0) return false
+      return k === 'flashcards' ? typeof p.front === 'string' && typeof p.back === 'string' :
+        typeof p.answer === 'string' && typeof p.query === 'string' && typeof p.model === 'boolean'
     default: return p.id === id
   }
 }

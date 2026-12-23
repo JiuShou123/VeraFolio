@@ -33,6 +33,8 @@ import {
 import { VisualPractice } from './VisualPractice'
 import { Materials, QuestionEntry, Remove } from './Materials'
 import { CitedPage, Figures, locator, Reading, SourceReview } from './Reading'
+import { Selectable } from './Selection'
+import { Summary } from './StudySummary'
 import { Quiz } from './Quiz'
 import { masteryBadgeClass, masteryLabel, PersonalHistory, ResultsLedger, ResultsReview } from './Results'
 import { Practice } from './Practice'
@@ -262,6 +264,7 @@ function Chapter({
   }
   const [sourceRefresh, setSourceRefresh] = useState<'pending' | 'history' | 'materials'>()
   const [review, setReview] = useState<{ path: string; quiz: boolean | 'visual' }>()
+  const [showSummary, setShowSummary] = useState(false)
   async function refreshWorkspace(change: 'history' | 'materials', document?: string, excluded?: number[]) {
     // A failed refetch keeps React Query's previous data, including withdrawn passages.
     setSourceRefresh('pending')
@@ -513,9 +516,11 @@ function Chapter({
                   <span className="om-badge om-badge-accent">{locator(t, citation)}</span>
                 </div>
                 <p className="om-muted-note">{citation.document}</p>
-                <blockquote className="om-cite-quote">
-                  <CitedPage citation={citation} />
-                </blockquote>
+                <Selectable citation={citation}>
+                  <blockquote className="om-cite-quote">
+                    <CitedPage citation={citation} />
+                  </blockquote>
+                </Selectable>
                 <Figures citation={citation} />
               </div>
             )}
@@ -680,6 +685,8 @@ function Chapter({
   const centerPane = (
     <section key="center" className="om-pane-center om-scroll-pane" aria-label={t('学习主区', 'Study')}>
       <div className="om-focus-inner">
+        {showSummary && showReading && !sourceRefresh && !space.quiz_pending &&
+          <Summary space={space} close={() => setShowSummary(false)} />}
         {space.draft && (
           <Quiz
             key={space.draft.batch_token}
@@ -751,7 +758,8 @@ function Chapter({
                     <h1 aria-live="polite">{card.title}</h1>
                   </div>
                 </div>
-                <WidgetText text={card.body} space={space} onPrompt={showTutor ? text => prefill.current!(text) : undefined} />
+                <WidgetText text={card.body} space={space} onPrompt={showTutor ? text => prefill.current!(text) : undefined}
+                  citation={space.quiz_pending ? undefined : card.citation} field={space.material_space ? 'source' : 'body'} />
                 {card.citation && !space.quiz_pending && <Figures citation={card.citation} />}
                 {card.comparison ? (
                   <table className="comparison">
@@ -779,9 +787,11 @@ function Chapter({
                   </table>
                 ) : (
                   card.formula && (
-                    <section className="formula" aria-label={t('公式', 'Formula')} tabIndex={0}>
-                      {card.formula}
-                    </section>
+                    <Selectable citation={space.quiz_pending ? undefined : card.citation} field="formula">
+                      <section className="formula" aria-label={t('公式', 'Formula')} tabIndex={0}>
+                        {card.formula}
+                      </section>
+                    </Selectable>
                   )
                 )}
                 {card.citation && (
@@ -866,6 +876,7 @@ function Chapter({
   return (
     <Privacy value={{
       space: space.id,
+      tutorAvailable: space.tutor_available,
       preview: previewHost, previewToken, setPreviewToken,
       sync: syncHost, offline, staleSources: !!sourceRefresh, jumpToCenter,
     }}>
@@ -1154,6 +1165,11 @@ function Chapter({
               </p>
             </section>
           )}
+          {showReading && !sourceRefresh && !space.quiz_pending &&
+            <button className="mx-3" aria-expanded={showSummary} onClick={() => {
+              setShowSummary(true)
+              jumpToCenter('study-summary')
+            }}>{t('资料信息汇总', 'Study summary')}</button>}
           {showSources && card && (
             <section className="om-pane-section">
               <div className="om-section-header">
