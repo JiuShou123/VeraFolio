@@ -21,6 +21,7 @@ export function Summary({ space, close }: { space: Workbench; close: () => void 
       request<StudySummary>(path, 'id' in change ? 'PATCH' : 'PUT', change),
     onSuccess: updated => {
       client.setQueryData(queryKey, updated)
+      void client.invalidateQueries({queryKey:['memory',space.id]})
       setEditing(false)
     },
   })

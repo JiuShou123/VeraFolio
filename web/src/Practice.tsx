@@ -1,3 +1,4 @@
+import { Brief } from './LearnerMemory'
 import { Scratchpad } from './Ink'
 import { useLanguage, type Translate } from './language'
 import { useIsMutating, type UseMutateFunction } from '@tanstack/react-query'
@@ -86,6 +87,7 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
   const uncertain = sheet.length === 2 && sheet.endsWith('?')
   return (
     <section className="om-card practice" aria-label={t('变式练习', 'Variant practice')} ref={article} tabIndex={-1}>
+      {!server && <Brief space={space} pending={pending} hint={()=>study({practice_token,hint:1})}/>}
       <div className="eyebrow">{variantLabel(t, card, card.verification_status)}</div>
       <h1>{topic}</h1>
       {attempt && feedback ? (
@@ -222,7 +224,7 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
           </button>
         </>
       )}
-      <Scratchpad question={card} />
+      <div id="practice-scratchpad" tabIndex={-1}><Scratchpad question={card} /></div>
       {next && (
         <button disabled={pending} onClick={() => study({ practice: next, round_token: card.round_token })}>
           {remaining?.[0]?.topic === next ? t('继续', 'Continue') : t('切换考点', 'Switch topic')}

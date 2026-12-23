@@ -15,7 +15,7 @@ export function validStroke(p: Record<string, unknown>): p is Stroke {
     p.points.every(pt => Array.isArray(pt) && pt.length === 3 && pt.every(n => Number.isFinite(n) && n >= 0 && n <= 1))
 }
 
-export const tables = ['documents', 'units', 'questions', 'attempts', 'disputes', 'strokes', 'threads', 'flashcards', 'summaries', 'drills'] as const
+export const tables = ['documents', 'units', 'questions', 'attempts', 'disputes', 'strokes', 'threads', 'flashcards', 'summaries', 'drills', 'memory'] as const
 type Session = Workspace['session']
 type HLC = [number, number]
 export type SyncEnvelope = {
@@ -25,7 +25,7 @@ export type SyncEnvelope = {
 }
 
 export function start(coverage: Session['coverage']): Session {
-  return { domain: { pack: '', preset: '', skills: [] }, coverage, position: 0, study_mode: 'learn_then_test', active: null, batch: null,
+  return { brief_muted:false, domain: { pack: '', preset: '', skills: [] }, coverage, position: 0, study_mode: 'learn_then_test', active: null, batch: null,
     practice: null, paused: [], sprint: null, sprint_started_at: null, sprint_done: [] }
 }
 
@@ -50,11 +50,12 @@ function valid(e: SyncEnvelope) {
       !Array.isArray(hashes) || !hashes.every(h => hash.test(h))) return false
   if (k === 'session' && !Object.hasOwn(start({}),id)) return false
   if (k === 'spaces' && id !== e.space_id) return false
+  if (e.op === 'delete' && k === 'memory' && id !== '*') return false
   if (e.op === 'delete') return !Object.keys(p).length && !hashes.length
   if (e.op !== 'put') return false
   switch (k) {
     case 'spaces': return typeof p.subject === 'string' && typeof p.chapter === 'string'
-    case 'session': return Object.hasOwn(p,'value')
+    case 'session': return id === 'brief_muted' ? typeof p.value === 'boolean' : Object.hasOwn(p,'value')
     case 'excluded_pages': return Number.isInteger(p.page) && Number(p.page) > 0 && id === p.document_id + ':' + p.page
     case 'disputes': return p.batch ? id === p.id + ':' + p.batch : id === p.id && Array.isArray(p.corrections)
     case 'figures': return hashes.length === 1 && hashes[0] === id && /^image\/(jpeg|png|gif|webp|bmp)$/.test(String(p.mime))
@@ -63,6 +64,17 @@ function valid(e: SyncEnvelope) {
     case 'units': return p.id === id && id === p.document_id + ':' + p.page && typeof p.text === 'string' &&
       !('point' in p) && JSON.stringify(p.figure_hashes) === JSON.stringify(hashes)
     case 'questions': return p.id === id && !!p.citation && Array.isArray(p.options) && typeof p.prompt === 'string'
+    case 'memory':
+      if (id !== p.id || hashes.length) return false
+      if (p.layer === 'L3') return Object.keys(p).length === 3 && id === 'LearnerProfile.md' && typeof p.markdown === 'string'
+      if (!uuid.test(id)) return false
+      if (p.layer === 'L1') return Object.keys(p).length === 3 && Number.isSafeInteger(p.at) && Number(p.at) >= 0
+      return p.layer === 'L2' && Object.keys(p).length === 7 && typeof p.surface === 'string' &&
+        ['quiz','practice','visual'].includes(p.surface) &&
+        typeof p.session === 'string' && !!p.session && Array.isArray(p.attempts) && p.attempts.length > 0 &&
+        p.attempts.every(a => typeof a === 'string' && uuid.test(a)) && new Set(p.attempts).size === p.attempts.length &&
+        Number.isInteger(p.uncertain) && Number(p.uncertain) >= 0 && Number(p.uncertain) <= p.attempts.length &&
+        Number.isInteger(p.aided) && Number(p.aided) >= 0 && Number(p.aided) <= p.attempts.length
     case 'drills': return id === p.id && hash.test(id) && !hashes.length && typeof p.answer === 'string' &&
       p.answer.length <= 16000 && Array.isArray(p.marked) && p.marked.every(Number.isInteger) &&
       Number.isSafeInteger(p.seconds) && Number(p.seconds) >= 0
@@ -91,8 +103,13 @@ export function mergeSync(events: SyncEnvelope[]) {
     if (previous && canonical(event) !== canonical(previous)) throw new Error('Conflicting sync event')
     union.set(event.event_id, event)
   }
-  return [...union.values()].sort((a,b) => a.hlc[0] - b.hlc[0] || a.hlc[1] - b.hlc[1] ||
+  const ordered = [...union.values()].sort((a,b) => a.hlc[0] - b.hlc[0] || a.hlc[1] - b.hlc[1] ||
     (a.device_id + a.event_id < b.device_id + b.event_id ? -1 : 1))
+  const cleared = new Map<string,number>()
+  ordered.forEach((e,i) => {
+    if (e.entity_kind === 'memory' && e.op === 'delete') cleared.set(e.space_id,i)
+  })
+  return ordered.filter((e,i) => e.entity_kind !== 'memory' || !cleared.has(e.space_id) || i >= cleared.get(e.space_id)!)
 }
 
 export function project(events: SyncEnvelope[]): Workspace | null {

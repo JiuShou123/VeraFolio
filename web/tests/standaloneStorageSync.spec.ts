@@ -244,6 +244,16 @@ test(kind+' peers converge after concurrent offline attempts, retry bad blobs, a
     await drawer(page)
     await sync(page)
     expect(methods.filter(m => /^(PUT|GET) (blobs|segments)\//.test(m))).toEqual([])
+    const memory = (tab:Page, method:string, body?:object) => tab.evaluate(async ({id,path,method,body}) =>
+      (await import(path)).localRequest('/'+id+'/memory',method,body),{id,path,method,body})
+    await memory(peer,'PUT',{markdown:'Stale private draft'})
+    await memory(page,'DELETE',{confirm:true})
+    for (const tab of [page,peer]) {
+      await drawer(tab)
+      await sync(tab)
+      expect(await memory(tab,'GET')).toMatchObject({traces:[],facts:[],profile:{markdown:''}})
+    }
+    expect(Buffer.concat([...objects.values()]).toString()).not.toContain('Stale private draft')
     await page.evaluate(async ({id,path}) => (await import(path)).localRequest('/'+id,'DELETE'),{id,path})
     for (const tab of [page,peer]) {
       await drawer(tab)

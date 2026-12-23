@@ -2,6 +2,8 @@ import { DomainSettings } from './packs/DomainPack'
 import { CircleUserRound, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Workbench, Space } from './api'
+import { MemoryEditor } from './LearnerMemory'
+import { server } from './storage'
 import { HubSync } from './HubSync'
 import { Connection } from './Connection'
 import { LanguageControls, useLanguage } from './language'
@@ -60,6 +62,7 @@ export function useSettings(space: Workbench, catalog:Space[]) {
           <details>
             <summary>{t('记忆与技能', 'Memory and skills')}</summary>
             <p>{space.subject} · {space.chapter}</p>
+            {!server && <MemoryEditor space={space} />}
             <DomainSettings space={space} />
             <p>{t('本空间的掌握记录见掌握账本。', 'See the mastery ledger for learning evidence from this space.')}</p>
           </details>

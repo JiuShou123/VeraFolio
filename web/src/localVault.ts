@@ -1,6 +1,7 @@
 import type { Action, Attempt, BatchResult, Card, Citation, DraftSubmission, Question, SourceDocument, IngestionStage, Space, SprintRequest, Workbench } from './api'
 import { playbook, type Domain, type Drill } from './packs/domain'
 import { convention, demo, lesson, permits, rearTopics, type LocalQuestion } from './demo'
+import { learnerMemory, briefEvidence, record, type MemoryRecord } from './memory'
 import { planSprint, replay, submit } from './ledger'
 import {
   vision, confirmTutor, consentActive, localSettings, microTutor, previewTutor, revoke, type Confirmation, type TutorRequest,
@@ -10,7 +11,7 @@ import { openSQLite, type LocalVaultPort } from './sqlite'
 import { visualQuestion, checkedImage, type VisualAnswer } from './vision'
 import { forgetFolder, planFolder, type FolderEntry, type FolderLink } from './folders'
 import { tables, start, validStroke, type InkTarget, type Stroke } from './syncEngine'
-import { digest, editSpace, installSync, snapshot, mergeArchive, fastApiSync, type Hub, type Archive } from './syncVault'
+import { digest, clearMemory, editSpace, installSync, snapshot, mergeArchive, fastApiSync, type Hub, type Archive } from './syncVault'
 import { parseDocument } from './parseDocument'
 import { deck } from './deck'
 import { generateQuiz } from './generated'
@@ -32,6 +33,7 @@ function describe(doc: Document, { units, session }: Workspace): SourceDocument 
 type Batch = DraftSubmission & { ids: string[]; submitted: boolean; doubts: Workbench['doubts']; aids: string[] }
 type Practice = { question_id: string; round_token: string; batch_token: string; sheet: string; hints: number }
 type Session = Pick<Workbench, 'coverage' | 'position' | 'study_mode' | 'sprint' | 'sprint_started_at' | 'sprint_done'> & {
+  brief_muted: boolean
   domain: Domain
   index?: IndexState
   active: 'tail' | 'next_slot' | null
@@ -41,6 +43,7 @@ type Session = Pick<Workbench, 'coverage' | 'position' | 'study_mode' | 'sprint'
 }
 type Dispute = { id: string; batches: string[]; corrections: string[] }
 export type Workspace = Space & StudyRecords & {
+  memory: MemoryRecord[]
   drills: Drill[]
   session: Session; documents: Document[]; units: Unit[]; questions: LocalQuestion[]
   attempts: (Attempt & { id: string })[]; disputes: Dispute[]; strokes: Stroke[]
@@ -77,6 +80,8 @@ async function openVault() {
   }
   await db.execute(`UPDATE spaces SET session=json_set(session,'$.domain',json(?)) WHERE json_type(session,'$.domain') IS NULL`,
     [JSON.stringify(start({}).domain)])
+  await db.execute(`UPDATE spaces SET session=json_set(session,'$.brief_muted',json('false'))
+    WHERE json_type(session,'$.brief_muted') IS NULL`)
   if (schema.user_version < 3) {
     const legacy = await db.select<{id:string}>('SELECT id FROM spaces WHERE id NOT IN (SELECT space_id FROM sync_envelopes)')
     for (const {id} of legacy) {
@@ -129,6 +134,13 @@ function cardsFor(space: Workspace): Card[] {
         body: text, formula: '', citation })
     }
   }
+  return cards
+}
+
+function studyCards(space: Workspace) {
+  const chapters = new Set(Object.values(space.session.coverage).flat())
+  const cards = cardsFor({ ...space, documents: space.documents.filter(doc => chapters.has(doc.chapter)) })
+  if (space.id === demoId) cards.push(...pool(space).cards)
   return cards
 }
 
@@ -190,15 +202,12 @@ function disputeId(q: LocalQuestion, session: Session) {
   return q.id + (q.verification_status === 'curated' && rearTopics.has(q.topic) ? ':' + (session.active ?? 'next_slot') : '')
 }
 
-function view(space: Workspace): Workbench {
-  const { id, subject, chapter, session, attempts } = space
-  const { position, coverage, study_mode, batch, practice, sprint, sprint_started_at, sprint_done } = session
-  const { cards, questions, bank, suspended, conflict, sample, disputes } = pool(space)
-  const diagram = sample?.diagram ?? null
-  const round = batch?.batch_token ?? id
-  const entries = attempts
-    .filter(a => bank.has(a.question_id) && (!batch || a.batch_token !== round || batch.ids.includes(a.question_id)))
-    .map(({ id: _, ...fact }) => fact)
+function assess(space: Workspace, { questions, bank, suspended, sample, disputes }: ReturnType<typeof pool>) {
+  const { attempts, session:{batch} } = space
+  const round = batch?.batch_token ?? space.id
+  const rows = attempts.filter(a => bank.has(a.question_id) &&
+    (!batch || a.batch_token !== round || batch.ids.includes(a.question_id)))
+  const entries = rows.map(({id: _, ...fact}) => fact)
   const usable = questions.filter(q => q.variant && !suspended.includes(q.topic) &&
     !attempts.some(a => a.question_id === q.id))
   const estimates = sample ? demo.estimates : Object.fromEntries(questions.map(q => [q.topic, 3]))
@@ -218,6 +227,16 @@ function view(space: Workspace): Workbench {
       disputed, corrections: dispute ? dispute.corrections : [],
       citation: q.citation, diagram_type: q.diagram_type ?? null, explanation: q.explanation }
   }
+  return {round, entries, rows, summary, grade, estimates, missing}
+}
+
+function view(space: Workspace): Workbench {
+  const { id, subject, chapter, session } = space
+  const { position, coverage, study_mode, batch, practice, sprint, sprint_started_at, sprint_done } = session
+  const current = pool(space)
+  const { cards, questions, bank, conflict, sample } = current
+  const diagram = sample?.diagram ?? null
+  const { round, entries, summary, grade, estimates, missing } = assess(space, current)
   function origin(q: LocalQuestion) {
     return { provenance: q.verification_status === 'user_confirmed' ? 'imported' as const : 'curated' as const, sample: !!sample }
   }
@@ -259,10 +278,6 @@ function view(space: Workspace): Workbench {
       hints: q.hints!.slice(0, practice.hints), attempt, feedback: attempt && grade(attempt) }
   }
   return state
-}
-
-function record(space: Workspace, attempts: Attempt[]) {
-  for (const a of attempts) space.attempts.push({ ...a, id: crypto.randomUUID() })
 }
 
 function previewSprint(space: Workspace, request: SprintRequest) {
@@ -367,7 +382,7 @@ async function study(space: Workspace, action: Action) {
       practice.hints++
     } else if ('selection' in action) practice.sheet = action.selection
     else {
-      record(space, submit({ questions: [q], batch_token: practice.batch_token, round_token: practice.round_token,
+      record(space, 'practice', submit({ questions: [q], batch_token: practice.batch_token, round_token: practice.round_token,
         sheet: 'response' in action ? action.response : '', hints_used: practice.hints, solution_viewed: 'reveal' in action,
         suspended }, attempts))
       if (session.sprint) session.sprint_done.push(q.topic)
@@ -428,12 +443,37 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
       playbook(session.domain, 'explanation')
     }
     const space: Workspace = { id, subject, chapter, session, documents: [], units: [], questions: [], attempts: [], disputes: [],
-      drills: [], strokes: [], threads: [], flashcards: [], summaries: [] }
+      memory: [], drills: [], strokes: [], threads: [], flashcards: [], summaries: [] }
     await editSpace(db, space, true).commit()
     return view(space)
   }
   const [, id, resource, key, pages, number, figures, hash] = path.split('/')
+  if (method === 'DELETE' && (path === '/memory' || resource === 'memory')) {
+    if (!body || !('confirm' in body) || body.confirm !== true) throw new Error('请确认清除学习记忆。')
+    return clearMemory(db,resource ? id : undefined)
+  }
   const { space, commit } = await load(db, id, resource === 'ink' && key === 'edit' ? body as InkEdit : undefined)
+  if (resource === 'memory') {
+    const current = pool(space)
+    const {batch} = space.session
+    const pending = batch && !batch.submitted
+    const memory = learnerMemory(space, pending ? new Set() : new Set(current.bank.keys()))
+    if (method === 'GET') {
+      const evidence = pending || memory.muted ? null :
+        await briefEvidence(space, memory, current.questions, studyCards(space), assess(space,current))
+      return {...memory, evidence}
+    }
+    if (method === 'PUT') {
+      const {profile} = memory
+      if (body && 'markdown' in body && typeof body.markdown === 'string') {
+        profile.markdown = body.markdown
+        if (!space.memory.includes(profile)) space.memory.push(profile)
+      } else if (body && 'muted' in body && typeof body.muted === 'boolean') space.session.brief_muted = body.muted
+      else throw new Error('Invalid profile')
+      await commit()
+      return
+    }
+  }
   if (resource === 'drills' && method === 'GET') return space.drills.find(d => d.id === key) ?? null
   if (resource === 'drills' && method === 'PUT') {
     const drill = body as Drill
@@ -498,9 +538,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
   }
   if (resource === 'study') {
     if (space.session.batch && !space.session.batch.submitted) throw new Error('请先交卷。')
-    const chapters = new Set(Object.values(space.session.coverage).flat())
-    const cards = cardsFor({ ...space, documents: space.documents.filter(doc => chapters.has(doc.chapter)) })
-    if (id === demoId) cards.push(...pool(space).cards)
+    const cards = studyCards(space)
     if (key === 'selection' && method === 'POST') {
       const change = body as SelectionRequest
       const result = await selection(space, cards, change, reply)
@@ -572,7 +610,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     if (!edit.confirm_submission) throw new Error('请确认交卷。')
     const { bank, suspended } = pool(space)
     const questions = batch.ids.map(id => ({ ...bank.get(id)!, solution_viewed: batch.aids.includes(id) }))
-    record(space, submit({ questions, batch_token: batch.batch_token, sheet: batch.sheet,
+    record(space, 'quiz', submit({ questions, batch_token: batch.batch_token, sheet: batch.sheet,
       confirm_blanks: edit.confirm_blanks, suspended }, space.attempts))
     batch.submitted = true
     const { result } = view(space)
@@ -721,7 +759,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
         if (!prior) space.questions.push(q)
         const { suspended, bank } = pool(space)
         if (suspended.includes(q.topic) || bank.get(questionId)?.answer !== q.answer) return { mode: 'ungraded' }
-        record(space, submit({ questions: [q], sheet: response.choice, batch_token: item.batch }, space.attempts))
+        record(space, 'visual', submit({ questions: [q], sheet: response.choice, batch_token: item.batch }, space.attempts))
         await commit()
         return item
       }

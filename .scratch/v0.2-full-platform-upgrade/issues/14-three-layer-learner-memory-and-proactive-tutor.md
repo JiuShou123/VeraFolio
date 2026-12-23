@@ -4,7 +4,7 @@
 
 **Blocked by:** 02: Collapsible Corner Profile/Settings Hub, ReadinessMatrix, Main/Task Models & Dual-Axis i18n, 06: SyncEnvelope HLC Event-Log Engine & FastAPI Sync Hub, 13: Pluggable DomainPack Engine, SKILL.md Routing, 11408 Pack & Guokao (D:\Study) Pack
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] **LearnerMemory** persists `L1` traces, `L2` evidence-cited surface facts (recording exact `Attempt` / session IDs), and `L3` `LearnerProfile.md` in **LocalVault** (and synced across devices via **SyncEnvelope**), allowing the student to inspect provenance edges, manually edit `L3` Markdown, or clear memory per **Space** or globally (Seam 2 and Seam 5).
 - [ ] Deleting a **Space** removes all `L1` and `L2` records belonging to that **Space** and prunes its citations from `L3` synthesis so zero deleted workspace facts leak (`T08` privacy invariant).
