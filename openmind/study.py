@@ -10,6 +10,9 @@ from httpx import HTTPError
 from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy import select, text
 
+from .anki import Edit, package
+from .learning_ledger import replay
+from .quiz import read_history
 from .middleware import managed_models
 from .tutor import AskTutor
 
@@ -99,7 +102,7 @@ def register_study(app, vault, spaces, workbench, llm):
             if state.quiz_pending:
                 raise HTTPException(409, "请先交卷。")
             cards = list(state.cards)
-            if state.review.curated:
+            if state.review.curated or not cards:
                 chapters = [chapter for unit in state.coverage.values() for chapter in unit]
                 cards += [
                     {"citation": source.model_dump()}
@@ -255,5 +258,58 @@ def register_study(app, vault, spaces, workbench, llm):
                 row, stale=stale, citation=source, blocks=list(blocks(source["page_text"])) if source else [],
             ))
         return {"outline": list(outline.values()), "sections": sections}
+
+    @router.get("/deck")
+    async def deck(space_id: UUID, context: Active):
+        db, state, cards = context
+        approved = await summary(space_id, context, None)
+        sources = {(str(c["citation"].get("document_id", space_id)), c["citation"]["page"]): c for c in cards}
+        items = []
+
+        def add(track, key, front, back, citation):
+            guid = digest([str(space_id), track, key])[:20]
+            items.append(dict(guid=guid, track=track, front=front, back=back, citation=citation))
+
+        for section in approved["sections"]:
+            for block in section["blocks"]:
+                if block["kind"] in {"definition", "formula"}:
+                    quote = block["text"]
+                    add(block["kind"], section["id"], section["title"], quote,
+                        dict(section["citation"], passage=quote))
+
+        saved = await db.scalars(text("""
+            SELECT body FROM study_records WHERE space_id=:space AND kind='flashcard' ORDER BY id
+        """), {"space": space_id})
+        for row in saved:
+            card = sources.get((row["document_id"], row["unit_index"]))
+            if not card or fingerprint(card["citation"]) != row["fingerprint"]:
+                continue
+            source = card["citation"]
+            body = source["page_text"] if row["field"] == "source" else card.get(row["field"])
+            if body and body.startswith(row["quote"], row["start"]):
+                add("selection", row["id"], row["front"], row["back"], dict(source, passage=row["quote"]))
+
+        review = state.review
+        history = await read_history(db, space_id)
+        ledger = replay(history, space_id, suspended=review.suspended,
+                        answer_keys=review.answer_keys(), disputed=review.disputed)
+        for question, batch in ledger.mistakes.items():
+            q = review.question(review.snapshots[batch, question])
+            if not q["options"]:
+                continue
+            citation = q["citation"]
+            card = sources.get((str(citation.get("document_id", space_id)), citation["page"]))
+            if not card or fingerprint(card["citation"]) != fingerprint(citation):
+                continue
+            keys = "√×" if len(q["options"]) == 2 else "ABCD"
+            front = q["prompt"] + "".join(f"\n{k} · {value}" for k, value in zip(keys, q["options"], strict=True))
+            add("mistake", question, front, q["answer"] + " · " + q["explanation"], citation)
+        return items
+
+    @router.post("/deck.apkg")
+    async def export_deck(space_id: UUID, context: Active, edits: list[Edit]):
+        cards = await deck(space_id, context)
+        content = await package(vault, context[1], cards, edits)
+        return Response(content, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
 
     app.include_router(router)
