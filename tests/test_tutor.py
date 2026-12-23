@@ -1191,7 +1191,9 @@ async def test_retrieval_switch_publishes_only_a_complete_approved_embedding_ver
         assert (await client.post(path, json={})).json()["active"] == original["active"]
 
 
-async def test_qdrant_scopes_remote_points_before_ranking_and_purges_space(database_url):
+@pytest.mark.parametrize("prefix", ["verafolio", "openmind"])
+async def test_qdrant_scopes_remote_points_before_ranking_and_purges_space(database_url, prefix):
+    collections = []
     points = []
     removed = []
     broken = True
@@ -1199,7 +1201,7 @@ async def test_qdrant_scopes_remote_points_before_ranking_and_purges_space(datab
     def qdrant(request):
         assert "authorization" not in request.headers
         if request.method == "GET":
-            return Response(200, json={"result": {"collections": []}})
+            return Response(200, json={"result": {"collections": collections}})
         if request.method == "DELETE":
             removed.append(request.url.path)
             return Response(200, json={"result": True})
@@ -1210,10 +1212,12 @@ async def test_qdrant_scopes_remote_points_before_ranking_and_purges_space(datab
             points.extend(body["points"])
             return Response(200, json={"result": {"status": "completed"}})
         if request.url.path.endswith("/points/search"):
+            assert request.url.path == f"/collections/{name}/points/search"
             tenant, allowed = body["filter"]["must"]
             assert tenant == {"key": "space_id", "match": {"value": space}}
             assert set(allowed["has_id"]) == {p["id"] for p in points[:2]}
             return Response(200, json={"result": [{"id": p["id"], "score": 0.9} for p in points]})
+        assert request.url.path.startswith("/collections/verafolio_")
         assert body["vectors"]["size"] == 1024
         return Response(200, json={"result": True})
 
@@ -1235,6 +1239,11 @@ async def test_qdrant_scopes_remote_points_before_ranking_and_purges_space(datab
         broken = False
         result = (await client.post(path, json={"embedding_consent": preview})).json()
         assert result["active"]["backend"] == "qdrant" and len(points) == 3
+        name = f"{prefix}_{space}_{result['version']}"
+        collections.extend({"name": f"{p}_{space}_{result['version']}"} for p in ("verafolio", "openmind"))
+        assert (await client.delete(url)).status_code == 422
+        assert removed == []
+        collections[:] = [{"name": name}]
         assert "Alpha" not in str(points)
         await client.patch(doc, json={"excluded_pages": [2]})
         ask = {"query": "different"}
@@ -1242,7 +1251,7 @@ async def test_qdrant_scopes_remote_points_before_ranking_and_purges_space(datab
         hits = await client.post(url + "/search", json={**ask, "embedding_consent": query})
         assert [hit["page"] for hit in hits.json()] == [1]
         assert (await client.delete(url)).status_code == 204
-        assert len(removed) == 1 and result["version"] in removed[0]
+        assert removed == [f"/collections/{name}"]
 
 
 async def test_changed_deployment_embedding_marks_existing_space_for_rebuild(database_url):

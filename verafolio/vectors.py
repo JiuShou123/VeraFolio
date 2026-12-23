@@ -84,12 +84,22 @@ class QdrantHttpAdapter:
         except (TypeError, KeyError):
             raise InvalidMaterial("Qdrant 服务返回数据无效") from None
 
-    async def publish(self, space, version, points):
-        name = f"openmind_{space}_{version}"
-        if name not in await self.collections():
-            vectors = {"size": len(next(iter(points.values()))), "distance": "Cosine"}
-            if await self._request("PUT", f"collections/{name}", {"vectors": vectors}) is not True:
+    async def _collection(self, space, version, dimension=None):
+        current = f"verafolio_{space}_{version}"
+        previous = f"openmind_{space}_{version}"
+        names = await self.collections()
+        if previous in names:
+            if current in names:
+                raise InvalidMaterial("同一索引存在两个 Qdrant 集合，请先分别备份。")
+            return previous
+        if current not in names and dimension is not None:
+            vectors = {"size": dimension, "distance": "Cosine"}
+            if await self._request("PUT", f"collections/{current}", {"vectors": vectors}) is not True:
                 raise InvalidMaterial("无法创建 Qdrant 集合")
+        return current
+
+    async def publish(self, space, version, points):
+        name = await self._collection(space, version, len(next(iter(points.values()))))
         batch = [
             {"id": str(key), "vector": vector, "payload": {"space_id": str(space)}}
             for key, vector in points.items()
@@ -104,7 +114,7 @@ class QdrantHttpAdapter:
     async def search(self, space, version, eligible, vector):
         result = await self._request(
             "POST",
-            f"collections/openmind_{space}_{version}/points/search",
+            f"collections/{await self._collection(space, version)}/points/search",
             {
                 "vector": vector,
                 "limit": 50,
@@ -126,12 +136,13 @@ class QdrantHttpAdapter:
 
     async def remove(self, space, version, points):
         await self._write(
-            f"openmind_{space}_{version}",
+            await self._collection(space, version),
             "POST",
             "points/delete",
             {"points": list(map(str, points))},
         )
 
     async def purge(self, space, version):
-        if await self._request("DELETE", f"collections/openmind_{space}_{version}") is not True:
+        name = await self._collection(space, version)
+        if await self._request("DELETE", f"collections/{name}") is not True:
             raise InvalidMaterial("无法删除 Qdrant 集合")

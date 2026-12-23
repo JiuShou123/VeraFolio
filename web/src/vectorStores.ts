@@ -52,19 +52,30 @@ export class LocalSqliteVecAdapter implements VectorStorePort {
 export class QdrantHttpAdapter implements VectorStorePort {
   private endpoint: string
   private space: string
-  private collection: string
+  private version: string
   constructor(endpoint: string, space: string, version: string) {
     this.endpoint = endpoint
     this.space = space
-    this.collection = '/openmind_' + space + '_' + version
+    this.version = version
   }
-  async publish(points: Point[]) {
+  private async collection(size?: number) {
     const { collections } = await request(this.endpoint, 'GET', '')
-    if (!collections.some(({ name }: { name:string }) => '/' + name === this.collection)) {
-      const result = await request(this.endpoint, 'PUT', this.collection, { vectors: { size: points[0].values.length, distance: 'Cosine' } })
+    const names = new Set(collections.map(({name}:{name:string}) => name))
+    const current = 'verafolio_' + this.space + '_' + this.version
+    const previous = 'openmind_' + this.space + '_' + this.version
+    if (names.has(previous)) {
+      if (names.has(current)) throw new TypeError('Conflicting Qdrant collections')
+      return '/' + previous
+    }
+    if (!names.has(current) && size !== undefined) {
+      const result = await request(this.endpoint, 'PUT', '/' + current, { vectors: { size, distance: 'Cosine' } })
       if (result !== true) throw new TypeError('Qdrant creation failed')
     }
-    const result = await request(this.endpoint, 'PUT', this.collection + '/points?wait=true', {
+    return '/' + current
+  }
+  async publish(points: Point[]) {
+    const collection = await this.collection(points[0].values.length)
+    const result = await request(this.endpoint, 'PUT', collection + '/points?wait=true', {
       points: points.map(({ id, values }) => ({ id, vector: values, payload: { space_id: this.space } })),
     })
     if (result.status !== 'completed') throw new TypeError('Qdrant indexing failed')
@@ -72,7 +83,7 @@ export class QdrantHttpAdapter implements VectorStorePort {
   }
   async search(points: Point[], vector: number[]) {
     const allowed = new Set(points.map(p => p.id))
-    const hits: Hit[] = await request(this.endpoint, 'POST', this.collection + '/points/search', {
+    const hits: Hit[] = await request(this.endpoint, 'POST', await this.collection() + '/points/search', {
       vector, limit: 50, score_threshold: 0.35, filter: { must: [
         { key: 'space_id', match: { value: this.space } }, { has_id: [...allowed] },
       ] },
@@ -82,8 +93,8 @@ export class QdrantHttpAdapter implements VectorStorePort {
   }
   async purge(points?: string[]) {
     if (points) {
-      const result = await request(this.endpoint, 'POST', this.collection + '/points/delete?wait=true', { points })
+      const result = await request(this.endpoint, 'POST', await this.collection() + '/points/delete?wait=true', { points })
       if (result.status !== 'completed') throw new TypeError('Qdrant removal failed')
-    } else if (await request(this.endpoint, 'DELETE', this.collection) !== true) throw new TypeError('Qdrant purge failed')
+    } else if (await request(this.endpoint, 'DELETE', await this.collection()) !== true) throw new TypeError('Qdrant purge failed')
   }
 }
