@@ -83,6 +83,8 @@ test('switches the sync settings and sprint controls while keeping the sprint ac
   await expect(settings.getByRole('button', { name: 'Check and connect' })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('timer')).toContainText('min')
+  const scope = page.getByRole('banner').getByRole('button',{name:/Scope/})
+  expect(await scope.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   await button('Exit sprint').click()
   await expect(button('View source')).toBeVisible()
   await button('10 min sprint').click()

@@ -3,6 +3,7 @@ import type { SelectionRequest } from './study'
 import type { TutorPreview, Workbench } from './api'
 import { permits } from './demo'
 import { server, storageUnavailable, transaction } from './storage'
+import { syncReady } from './syncStatus'
 
 export type Models = { main: string; task: string; embedding: string | null }
 type Capability = 'reading' | 'vector' | 'tutor' | 'vision' | 'sandbox' | 'sync'
@@ -29,7 +30,7 @@ export function localSettings(): Middleware {
     editable: !storageUnavailable,
     readiness: {
       reading: 'ready', vector: 'local_fallback', tutor: saved ? 'ready' : 'blocked',
-      vision: 'local_fallback', sandbox: 'blocked', sync: 'blocked',
+      vision: 'local_fallback', sandbox: 'blocked', sync: syncReady() ? 'ready' : 'blocked',
     },
   }
 }

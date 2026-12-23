@@ -4,6 +4,7 @@ import { indexDocument, purgeSlots, purgeDocument } from './retrieval'
 import { revoke } from './providers'
 import { forgetFolder } from './folders'
 import { tables, start, tick, mergeSync, project, type SyncEnvelope } from './syncEngine'
+import { changed } from './syncStatus'
 
 type Writes = Record<string, Record<string, string | null>>
 type Edit = { id: string; subject: string; chapter: string; session: string; writes: Writes; replace?: boolean }
@@ -57,6 +58,7 @@ export async function installSync(db: LocalVaultPort) {
 async function write(db: LocalVaultPort, batch: Archive, hlc: Clock, edits: Edit[], cursors: object[] = []) {
   const purge = batch.events.some(e => e.entity_kind === 'spaces' && e.op === 'delete')
   await db.execute('INSERT INTO sync_commit VALUES(?)', [JSON.stringify({ ...batch, hlc, edits, purge, cursors })])
+  if (batch.events.length) changed()
 }
 
 export async function digest(bytes: BufferSource) {
@@ -249,7 +251,10 @@ export async function mergeArchive(db: LocalVaultPort, incoming: Archive, repair
 export type Hub = {endpoint:string; token:string}
 type Delta = {cursor:number; events:SyncEnvelope[]}
 
-export async function fastApiSync(db: LocalVaultPort, {endpoint,token}: Hub, repair: Repair) {
+export type SyncTransportPort<Config> = (db: LocalVaultPort, config:Config, repair: Repair) =>
+  Promise<{sent:number;received:number}>
+
+export const fastApiSync: SyncTransportPort<Hub> = async (db, {endpoint,token}, repair) => {
   const base = endpoint + '/api/sync/'
   async function request(path:string, method:string, body?: BodyInit) {
     const headers = new Headers()
