@@ -254,7 +254,7 @@ function Chapter({
   const { t } = useLanguage()
   const navigate = route.useNavigate()
   const isDesktop = useIsDesktop()
-  const settings = useSettings(space)
+  const settings = useSettings(space,catalog)
   const modes = {
     learn_then_test: t('先学后测', 'Learn first'),
     direct_test: t('直接测', 'Quiz now'),
@@ -1341,7 +1341,7 @@ function Workspace() {
       <main className="om-standalone">
         <h1>{t('新建学习空间', 'Create a space')}</h1>
         <SpaceCreateForm />
-        <HubSync />
+        <HubSync catalog={[]} />
         <Connection />
       </main>
     )

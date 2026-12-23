@@ -2,11 +2,12 @@ import { useState } from 'react'
 import { serverURL } from './Connection'
 import { useLanguage } from './language'
 import { server } from './storage'
+import { ArchiveSettings } from './ArchiveSettings'
 import type { Space } from './api'
 
 const hubKey = 'openmind:sync-hub'
 
-export function HubSync() {
+export function HubSync({catalog}: {catalog:Space[]}) {
   const { t } = useLanguage()
   const [address,setAddress] = useState(() => localStorage.getItem(hubKey) ?? '')
   const [token,setToken] = useState('')
@@ -64,5 +65,6 @@ export function HubSync() {
         </button>
       </fieldset>
     </form>
+    <ArchiveSettings catalog={catalog} />
   </div>
 }
