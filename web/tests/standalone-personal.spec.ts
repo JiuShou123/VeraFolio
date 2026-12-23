@@ -1,0 +1,36 @@
+import { expect, test } from '@playwright/test'
+
+test('the workbench follows the system and restores its saved theme before first paint', async ({ page }) => {
+  await page.addInitScript(() => {
+    requestAnimationFrame(() => {
+      document.documentElement.dataset.firstFrame = getComputedStyle(document.documentElement).backgroundColor
+    })
+  })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.goto('/')
+  const canvas = page.locator('html')
+  const brand = page.getByRole('img', { name: 'VeraFolio', exact: true })
+  await expect(canvas).toHaveCSS('background-color', 'rgb(11, 15, 23)')
+  await expect(brand).toHaveAttribute('src', '/brand/dark-word.svg')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await expect(canvas).toHaveCSS('background-color', 'rgb(250, 250, 249)')
+  await expect(brand).toHaveAttribute('src', '/brand/topbar-word.svg')
+  await page.getByRole('button', { name: '设置', exact: true }).first().click()
+  await page.getByRole('button', { name: '外观', exact: true }).click()
+  await page.getByRole('button', { name: '深色', exact: true }).click()
+  await expect(brand).toHaveAttribute('src', '/brand/dark-word.svg')
+  await page.reload()
+  await expect(canvas).toHaveAttribute('data-first-frame', 'rgb(11, 15, 23)')
+  await page.getByRole('button', { name: '设置', exact: true }).first().click()
+  await page.getByLabel('界面语言').selectOption('en-US')
+  await page.getByRole('button', { name: 'Appearance', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Dark', pressed: true })).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath('appearance-dark.png') })
+  await page.getByRole('button', { name: 'Light', exact: true }).click()
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(canvas).toHaveCSS('background-color', 'rgb(250, 250, 249)')
+  await page.getByRole('button', { name: 'System', exact: true }).click()
+  await expect(canvas).toHaveCSS('background-color', 'rgb(11, 15, 23)')
+  await page.getByText('About', { exact: true }).click()
+  await expect(page.getByRole('img', { name: 'VeraFolio · 知隅' })).toHaveAttribute('src', '/brand/dark-full.svg')
+})

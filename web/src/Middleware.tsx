@@ -44,7 +44,7 @@ function ReadinessMatrix({ readiness }: Pick<Middleware, 'readiness'>) {
   )
 }
 
-export function MiddlewareSettings({ space }: { space: string }) {
+export function MiddlewareSettings({ space, modelsVisible }: { space: string; modelsVisible: boolean }) {
   const { t } = useLanguage()
   const path = '/' + space + '/middleware'
   const cache = useQueryClient()
@@ -80,8 +80,8 @@ export function MiddlewareSettings({ space }: { space: string }) {
   const { provider, models, editable, readiness } = query.data
   return (
     <>
-      <details>
-        <summary>{t('中间件', 'Middleware')}</summary>
+      <div hidden={!modelsVisible}>
+        <h2>{t('模型服务', 'Model provider')}</h2>
         {server && <p>{t('服务器管理密钥', 'Hub-managed credentials')} · {provider || t('尚未配置', 'Not configured')}</p>}
         {!editable && models && <p>{models.main} / {models.task}</p>}
         {editable && (
@@ -115,7 +115,7 @@ export function MiddlewareSettings({ space }: { space: string }) {
         )}
         {index.isError && <p role="alert">{t('无法读取索引。', 'Cannot read the index.')}</p>}
         {index.data && <RetrievalSettings key={space} space={space} data={index.data} />}
-      </details>
+      </div>
       <ReadinessMatrix readiness={index.data?.active.provider === 'openai' || index.data?.active.backend === 'qdrant'
         ? { ...readiness, vector: index.data.index_health === 'ready' ? 'ready' : 'local_fallback' }
         : readiness} />

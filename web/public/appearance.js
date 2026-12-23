@@ -1,0 +1,21 @@
+// Resolve the saved preference before the first stylesheet can paint.
+{
+  const system = matchMedia('(prefers-color-scheme: dark)')
+  const root = document.documentElement.dataset
+  function apply() {
+    root.theme = root.themeChoice === 'system' ? (system.matches ? 'dark' : 'light') : root.themeChoice
+  }
+  function choose(choice) {
+    if (!['system', 'light', 'dark'].includes(choice)) throw new Error('Invalid theme: ' + choice)
+    root.themeChoice = choice
+    apply()
+  }
+  try {
+    choose(localStorage.getItem('openmind.theme') ?? 'system')
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error
+    choose('system')
+  }
+  system.addEventListener('change', apply)
+  window.addEventListener('openmind:theme', event => choose(event.detail))
+}
