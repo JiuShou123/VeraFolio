@@ -3,12 +3,13 @@ from uuid import uuid4
 
 import pymupdf
 import pytest
-from conftest import workbench_client
+from conftest import events, workbench_client
 from httpx import ASGITransport, AsyncClient, MockTransport, Response
 
 from openmind.main import create_app
 from openmind.tutor import DeterministicFakeLLM
 from openmind.vault import OpenAICompatibleEmbedder
+from scripts.ingestion_fixtures import generate
 
 
 @pytest.fixture
@@ -49,6 +50,8 @@ async def test_t01_follow_up_never_cites_an_excluded_page_and_keeps_the_reading_
             "document_id": document["id"],
             "document": "我的讲义",
             "page": 2,
+            "label": "Page 2",
+            "figure_hashes": [],
             "passage": "rear 指向下一个空位",
             "page_text": "循环队列\nrear 指向下一个空位",
         }
@@ -253,3 +256,105 @@ async def test_embedding_consent_is_scoped_to_the_exact_operation_and_separate_f
         confirmed = {**query, "embedding_consent": search.json()["preview"]}
         assert (await client.post(url + "/search", json=confirmed)).json()[0]["page"] == 1
         assert sent == [["栈与队列", "循环队列"], ["循环队列"]]
+
+
+async def test_stream_import_events_follow_the_file_and_retry_preserves_its_neighbor(client):
+    sample = (await client.get("/api/spaces")).json()[0]["id"]
+    url = f"/api/spaces/{sample}/documents"
+
+    async def upload(name, body):
+        return events(await client.post(url + "/stream", files={"file": (name, body)}))
+
+    stream = await upload("first.md", b"Ocean\n\nMoon")
+    assert stream[:-1] == [
+        ("stage", stage) for stage in ("reading", "parsing", "extracting", "chunking", "indexing")
+    ]
+    event, doc = stream[-1]
+    assert event == "ready"
+    assert (doc["page_count"], doc["figure_count"], doc["indexed_chunks"]) == (2, 0, 2)
+    for name in ("second.pptx", "second.dat", "second.md"):
+        result = await upload(name, b"\xff")
+        assert result[-1][0] == "failed" and result[-1][1]
+    assert (await client.get(url)).json() == [doc]
+    assert (await upload("second.md", b"Tides"))[-1][0] == "ready"
+    assert (await client.get(url)).json()[0] == doc
+    assert (await client.post(f"/api/spaces/{sample}/search", json={"query": "Moon"})).json()[0][
+        "document_id"
+    ] == doc["id"]
+
+
+async def test_citation_and_figure_routes_share_quiz_and_exclusion_filters(client, tmp_path):
+    generate(tmp_path)
+    sample = (await client.get("/api/spaces")).json()[0]["id"]
+    url = f"/api/spaces/{sample}"
+    files = {"file": ("deck.pptx", (tmp_path / "lesson.pptx").read_bytes())}
+    event, doc = events(await client.post(url + "/documents/stream", files=files))[-1]
+    assert event == "ready"
+    (digest,) = doc["figure_hashes"][0]
+    document = f"{url}/documents/{doc['id']}"
+    page = document + "/pages/1"
+    image = f"{page}/figures/{digest}"
+    citation = (await client.get(page)).json()
+    assert citation["label"] == "Slide 1" and citation["figure_hashes"] == [digest]
+    assert citation["page_text"] == "Diagram of tides"
+    assert (await client.get(image)).json().startswith("data:image/png;base64,")
+    await client.patch(document, json={"excluded_pages": [1]})
+    assert (await client.get(url + "/documents")).json()[0]["figure_hashes"] == [[], []]
+    for path in (page, image):
+        assert (await client.get(path)).status_code == 404
+    await client.patch(document, json={"excluded_pages": []})
+    workbook = {"file": ("coast.xlsx", (tmp_path / "lesson.xlsx").read_bytes())}
+    assert events(await client.post(url + "/documents/stream", files=workbook))[-1][0] == "ready"
+    await client.patch(url, json={"study_mode": "direct_test"})
+    await client.patch(url, json={"study_mode": "learn_then_test"})
+    listing = await client.get(url + "/documents")
+    assert "Sheet Coast" not in listing.text and digest not in listing.text
+    for path in (page, image):
+        assert (await client.get(path)).status_code == 409
+
+
+async def test_stream_consent_is_bound_to_uploaded_passages_and_rolls_back_until_approved(
+    database_url,
+):
+    sent = []
+
+    def provider(request):
+        sent.append(json.loads(request.content)["input"])
+        return Response(200, json={"data": [{"index": 0, "embedding": [1.0] * 1024}]})
+
+    async with (
+        AsyncClient(base_url="https://provider.test/v1/", transport=MockTransport(provider)) as api,
+        workbench_client(database_url, embedder=OpenAICompatibleEmbedder(api, "embed")) as client,
+    ):
+        sample = (await client.get("/api/spaces")).json()[0]["id"]
+        url = f"/api/spaces/{sample}/documents"
+        files = {"file": ("test.md", b"Ocean")}
+        event, preview = events(await client.post(url + "/stream", files=files))[-1]
+        assert event == "approval" and preview["passages"] == ["Ocean"]
+        assert preview["space_id"] == sample
+        approved = {"embedding_consent": json.dumps(preview)}
+        changed = {"file": ("test.md", b"Changed")}
+        retry = await client.post(url + "/stream", files=changed, data=approved)
+        assert events(retry)[-1][0] == "approval"
+        assert sent == [] and (await client.get(url)).json() == []
+        ready = await client.post(url + "/stream", files=files, data=approved)
+        assert events(ready)[-1][0] == "ready"
+        assert sent == [["Ocean"]]
+
+
+async def test_material_reading_topic_keeps_its_slide_number_when_a_prior_slide_is_excluded(
+    client, tmp_path
+):
+    generate(tmp_path)
+    space = (
+        await client.post("/api/spaces", json={"subject": "Science", "chapter": "Ocean"})
+    ).json()
+    url = "/api/spaces/" + space["id"]
+    files = {"file": ("deck.pptx", (tmp_path / "lesson.pptx").read_bytes())}
+    event, doc = events(await client.post(url + "/documents/stream", files=files))[-1]
+    assert event == "ready"
+    draft = {"chapter": "Ocean", "topics": ["Moon"], "excluded_pages": [1]}
+    assert (await client.patch(url + "/documents/" + doc["id"], json=draft)).status_code == 204
+    (card,) = (await client.get(url)).json()["cards"]
+    assert card["topic"].endswith("Slide 2")
+    assert card["citation"]["label"] == "Slide 2" and card["citation"]["figure_hashes"] == []

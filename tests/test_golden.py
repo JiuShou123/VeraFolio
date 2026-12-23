@@ -43,6 +43,8 @@ async def test_t01_only_the_allowed_page_reaches_search_consent_and_the_stream(c
             "document_id": doc["id"],
             "document": name,
             "page": 2,
+            "label": "Page 2",
+            "figure_hashes": [],
             "passage": passage,
             "page_text": passage,
         }

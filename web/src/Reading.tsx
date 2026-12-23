@@ -1,7 +1,59 @@
-import { useLanguage } from './language'
+import { useLanguage, type Translate } from './language'
+import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { BookMarked, Lightbulb } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import { readStep, type Citation } from './api'
+import { useContext, useEffect, useRef, useState } from 'react'
+import { readStep, request, type Citation } from './api'
+import { Privacy } from './Privacy'
+
+export function locator(t: Translate, { page, label }: Pick<Citation, 'page' | 'label'>) {
+  return label && label !== 'Page ' + page ? label : t(`第 ${page} 页`, `Page ${page}`)
+}
+
+export function Figures({ citation }: { citation: Pick<Citation, 'document_id' | 'document' | 'page' | 'label' | 'figure_hashes'> }) {
+  const { t } = useLanguage()
+  const { space, staleSources } = useContext(Privacy)!
+  if (staleSources) return null
+  return citation.figure_hashes?.map((hash, i) => <Figure key={hash + i}
+    path={`/${space}/documents/${citation.document_id}/pages/${citation.page}/figures/${hash}`}
+    alt={citation.document + ' · ' + locator(t, citation) + ' · ' + t('插图 ', 'Figure ') + (i + 1)} />)
+}
+
+function Figure({ path, alt }: { path: string; alt: string }) {
+  const { t } = useLanguage()
+  const image = useQuery({ queryKey: ['figure', path], queryFn: () => request<string>(path), gcTime: 0 })
+  if (image.error) return <span role="alert">{t('无法读取插图，请刷新。', 'Refresh to reload this figure.')}</span>
+  return image.data && <img className="max-w-full h-auto my-2" src={image.data} alt={alt} />
+}
+
+export function SourceReview({ source, quiz, close }: { source: UseQueryResult<Citation>; quiz: boolean; close: () => void }) {
+  const { t } = useLanguage()
+  const [answer, setAnswer] = useState<string>()
+  const unit = source.data
+  if (source.isPending) return <p role="status">{t('正在读取原文…', 'Loading source…')}</p>
+  if (!unit || source.error) return <button onClick={close}>{t('无法读取原文，返回本章', 'Source unavailable. Return to chapter')}</button>
+  const text = unit.page_text.trim()
+  const chars = Array.from(text)
+  const split = Math.floor(chars.length / 2)
+  return <article className="om-card" aria-label={t('学习区', 'Study area')}>
+    <h1>{unit.document} · {locator(t, unit)}</h1>
+    {quiz && <p>{t('原文回忆 · 仅供练习，不计入掌握记录。', 'Recall practice only. This does not affect mastery.')}</p>}
+    {quiz && !answer ? <form className="materials" onSubmit={event => {
+      event.preventDefault()
+      setAnswer(String(new FormData(event.currentTarget).get('answer')).trim())
+    }}>
+      <p className="whitespace-pre-wrap">{chars.slice(0, split).join('')}…</p>
+      <label>{t('补全原文', 'Complete the passage')}<textarea required name="answer" /></label>
+      <button className="primary">{t('核对答案', 'Check answer')}</button>
+    </form> : <>
+      {answer && <p role="status">{answer === chars.slice(split).join('').trim()
+        ? t('与原文一致。', 'Exact match.') : t('请对照原文核对差异。', 'Compare your response with the passage.')}</p>}
+      <p className="whitespace-pre-wrap">{text}</p>
+      <Figures citation={unit} />
+      <Reading citation={unit} />
+    </>}
+    <button onClick={close}>{t('返回本章', 'Return to chapter')}</button>
+  </article>
+}
 
 function Step({ url }: { url: string }) {
   const { t } = useLanguage()
@@ -66,11 +118,12 @@ export function Reading({ url, citation }: { url?: string; citation: Citation })
       {open === 'citation' && (
         <section className="detail" aria-label={t('原文证据', 'Citation')}>
           <h2>
-            {citation.document} · {t(`第 ${citation.page} 页`, `Page ${citation.page}`)}
+            {citation.document} · {locator(t, citation)}
           </h2>
           <p className="whitespace-pre-line mt-3">
             <CitedPage citation={citation} />
           </p>
+          <Figures citation={citation} />
           <button onClick={close}>{t('收起原文', 'Hide source')}</button>
         </section>
       )}

@@ -240,7 +240,10 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
         names = Counter()
         for chapter, citation, topics in await vault.readings(space["id"], chapters, db):
             formula = next((line for line in citation.passage.splitlines() if "=" in line), "")
-            topic = f"{chapter} · {citation.document} 第 {citation.page} 页"
+            label = citation.label
+            if label == f"Page {citation.page}":
+                label = f"第 {citation.page} 页"
+            topic = f"{chapter} · {citation.document} {label}"
             names[topic] += 1
             if names[topic] > 1:
                 topic += f"（第 {names[topic]} 份）"

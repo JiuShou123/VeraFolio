@@ -1,4 +1,5 @@
 import { useLanguage } from './language'
+import { locator } from './Reading'
 import type { Action, ConventionConflict } from './api'
 
 export function Conventions({
@@ -29,7 +30,7 @@ export function Conventions({
           return (
             <div key={key} className="om-conflict-option">
               <h3>
-                {citation.document} · {t(`第 ${citation.page} 页`, `Page ${citation.page}`)}
+                {citation.document} · {locator(t, citation)}
               </h3>
               <blockquote className="grow whitespace-pre-wrap">{citation.passage}</blockquote>
               <details>

@@ -4,10 +4,10 @@
 
 **Blocked by:** 01: LocalVault Standalone Storage & Cross-Language LearningLedger Parity, 03: Pluggable VectorStorePort & EmbedderPort, Versioned Index Fingerprints & WorkspaceManifest
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Uploading one or multiple files displays real-time stage progression and completion counts (`units`, `figures`, `indexed chunks`) in normal document flow inside the Left Pane, with immediate jump buttons into reading or assessment (Seam 4 and Seam 5).
-- [ ] `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.md`, `.epub`, and mindmaps (`.xmind`, `.mm`, `.opml`) parse deterministically in both standalone **LocalVault** and FastAPI hub modes, preserving exact unit labels as **Citation** locators and mindmap branches as candidate **Topic** hierarchies (Seam 2).
-- [ ] Embedded images/diagrams inside `.pdf`, `.docx`, and `.pptx` documents are extracted with `SHA-256` hashes and unit anchors so **Citation** drawers and explanations render the original textbook figure inline.
-- [ ] Toggling **ExcludedPage** (or excluded slide/sheet/node units) immediately bars excluded units and their embedded figures from retrieval, **Citation**, and question generation (`T01` parity).
-- [ ] A corrupted or unsupported file transitions to an explicit `failed` state with an actionable reason and can be individually removed or retried while leaving sibling **SourceDocument** entries and indexes intact.
+- [x] Uploading one or multiple files displays real-time stage progression and completion counts (`units`, `figures`, `indexed chunks`) in normal document flow inside the Left Pane, with immediate jump buttons into reading or assessment (Seam 4 and Seam 5).
+- [x] `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.md`, `.epub`, and mindmaps (`.xmind`, `.mm`, `.opml`) parse deterministically in both standalone **LocalVault** and FastAPI hub modes, preserving exact unit labels as **Citation** locators and mindmap branches as candidate **Topic** hierarchies (Seam 2).
+- [x] Embedded images/diagrams inside `.pdf`, `.docx`, and `.pptx` documents are extracted with `SHA-256` hashes and unit anchors so **Citation** drawers and explanations render the original textbook figure inline.
+- [x] Toggling **ExcludedPage** (or excluded slide/sheet/node units) immediately bars excluded units and their embedded figures from retrieval, **Citation**, and question generation (`T01` parity).
+- [x] A corrupted or unsupported file transitions to an explicit `failed` state with an actionable reason and can be individually removed or retried while leaving sibling **SourceDocument** entries and indexes intact.

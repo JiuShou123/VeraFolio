@@ -1,5 +1,8 @@
+import base64
+import hashlib
 import json
 from uuid import UUID, uuid4
+from zipfile import ZipFile
 
 import pymupdf
 import pytest
@@ -12,6 +15,7 @@ from openmind.vault import (
     OpenAICompatibleEmbedder,
     OutboundConsent,
 )
+from scripts.ingestion_fixtures import generate
 
 
 @pytest.fixture
@@ -398,3 +402,124 @@ async def test_workspace_manifest_lists_every_source_including_scans_outside_top
     assert (await vault.manifest(CURATED_ID))["documents"][-1]["parse_status"] == "ok"
     await vault.delete_document(CURATED_ID, scan.id)
     assert (await vault.manifest(CURATED_ID))["count"] == 6
+
+
+async def test_markdown_keeps_page_labels_and_index_counts_on_readback(vault):
+    doc = await vault.ingest(CURATED_ID, "Coast.MD", b"Tides\nCurrent\n\nMoon")
+    assert doc.unit_labels == ["Page 1", "Page 2"]
+    assert doc.indexed_chunks == 3
+    assert doc.figure_count == 0
+    assert await vault.documents(CURATED_ID) == [doc]
+    (hit,) = await vault.search(CURATED_ID, "Moon")
+    assert (hit.label, hit.figure_hashes) == ("Page 2", [])
+
+
+@pytest.fixture(scope="module")
+def lessons(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("lessons")
+    generate(folder)
+    return folder
+
+
+@pytest.mark.parametrize("extension,unit", [("pdf", "Page"), ("docx", "Page"), ("pptx", "Slide")])
+async def test_figures_belong_to_their_cited_unit_and_follow_exclusion(
+    vault, lessons, extension, unit
+):
+    path = lessons / f"lesson.{extension}"
+    doc = await vault.ingest(CURATED_ID, path.name, path.read_bytes())
+    assert doc.unit_labels == [f"{unit} 1", f"{unit} 2"]
+    assert doc.figure_count == 1
+    assert doc.indexed_chunks == 2
+    assert await vault.documents(CURATED_ID) == [doc]
+    (tides,) = await vault.search(CURATED_ID, "tides")
+    assert (tides.label, tides.page_text) == (f"{unit} 1", "Diagram of tides")
+    (digest,) = tides.figure_hashes
+    data_url = await vault.figure(CURATED_ID, doc.id, 1, digest)
+    assert data_url.startswith("data:image/png;base64,")
+    pixels = base64.b64decode(data_url.split(",")[1])
+    assert digest == hashlib.sha256(pixels).hexdigest()
+    if extension != "pdf":
+        assert pixels == (lessons / "tides.png").read_bytes()
+    with pytest.raises(LookupError):
+        await vault.figure(CURATED_ID, doc.id, 2, digest)
+    with pytest.raises(LookupError):
+        await vault.figure(uuid4(), doc.id, 1, digest)
+    await vault.revise(CURATED_ID, doc.id, None, None, [1])
+    with pytest.raises(LookupError):
+        await vault.figure(CURATED_ID, doc.id, 1, digest)
+    assert await vault.search(CURATED_ID, "tides") == []
+    (other,) = await vault.search(CURATED_ID, "Moon")
+    assert (other.label, other.figure_hashes) == (f"{unit} 2", [])
+    await vault.revise(CURATED_ID, doc.id, None, None, [])
+    assert await vault.figure(CURATED_ID, doc.id, 1, digest) == data_url
+    await vault.delete_document(CURATED_ID, doc.id)
+    with pytest.raises(LookupError):
+        await vault.figure(CURATED_ID, doc.id, 1, digest)
+
+
+@pytest.mark.parametrize(
+    "extension,labels,first",
+    [
+        ("xlsx", ["Sheet Coast", "Sheet Sea"], "Diagram of tides\t10"),
+        ("epub", ["Chapter 1", "Chapter 2"], "Diagram of tides"),
+    ],
+)
+async def test_ordered_sheets_and_spine_chapters_are_citable_units(
+    vault, lessons, extension, labels, first
+):
+    path = lessons / f"lesson.{extension}"
+    doc = await vault.ingest(CURATED_ID, path.name, path.read_bytes())
+    assert doc.unit_labels == labels
+    assert (await vault.page(CURATED_ID, doc.id, 1)).page_text == first
+    (hit,) = await vault.search(CURATED_ID, "Moon")
+    assert (hit.page, hit.label) == (2, labels[1])
+    await vault.revise(CURATED_ID, doc.id, None, None, [2])
+    assert await vault.search(CURATED_ID, "Moon") == []
+    async with vault.engine.connect() as db:
+        (active,) = await vault.readings(CURATED_ID, [doc.chapter], db)
+        assert active[1].label == labels[0]
+
+
+@pytest.mark.parametrize("name", ["lesson.mm", "lesson.opml", "lesson.xmind", "classic.xmind"])
+async def test_map_nodes_preserve_preorder_topic_paths_and_exact_citations(vault, lessons, name):
+    doc = await vault.ingest(CURATED_ID, name, (lessons / name).read_bytes())
+    assert doc.unit_labels == ["Node 1", "Node 2", "Node 3", "Node 4"]
+    assert doc.topics == ["Ocean", "Ocean / Tides", "Ocean / Tides / Moon", "Ocean / Waves"]
+    (moon,) = await vault.search(CURATED_ID, "Moon")
+    assert (moon.label, moon.page_text) == ("Node 3", "Ocean / Tides / Moon")
+    await vault.revise(CURATED_ID, doc.id, None, None, [3])
+    assert await vault.search(CURATED_ID, "Moon") == []
+    with pytest.raises(LookupError):
+        await vault.page(CURATED_ID, doc.id, 3)
+
+
+async def test_standalone_scan_image_retains_pixels_until_confirmed_text_is_added(vault, lessons):
+    pixels = (lessons / "tides.png").read_bytes()
+    digest = hashlib.sha256(pixels).hexdigest()
+    doc = await vault.ingest(CURATED_ID, "coast.png", pixels)
+    assert doc.scan_pages == [1] and doc.indexed_chunks == 0
+    assert doc.figure_hashes == [[digest]]
+    assert await vault.search(CURATED_ID, "Moon") == []
+    await vault.supplement(CURATED_ID, doc.id, 1, "Moon")
+    (hit,) = await vault.search(CURATED_ID, "Moon")
+    assert hit.figure_hashes == [digest]
+    with pytest.raises(InvalidMaterial):
+        await vault.ingest(CURATED_ID, "broken.png", b"broken")
+    assert (await vault.documents(CURATED_ID))[0].indexed_chunks == 1
+
+
+async def test_unreadable_map_structure_never_creates_partial_nodes(vault, tmp_path):
+    path = tmp_path / "broken.xmind"
+    with ZipFile(path, "w") as archive:
+        bad = {"rootTopic": {"title": "Ocean", "children": {"attached": ""}}}
+        archive.writestr("content.json", json.dumps([bad]))
+    with pytest.raises(InvalidMaterial):
+        await vault.ingest(CURATED_ID, path.name, path.read_bytes())
+    for raw in (
+        b'<invalid><node TEXT="Ocean"/></invalid>',
+        b'<?xml version="1.0" encoding="no-such-format"?><map/>',
+        b'<!DOCTYPE map [<!ENTITY missing "Ocean">]><map><node TEXT="&missing;"/></map>',
+    ):
+        with pytest.raises(InvalidMaterial):
+            await vault.ingest(CURATED_ID, "map.mm", raw)
+    assert await vault.documents(CURATED_ID) == []

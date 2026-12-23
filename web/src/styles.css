@@ -255,7 +255,7 @@
   .om-scope-editor textarea,
   .om-new-space-form input,
   .om-connection input:not([type="checkbox"]),
-  .materials input:not([type="checkbox"]),
+  .materials input:not([type="checkbox"], [hidden]),
   .materials select,
   .materials textarea,
   .tutor input {
@@ -1629,11 +1629,8 @@
     border-radius: 6px;
   }
 
-  .materials input[type="file"]::file-selector-button {
-    margin-right: 8px;
-    color: var(--ink-primary);
-    font-weight: 600;
-    cursor: pointer;
+  .materials progress {
+    accent-color: var(--accent);
   }
 
   .materials fieldset {
@@ -1656,7 +1653,7 @@
     color: var(--ink-primary);
   }
 
-  .materials input:not([type="checkbox"]),
+  .materials input:not([type="checkbox"], [hidden]),
   .materials select,
   .materials textarea {
     display: block;

@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { AccessDenied, request, type Action, type Space, type Workbench } from './api'
+import { AccessDenied, request, type Action, type Citation, type Space, type Workbench } from './api'
 import { Connection } from './Connection'
 import { Conventions } from './Conventions'
 import {
@@ -30,7 +30,7 @@ import {
   webOrigin,
 } from './storage'
 import { Materials, QuestionEntry, Remove } from './Materials'
-import { CitedPage, Reading } from './Reading'
+import { CitedPage, Figures, locator, Reading, SourceReview } from './Reading'
 import { Quiz } from './Quiz'
 import { masteryBadgeClass, masteryLabel, PersonalHistory, ResultsLedger, ResultsReview } from './Results'
 import { Practice } from './Practice'
@@ -259,9 +259,11 @@ function Chapter({
     practice_one_by_one: t('逐题练', 'Practice'),
   }
   const [sourceRefresh, setSourceRefresh] = useState<'pending' | 'history' | 'materials'>()
+  const [review, setReview] = useState<{ path: string; quiz: boolean }>()
   async function refreshWorkspace(change: 'history' | 'materials', document?: string, excluded?: number[]) {
     // A failed refetch keeps React Query's previous data, including withdrawn passages.
     setSourceRefresh('pending')
+    setReview(undefined)
     try {
       await localReview(space.id, null).catch(() => {})
       const quiz = space.paused_quiz
@@ -302,7 +304,7 @@ function Chapter({
   const showPracticeQueue = !readingMaterials && (stageKey === 'practice' || stageKey === 'sprint')
   const result = stageKey === 'result' ? space.result : null
   const showSources = stageKey !== 'sprint' && stageKey !== 'draft'
-  const showReading = showSources && !result && !space.practice
+  const showReading = showSources && !result && !space.practice && !review
 
   const [leftCollapsed, setLeftCollapsed] = useState(false)
   const [rightCollapsed, setRightCollapsed] = useState(false)
@@ -372,6 +374,7 @@ function Chapter({
     mutationKey: ['study', space.id],
     networkMode: 'always',
     onMutate: async (action: Action) => {
+      setReview(undefined)
       if ('selection' in action) {
         await practiceSelection(space.id, action.practice_token, action.selection).catch(() => {
           throw new Error(t('本机存储不可用。请保留页面并重试。', 'Local storage unavailable. Keep the page open and retry.'))
@@ -434,7 +437,12 @@ function Chapter({
           ? { label: t('本地服务', 'Local server'), tone: 'om-badge om-badge-ok' }
           : { label: t('远端服务', 'Remote server'), tone: 'om-badge om-badge-ok' }
 
-  const citation = showReading || (space.material_space && space.sprint && !space.practice) ? card?.citation : null
+  const source = useQuery({
+    queryKey: ['unit', review?.path], queryFn: () => request<Citation>(review!.path),
+    enabled: !!review && showSources && !space.quiz_pending, gcTime: 0,
+  })
+  const citation = review && !review.quiz && showSources && !source.error ? source.data :
+    showReading || (space.material_space && space.sprint && !space.practice) ? card?.citation : null
   const diagram = showReading && card?.diagram_type === 'circular_queue' ? space.diagram : null
   const deferred = space.sprint && (
     <>
@@ -500,12 +508,13 @@ function Chapter({
               <div className="om-panel-card">
                 <div className="om-section-header">
                   <span className="om-section-title">{t('原文引用证据', 'Source citation')}</span>
-                  <span className="om-badge om-badge-accent">{t(`第 ${citation.page} 页`, `Page ${citation.page}`)}</span>
+                  <span className="om-badge om-badge-accent">{locator(t, citation)}</span>
                 </div>
                 <p className="om-muted-note">{citation.document}</p>
                 <blockquote className="om-cite-quote">
                   <CitedPage citation={citation} />
                 </blockquote>
+                <Figures citation={citation} />
               </div>
             )}
             {rightTab === 'evidence' && diagram && (
@@ -610,7 +619,7 @@ function Chapter({
           <section className="om-panel-card" aria-label={t('学习记录', 'Study history')}>
             <h2>{t('学习记录', 'Study history')}</h2>
             <strong>
-              {card.citation.document} · {t(`第 ${card.citation.page} 页`, `Page ${card.citation.page}`)}
+              {card.citation.document} · {locator(t, card.citation)}
             </strong>
             <p className="om-muted-note">
               {t('阅读位置 ·', 'Reading position ·')} {t(`第 ${position + 1} / ${cards.length} 张`, `Card ${position + 1} of ${cards.length}`)}
@@ -684,7 +693,9 @@ function Chapter({
             }}
           />
         )}
-        {sourceRefresh && !space.practice ? null : result ? (
+        {sourceRefresh && !space.practice ? null : review && showSources ? (
+          <SourceReview key={review.path + review.quiz} source={source} quiz={review.quiz} close={() => setReview(undefined)} />
+        ) : result ? (
           <ResultsReview space={space} result={result} pending={isPending} study={mutate} />
         ) : space.practice || showPracticeQueue ? (
           space.practice ? (
@@ -738,6 +749,7 @@ function Chapter({
                   </div>
                 </div>
                 <WidgetText text={card.body} space={space} onPrompt={showTutor ? text => prefill.current!(text) : undefined} />
+                {card.citation && !space.quiz_pending && <Figures citation={card.citation} />}
                 {card.comparison ? (
                   <table className="comparison">
                     <caption>{card.formula}</caption>
@@ -850,6 +862,7 @@ function Chapter({
 
   return (
     <Privacy value={{
+      space: space.id,
       preview: previewHost, previewToken, setPreviewToken,
       sync: syncHost, offline, staleSources: !!sourceRefresh, jumpToCenter,
     }}>
@@ -1122,7 +1135,14 @@ function Chapter({
         <aside id="om-pane-left" className="om-pane-left" aria-label={t('资料与目录', 'Sources')}>
           {showSources ? (
             <section className="om-pane-section">
-              <Materials workbench={space} refresh={(doc, pages) => refreshWorkspace('materials', doc, pages)} />
+              <Materials workbench={space} open={(doc, page, quiz) => {
+                const index = cards.findIndex(card => card.citation?.document_id === doc && card.citation.page === page)
+                setMobilePane('center')
+                if (index < 0 || (quiz && (space.reading_only || server))) {
+                  setReview({ path: `/${space.id}/documents/${doc}/pages/${page}`, quiz })
+                } else if (quiz) mutate({ quiz_document: doc })
+                else mutate({ position: index })
+              }} refresh={(doc, pages) => refreshWorkspace('materials', doc, pages)} />
             </section>
           ) : (
             <section className="om-pane-section">

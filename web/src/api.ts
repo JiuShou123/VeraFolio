@@ -2,7 +2,24 @@ import { server, tokenForServer } from './storage'
 
 
 export type Space = { id: string; subject: string; chapter: string }
+export type SourceDocument = {
+  id: string
+  name: string
+  page_count: number
+  chapter: string
+  topics: string[]
+  excluded_pages: number[]
+  scan_pages: number[]
+  unit_labels: string[]
+  figure_hashes: string[][]
+  figure_count: number
+  indexed_chunks: number
+}
+export const stages = ['reading', 'parsing', 'extracting', 'chunking', 'indexing'] as const
+export type IngestionStage = typeof stages[number]
 export type Citation = {
+  label?: string
+  figure_hashes?: string[]
   document_id?: string
   document: string
   page: number
@@ -109,6 +126,7 @@ export type Action =
   | { position: number }
   | { confirm_walkthrough: true }
   | { study_mode: Workbench['study_mode'] }
+  | { quiz_document: string }
   | { restart_batch: string }
   | { practice: string; round_token: string }
   | { practice_token: string; hint: number }
@@ -173,6 +191,13 @@ export class EmbeddingApproval extends Error {
   }
 }
 
+function validPreview(preview: EmbeddingApproval['preview'], path: string) {
+  return typeof preview?.space_id === 'string' && path.startsWith('/spaces/' + preview.space_id + '/') &&
+    typeof preview.provider === 'string' && preview.provider.trim() !== '' &&
+    typeof preview.model === 'string' && preview.model.trim() !== '' &&
+    Array.isArray(preview.passages) && preview.passages.every(line => typeof line === 'string')
+}
+
 async function send(path: string, init: RequestInit, address = server, token = tokenForServer()) {
   const headers = new Headers(init.headers)
   if (token) headers.set('Authorization', 'Bearer ' + token)
@@ -186,9 +211,7 @@ async function send(path: string, init: RequestInit, address = server, token = t
   if (!response.ok) {
     if (response.status >= 500 && path.endsWith('/draft')) throw new Error('服务暂时不可用，请稍后重试。')
     const { detail, preview } = (await response.json().catch(() => null)) ?? {}
-    if (response.status === 403 && preview && path.startsWith('/spaces/' + preview.space_id + '/') &&
-      typeof preview.provider === 'string' && typeof preview.model === 'string' &&
-      Array.isArray(preview.passages) && preview.passages.every((line: unknown) => typeof line === 'string'))
+    if (response.status === 403 && validPreview(preview, path))
       throw new EmbeddingApproval(preview)
     if (typeof detail === 'string') throw new Error(detail)
     throw new Error(response.status === 422 ? '请检查填写内容。' : '无法打开学习空间，请检查连接后重试。')
@@ -238,6 +261,27 @@ async function* events(response: Response) {
   } finally {
     reader.releaseLock()
   }
+}
+
+export async function importDocument(
+  space: string, file: File, stage: (name: IngestionStage) => Promise<void>,
+  embedding_consent?: EmbeddingApproval['preview'],
+): Promise<SourceDocument> {
+  const path = '/' + space + '/documents/stream'
+  if (!server) return request(path, 'POST', { file, stage, embedding_consent })
+  const form = new FormData()
+  form.append('file', file)
+  if (embedding_consent) form.append('embedding_consent', JSON.stringify(embedding_consent))
+  const response = await spaces(path, 'POST', form)
+  for await (const { event, data } of events(response)) {
+    if (event === 'stage' && stages.includes(data)) await stage(data)
+    else if (event === 'ready' && data?.id) return data
+    else if (event === 'approval' && validPreview(data, '/spaces' + path))
+      throw new EmbeddingApproval(data)
+    else if (event === 'failed' && typeof data === 'string') throw new Error(data)
+    else break
+  }
+  throw new Error('导入连接中断，请检查资料列表。')
 }
 
 export async function readStep(path: string, signal: AbortSignal) {

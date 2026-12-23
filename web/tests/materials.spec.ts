@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { expect, test as base, type Route } from '@playwright/test'
 import { openPane, openRightTab } from './nav'
+import { lessons } from './formats'
 
 const test = base.extend<{ space: string }>({
   space: async ({ request }, use) => {
@@ -246,16 +247,20 @@ with pymupdf.open() as pdf:
   await page.goto('/?space=' + space)
   await openPane(page, '资料与目录')
   const materials = page.getByRole('region', { name: '学习资料' })
-  await materials.getByRole('button', { name: '上传 PDF' }).click({ timeout: 3000 })
-  const upload = materials.getByLabel('选择 PDF 文件')
-  await upload.setInputFiles({ name: '讲义.pdf', mimeType: 'application/pdf', buffer })
   const preview = { space_id: space, provider: 'https://embeddings.test/', model: 'test', passages: ['Queues'] }
-  await page.route('**/documents/pdf', route => route.fulfill({ status: 403, json: { preview } }), { times: 1 })
-  await materials.getByRole('button', { name: '导入 PDF' }).click()
+  await page.route('**/documents/stream', route => route.fulfill({
+    contentType: 'text/event-stream', body: 'event: approval\ndata: ' + JSON.stringify(preview) + '\n\n',
+  }), { times: 1 })
+  const chooser = page.waitForEvent('filechooser')
+  await materials.getByRole('button', { name: '选择文件' }).click({ timeout: 3000 })
+  await (await chooser).setFiles({ name: '讲义.pdf', mimeType: 'application/pdf', buffer })
   await expect(materials.getByRole('blockquote')).toHaveText('Queues')
-  const accepted = page.waitForResponse('**/documents/pdf')
+  const accepted = page.waitForResponse('**/documents/stream')
   await materials.getByRole('button', { name: '仅授权本次请求' }).click()
-  expect((await accepted).status()).toBe(201)
+  const response = await accepted
+  expect(response.status()).toBe(200)
+  expect(response.headers()['content-type']).toContain('text/event-stream')
+  expect(await response.text()).toContain('event: ready')
   await expect(materials).toContainText('讲义.pdf')
   await expect(materials).toContainText('共 2 页')
   await expect(materials).toContainText('第 2 页未解析')
@@ -270,6 +275,44 @@ with pymupdf.open() as pdf:
   await expect(materials).toContainText('全部已解析')
   await expect(input).toHaveCount(0)
   await expect(materials.getByRole('alert')).toHaveCount(0)
+})
+
+test('a new Hub source supports reading and a practice check before a question bank exists', async ({ page, space }) => {
+  await page.goto('/?space=' + space)
+  await openPane(page, '资料与目录')
+  const materials = page.getByRole('region', { name: '学习资料' })
+  await materials.locator('input[data-import]').setInputFiles(lessons()[1])
+  await expect(materials.locator('[data-document]')).toContainText('1 幅插图')
+  await materials.getByText('进入精读').click()
+  const article = page.getByRole('article', { name: '学习区' })
+  await expect(article).toContainText('Diagram of tides')
+  await expect(article.getByRole('img', { name: /Slide 1/ })).toBeVisible()
+  await openRightTab(page, '证据与图示')
+  const pane = page.getByRole('tabpanel', { name: '证据与图示' })
+  await expect(pane.getByRole('img', { name: /Slide 1/ })).toBeVisible()
+  await openPane(page, '资料与目录')
+  await materials.getByText('直接测验').click()
+  await expect(article).toContainText('仅供练习')
+  await expect(article).not.toContainText('Diagram of tides')
+  await expect(pane.getByRole('img')).toHaveCount(0)
+  await article.getByLabel('补全原文').fill('incorrect')
+  await article.getByText('核对答案').click()
+  await expect(article).toContainText('Diagram of tides')
+})
+
+test('an incomplete embedding preview cannot authorize an import', async ({ page, space }) => {
+  await page.goto('/?space=' + space)
+  await openPane(page, '资料与目录')
+  const materials = page.getByRole('region', { name: '学习资料' })
+  await page.route('**/documents/stream', route => route.fulfill({
+    contentType: 'text/event-stream',
+    body: 'event: approval\ndata: ' + JSON.stringify({ space_id: space, passages: ['Ocean'] }) + '\n\n',
+  }))
+  await materials.locator('input[data-import]').setInputFiles({
+    name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('Ocean'),
+  })
+  await expect(materials.getByRole('alert')).toContainText('失败')
+  await expect(materials.getByText('仅授权本次请求')).toHaveCount(0)
 })
 
 test('follow up inline and withdraw the citation as soon as its page is excluded', async ({

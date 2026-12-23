@@ -1,17 +1,16 @@
 import { useLanguage } from './language'
+import { Figures, locator } from './Reading'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, Files, Search, Text, Upload } from 'lucide-react'
-import { useState } from 'react'
-import { EmbeddingApproval, request, type Citation, type Workbench } from './api'
+import { useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { EmbeddingApproval, importDocument, request, stages, type IngestionStage, type Citation, type Workbench, type SourceDocument } from './api'
 
-type SourceDocument = {
-  id: string
-  name: string
-  page_count: number
-  chapter: string
-  topics: string[]
-  excluded_pages: number[]
-  scan_pages: number[]
+type Transfer = {
+  file: File
+  stage: IngestionStage | 'waiting' | 'failed'
+  attempt: number
+  reason?: string
 }
 
 export function Remove({
@@ -125,7 +124,7 @@ export function QuestionEntry({ space, citation, topics }: {
           event.preventDefault()
           submit.mutate(event.currentTarget)
         }}>
-          <p>{citation.document} · {t(`第 ${citation.page} 页`, `Page ${citation.page}`)}</p>
+          <p>{citation.document} · {locator(t, citation)}</p>
           <fieldset disabled={submit.isPending} onChange={() => {
             setConfirmed(false)
             submit.reset()
@@ -164,7 +163,8 @@ export function QuestionEntry({ space, citation, topics }: {
   )
 }
 
-export function Materials({ workbench, refresh }: {
+export function Materials({ workbench, refresh, open }: {
+  open: (doc: string, page: number, quiz: boolean) => void
   workbench: Workbench
   refresh: (document?: string, excluded?: number[]) => Promise<void>
 }) {
@@ -172,7 +172,14 @@ export function Materials({ workbench, refresh }: {
   const { id: space, quiz_pending: quizPending } = workbench
   const path = '/' + space + '/documents'
   const documents = useDocuments(space)
-  const [importing, setImporting] = useState<'pdf' | 'text' | null>(null)
+  const [pasting, setPasting] = useState(false)
+  const picker = useRef<HTMLInputElement>(null)
+  const [queue, setQueue] = useState<Transfer[]>([])
+  const [selected, setSelected] = useState<Record<string, number>>({})
+  const labels = {
+    waiting: t('等待导入', 'Queued'), reading: t('读取', 'Reading'), parsing: t('解析', 'Parsing'),
+    extracting: t('提取插图', 'Extracting figures'), chunking: t('切块', 'Chunking'), indexing: t('向量化', 'Indexing'),
+  }
   const [editing, setEditing] = useState('')
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<'added' | 'saved' | 'removed'>()
@@ -181,11 +188,63 @@ export function Materials({ workbench, refresh }: {
   const [approval, setApproval] = useState<{
     preview: EmbeddingApproval['preview']
     confirm: () => void
+    cancel?: () => void
   }>()
   const [result, setResult] = useState<{
     sources: SourceDocument[] | undefined
     hits: (Citation & { document_id: string })[]
   }>()
+
+  function discard(file: File) {
+    setQueue(items => items.filter(item => item.file !== file))
+  }
+
+  async function upload(files: File[], embedding_consent?: EmbeddingApproval['preview']) {
+    setSaving(true)
+    setMessage(undefined)
+    setFailure('')
+    setResult(undefined)
+    for (const [index, file] of files.entries()) {
+      const attempt = (queue.find(item => item.file === file)?.attempt ?? 0) + 1
+      function update(stage: Transfer['stage'], reason?: string) {
+        setQueue(items => items.map(item => item.file === file ? { file, stage, attempt, reason } : item))
+      }
+      async function progress(stage: IngestionStage) {
+        flushSync(() => update(stage))
+        await new Promise(resolve => setTimeout(resolve, 0))
+      }
+      await progress('reading')
+      let doc: SourceDocument
+      try {
+        doc = await importDocument(space, file, progress, index === 0 ? embedding_consent : undefined)
+      } catch (error) {
+        if (error instanceof EmbeddingApproval) {
+          update('waiting')
+          setApproval({ preview: error.preview, confirm: () => upload(files.slice(index), error.preview),
+            cancel: () => {
+              update('failed', t('已取消外发。', 'Sending cancelled.'))
+              if (index + 1 < files.length) void upload(files.slice(index + 1))
+            } })
+          setSaving(false)
+          return
+        }
+        if (!(error instanceof Error)) throw error
+        update('failed', error.message)
+        continue
+      }
+      await refresh()
+      if (doc.scan_pages.length) setEditing(doc.id)
+      discard(file)
+    }
+    setSaving(false)
+  }
+
+  function enqueue(files: FileList) {
+    if (saving || searching || approval || !files.length) return
+    const batch = Array.from(files)
+    setQueue(items => [...items, ...batch.map(file => ({ file, stage: 'waiting' as const, attempt: 0 }))])
+    void upload(batch)
+  }
 
   async function search(query: string, embedding_consent?: EmbeddingApproval['preview']) {
     setSearching(true)
@@ -215,7 +274,7 @@ export function Materials({ workbench, refresh }: {
       const added = await request<SourceDocument | undefined>(path + suffix, method, body)
       if (added) {
         setEditing(added.id)
-        setImporting(null)
+        setPasting(false)
       }
       if ('excluded_pages' in body && Array.isArray(body.excluded_pages))
         await refresh(suffix.slice(1), body.excluded_pages)
@@ -227,8 +286,7 @@ export function Materials({ workbench, refresh }: {
         return setApproval({
           preview,
           confirm: () => {
-            if (body instanceof FormData) body.set('embedding_consent', JSON.stringify(preview))
-            else body = { ...body, embedding_consent: preview }
+            body = { ...body, embedding_consent: preview }
             void save(suffix, method, body)
           },
         })
@@ -256,37 +314,46 @@ export function Materials({ workbench, refresh }: {
       <p>{t('默认仅在本地检索。使用外部向量服务前，请逐次确认待发送的内容。', 'Search stays local by default. Review each request before sending text to an external embedding provider.')}</p>
       {documents.error && <p role="alert">{t('无法读取资料，请刷新重试。', 'Unable to read sources. Refresh to retry.')}</p>}
       <fieldset disabled={saving || searching || !!approval}>
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            aria-expanded={importing === 'pdf'}
-            onClick={() => setImporting(importing === 'pdf' ? null : 'pdf')}
-          >
+        <div onDragOver={event => event.preventDefault()} onDrop={event => {
+          event.preventDefault()
+          enqueue(event.dataTransfer.files)
+        }} className="grid grid-cols-2 gap-1.5">
+          <input hidden data-import ref={picker} type="file" multiple
+            accept=".pdf,.docx,.pptx,.xlsx,.md,.epub,.xmind,.mm,.opml,.png,.jpg,.jpeg,.webp"
+            onChange={event => {
+              enqueue(event.currentTarget.files!)
+              event.currentTarget.value = ''
+            }} />
+          <button onClick={() => picker.current!.click()}>
             <Upload aria-hidden />
-            {t('上传 PDF', 'Upload PDF')}
+            {t('选择文件', 'Choose files')}
           </button>
-          <button
-            aria-expanded={importing === 'text'}
-            onClick={() => setImporting(importing === 'text' ? null : 'text')}
-          >
+          <button aria-expanded={pasting} onClick={() => setPasting(!pasting)}>
             <Text aria-hidden />
             {t('粘贴文字', 'Paste text')}
           </button>
+          <p className="col-span-2 rounded-lg border border-dashed p-2">
+            {t('或拖放到这里', 'Or drop files here')} · PDF, DOCX, PPTX, XLSX, MD, EPUB, XMind, MM, OPML, PNG, JPG, WebP
+          </p>
         </div>
-        {importing === 'pdf' && (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault()
-              save('/pdf', 'POST', new FormData(event.currentTarget))
-            }}
-          >
-            <label>
-              {t('选择 PDF 文件', 'Choose PDF')}
-              <input name="file" type="file" accept=".pdf,application/pdf" required />
-            </label>
-            <button className="primary">{t('导入 PDF', 'Import PDF')}</button>
-          </form>
-        )}
-        {importing === 'text' && (
+        {queue.map(({ file, stage, attempt, reason }) => (
+          <div className="source" key={file.name + file.lastModified + file.size} data-stage={stage}>
+            <strong>{file.name}</strong>
+            {stage === 'failed' ? <>
+              <p role="alert">{t(`第 ${attempt} 次导入失败`, `Import failed (attempt ${attempt})`)} · {reason}</p>
+              <p>{t('可重试此文件，或移除后选择修复的副本。', 'Retry this file, or remove it and choose a repaired copy.')}</p>
+              <div className="flex gap-2">
+                <button onClick={() => upload([file])}>{t('重试', 'Retry')}</button>
+                <button onClick={() => discard(file)}>{t('移除', 'Remove')}</button>
+              </div>
+            </> : <>
+              <span role="status">{labels[stage]}</span>
+              <progress className="w-full" max={stages.length + 1} value={stage === 'waiting' ? 0 : stages.indexOf(stage) + 1}
+                aria-label={file.name + ' · ' + labels[stage]} />
+            </>}
+          </div>
+        ))}
+        {pasting && (
           <form
             onSubmit={(event) => {
               event.preventDefault()
@@ -305,25 +372,43 @@ export function Materials({ workbench, refresh }: {
           </form>
         )}
         {!documents.error &&
-          documents.data?.map((doc) => (
-            <div className="source" key={doc.id}>
+          documents.data?.map((doc) => {
+            const available = doc.unit_labels.map((_, i) => i + 1).filter(n => !doc.excluded_pages.includes(n) && !doc.scan_pages.includes(n))
+            const page = available.includes(selected[doc.id]) ? selected[doc.id] : available[0]
+            const paginated = doc.unit_labels[0] === 'Page 1'
+            const label = (n: number) => doc.unit_labels[n - 1]
+            return <div className="source" key={doc.id} data-document={doc.id} data-stage="ready">
               <button
                 className="source-title"
                 aria-expanded={editing === doc.id}
                 onClick={() => setEditing(editing === doc.id ? '' : doc.id)}
               >
                 <strong>{doc.name}</strong>
-                <span>{t(`共 ${doc.page_count} 页`, `Pages · ${doc.page_count}`)}</span>
+                {paginated && <span>{t(`共 ${doc.page_count} 页`, `Pages · ${doc.page_count}`)}</span>}
                 <ChevronDown aria-hidden />
               </button>
+              <p>{t(`就绪 · ${doc.page_count} 个单元 · ${doc.figure_count} 幅插图 · ${doc.indexed_chunks} 个索引块`,
+                `Ready · ${doc.page_count} units · ${doc.figure_count} figures · ${doc.indexed_chunks} indexed chunks`)}</p>
+              {editing === doc.id && <label>{t('阅读起点', 'Start at')}
+                <select value={page} disabled={!page || quizPending}
+                  onChange={event => setSelected({ ...selected, [doc.id]: Number(event.target.value) })}>
+                  {doc.unit_labels.map((label, i) => <option key={i} value={i + 1} disabled={!available.includes(i + 1)}>{label}</option>)}
+                </select>
+              </label>}
+              {page && !quizPending && <div className="grid grid-cols-2 gap-1">
+                <button onClick={() => open(doc.id, page, false)}>{t('进入精读', 'Read')}</button>
+                <button onClick={() => open(doc.id, page, true)}>{t('直接测验', 'Start quiz')}</button>
+              </div>}
               {doc.scan_pages.length ? (
                 <p className="scan">{t(`第 ${doc.scan_pages.join('、')} 页未解析，请展开资料补录扫描页文字。`, `Expand this source to enter text for scanned pages ${doc.scan_pages.join(', ')}.`)}</p>
               ) : (
                 <span className="om-badge om-badge-ok self-start">{t('全部已解析', 'Fully parsed')}</span>
               )}
-              {doc.excluded_pages.length > 0 && <p>{t(`已排除第 ${doc.excluded_pages.join('、')} 页`, `Excluded pages · ${doc.excluded_pages.join(', ')}`)}</p>}
-              {editing === doc.id &&
-                doc.scan_pages.map((page) => (
+              {doc.excluded_pages.length > 0 && <p>{paginated
+                ? t(`已排除第 ${doc.excluded_pages.join('、')} 页`, `Excluded pages · ${doc.excluded_pages.join(', ')}`)
+                : t('已排除 ', 'Excluded ') + doc.excluded_pages.map(label).join(', ')}</p>}
+              {editing === doc.id && !quizPending &&
+                doc.scan_pages.filter(n => !doc.excluded_pages.includes(n)).map((page) => (
                   <form
                     key={page}
                     onSubmit={(event) => {
@@ -336,7 +421,10 @@ export function Materials({ workbench, refresh }: {
                     }}
                   >
                     <label>
-                      {t(`补录第 ${page} 页`, `Enter text for page ${page}`)}<textarea name="text" required rows={3} />
+                      <Figures citation={{ document: doc.name, document_id: doc.id, page, label: label(page),
+                        figure_hashes: doc.figure_hashes[page - 1] }} />
+                      {paginated ? t(`补录第 ${page} 页`, `Enter text for page ${page}`) : t('补录 ', 'Enter text for ') + label(page)}
+                      <textarea name="text" required rows={3} />
                     </label>
                     <button>{t('保存补录', 'Save text')}</button>
                   </form>
@@ -381,7 +469,7 @@ export function Materials({ workbench, refresh }: {
                             value={number}
                             defaultChecked={doc.excluded_pages.includes(number)}
                           />
-                          {t(`排除第 ${number} 页`, `Exclude page ${number}`)}
+                          {paginated ? t(`排除第 ${number} 页`, `Exclude page ${number}`) : t('排除 ', 'Exclude ') + label(number)}
                         </label>
                       ))}
                     </div>
@@ -403,7 +491,7 @@ export function Materials({ workbench, refresh }: {
                 />
               )}
             </div>
-          ))}
+          })}
         {!quizPending && !documents.error && !!documents.data?.length && (
           <form
             className="follow-up"
@@ -437,7 +525,7 @@ export function Materials({ workbench, refresh }: {
             <blockquote key={i} className="whitespace-pre-wrap">{line}</blockquote>
           ))}
           <p>{t('本次授权仅用于计算向量，不包含向对话模型发送资料的权限。', 'Consent covers this embedding request only. It does not authorize sending sources to a chat model.')}</p>
-          <button onClick={() => setApproval(undefined)}>{t('取消外发', 'Cancel')}</button>
+          <button onClick={() => { approval.cancel?.(); setApproval(undefined) }}>{t('取消外发', 'Cancel')}</button>
           <button className="primary" onClick={() => {
             setApproval(undefined)
             approval.confirm()
@@ -456,7 +544,7 @@ export function Materials({ workbench, refresh }: {
           result.hits.map((hit) => (
             <section key={hit.document_id + hit.page} className="detail" aria-label={t('资料原文证据', 'Source citation')}>
               <h3>
-                {hit.document} · {t(`第 ${hit.page} 页`, `Page ${hit.page}`)}
+                {hit.document} · {locator(t, hit)}
               </h3>
               {/\bmod\b|[=＋+−×÷∑∫]/i.test(hit.passage) ? (
                 <mark className="passage-formula" tabIndex={0}>
@@ -465,6 +553,7 @@ export function Materials({ workbench, refresh }: {
               ) : (
                 <mark>{hit.passage}</mark>
               )}
+              <Figures citation={hit} />
               <details>
                 <summary>{t('查看整页', 'View full page')}</summary>
                 <p className="whitespace-pre-wrap">{hit.page_text}</p>

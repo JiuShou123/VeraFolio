@@ -4,7 +4,7 @@ import { useContext, useEffect, useImperativeHandle, useRef, useState, type Ref 
 import { createPortal } from 'react-dom'
 import { request, tutorStream, type TutorPreview, type Workbench } from './api'
 import { Widget } from './Widget'
-import { Reading } from './Reading'
+import { Figures, locator, Reading } from './Reading'
 import { useDocuments } from './Materials'
 import { Privacy } from './Privacy'
 
@@ -145,7 +145,7 @@ function TutorSession({ space, prefill, doubt, topic, draft, setDraft }: TutorPr
       </details>
       {data.passages.map((source, index) => (
         <div key={index}>
-          <h3>{source.document} · {t(`第 ${source.page} 页`, `Page ${source.page}`)}</h3>
+          <h3>{source.document} · {locator(t, source)}</h3>
           <blockquote className="whitespace-pre-wrap">{source.passage}</blockquote>
         </div>
       ))}
@@ -274,7 +274,8 @@ function TutorSession({ space, prefill, doubt, topic, draft, setDraft }: TutorPr
               <WidgetText text={answer} space={space} onPrompt={doubt ? undefined : ask} />
               {generate.data?.citations.map((source, index) => (
                 <div key={index}>
-                  <h3>{source.document} · {t(`第 ${source.page} 页`, `Page ${source.page}`)}</h3>
+                  <h3>{source.document} · {locator(t, source)}</h3>
+                  <Figures citation={source} />
                   <Reading citation={source} />
                 </div>
               ))}
