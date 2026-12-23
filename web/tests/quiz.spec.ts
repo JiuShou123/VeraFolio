@@ -383,7 +383,7 @@ test('compact sheet previews positional blanks and blocks malformed or excess en
   await input.fill('A,B?,?,跳,D,')
   const error = preview.getByRole('alert')
   await expect(error).toContainText('第 6 项超出题数')
-  await expect(error).toHaveCSS('color', 'rgb(185, 28, 28)')
+  await expect(error).toHaveCSS('color', test.info().project.use.colorScheme === 'dark' ? 'rgb(248, 113, 113)' : 'rgb(185, 28, 28)')
   await expect(submit).toBeDisabled()
   await input.fill('A,√,?,跳,D')
   await expect(error).toContainText('第 2 项无法识别')

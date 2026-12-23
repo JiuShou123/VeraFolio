@@ -1,0 +1,108 @@
+@layer components {
+  .quiz-sheet {
+    display: grid;
+    gap: 8px;
+    font-size: 13px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+
+  .quiz-sheet textarea {
+    min-width: 0;
+    min-height: 44px;
+    flex: 1;
+    padding: 9px 10px;
+    resize: vertical;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-ctrl);
+    background: var(--bg-surface);
+    font: 16px/1.5 var(--font-mono);
+  }
+
+  .quiz-sheet .unsaved {
+    flex-basis: 100%;
+    color: var(--status-warn-fg);
+    background: var(--status-warn-bg);
+    padding: 8px;
+  }
+
+  .quiz-preview {
+    display: grid;
+    gap: 8px;
+    grid-template-columns: repeat(auto-fit, minmax(54px, 1fr));
+  }
+
+  .quiz-preview a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    min-height: 44px;
+    border-radius: var(--radius-ctrl);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    text-decoration: none;
+  }
+
+  .quiz-preview .blank {
+    background: var(--bg-sidebar);
+    color: var(--ink-muted);
+  }
+
+  .quiz-preview .invalid {
+    background: var(--status-err-bg);
+    color: var(--status-err-fg);
+  }
+
+  .quiz-preview a:hover {
+    background: var(--accent-hover);
+    color: var(--accent);
+  }
+
+  .quiz-body, .quiz-body .om-card-header {
+    padding: 0;
+    border: 0;
+  }
+
+  .quiz-body .question {
+    border: 0;
+    padding: 0;
+    background: transparent;
+  }
+
+  .quiz-body .question legend {
+    font: 600 17px/1.6 var(--font-reading);
+    padding-bottom: 10px;
+  }
+
+  .quiz-body .question > label {
+    min-height: 44px;
+    padding-block: 8px;
+    background: var(--bg-sidebar);
+    border-color: transparent;
+    font: 16px/1.5 var(--font-reading);
+  }
+
+  .quiz-body .question > label:has(:checked) {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+
+  .quiz-body .question > label:hover {
+    border-color: var(--accent);
+  }
+
+  .quiz-body .question + .question {
+    margin-top: 18px;
+  }
+
+  .quiz-body .answer-flags {
+    gap: 8px;
+  }
+
+  .quiz-body .answer-flags button {
+    padding-inline: 6px;
+  }
+}

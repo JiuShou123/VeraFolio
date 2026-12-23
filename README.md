@@ -41,24 +41,36 @@ VeraFolio 在 Web、Windows 和 Android 上都能独立运行。打开内置的�
 <a id="interface-preview"></a>
 ## 界面预览
 
+打开「栈与队列」示例，沿左栏目录切换考点，在正文下方翻页，或在右栏核对讲义原文并逐步演示队列变化。小屏通过「资料与目录」「学习主区」「证据与账本」切换。进入测验后，资料和讲义暂时隐藏，交卷摘要会列出优先回顾的题目。
+
+点击右上角或资料栏底部的头像，进入[个人中心](docs/assets/desktop-profile.png)。填写显示名称后，头像会显示首字。学习目标和语言偏好会自动保存在当前设备上。输入「嵌入模型」并按回车可直接定位到对应设置。在[外观](docs/assets/desktop-appearance.png)中可选择浅色、深色或跟随系统。
+
 <table>
   <thead>
     <tr>
-      <th width="72%" align="center">桌面三栏工作台（1440 × 900 · Web / Windows）</th>
-      <th width="28%" align="center">移动端单栏视图（360 × 800 · Android）</th>
+      <th width="72%" align="center">桌面三栏（1440 × 900）</th>
+      <th width="28%" align="center">手机单栏（360 × 800）</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td align="center" valign="middle">
-        <img src="docs/assets/desktop-workbench.png" alt="VeraFolio Desktop Three-Pane Workbench" />
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="docs/assets/desktop-workbench-dark.png" />
+          <img src="docs/assets/desktop-workbench.png" alt="桌面工作台的章节目录、栈与队列讲解和原文证据" />
+        </picture>
       </td>
       <td align="center" valign="middle">
-        <img src="docs/assets/mobile-workbench.png" alt="VeraFolio Mobile Single-Column View" />
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="docs/assets/mobile-workbench-dark.png" />
+          <img src="docs/assets/mobile-workbench.png" alt="手机学习主区的手写工具、顺序对照表和翻页按钮" />
+        </picture>
       </td>
     </tr>
   </tbody>
 </table>
+
+以上为独立 Web 工作台的 Chrome 实拍。可分别查看 [浅色桌面](docs/assets/desktop-workbench.png)、[浅色手机](docs/assets/mobile-workbench.png)、[深色桌面](docs/assets/desktop-workbench-dark.png)和[深色手机](docs/assets/mobile-workbench-dark.png)。
 
 ---
 

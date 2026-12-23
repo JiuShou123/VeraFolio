@@ -1,3 +1,4 @@
+import { ListChecks } from 'lucide-react'
 import { useState } from 'react'
 import type { QuizScope, Workbench } from './api'
 import { useLanguage } from './language'
@@ -17,8 +18,8 @@ export function Generate({ space, pending, start }: {
   if (!docs.length) return null
   const chapters = [...new Set(docs.map(d => d.chapter))]
   const topics = [...new Set(docs.filter(d => !excluded.includes(d.chapter)).flatMap(d => d.topics.length ? d.topics : [d.chapter]))]
-  return <section className="mx-3">
-    <button aria-expanded={open} onClick={() => setOpen(!open)}>{t('按需组卷', 'Custom quiz')}</button>
+  return <section className="om-custom-quiz">
+    <button className="om-study-action" aria-expanded={open} onClick={() => setOpen(!open)}><ListChecks aria-hidden /> {t('按需组卷', 'Custom quiz')}</button>
     {open && <form className="grid gap-2" onSubmit={event => {
       event.preventDefault()
       const data = new FormData(event.currentTarget)

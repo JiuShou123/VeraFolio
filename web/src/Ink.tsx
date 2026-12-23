@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ChevronDown, Eraser, Hand, Highlighter, NotebookPen, PenTool, Pointer, Redo2, Trash2, Undo2, type LucideIcon } from 'lucide-react'
 import { useContext, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { request, type Citation } from './api'
 import { useLanguage } from './language'
@@ -52,7 +53,7 @@ function Diagnosis({canvas, question, disabled}: {
       <p>{preview.provider} · {preview.model}</p>
       <pre>{preview.text}</pre>
       <img src={preview.images[0]} alt={t('演算草稿快照','Scratchpad snapshot')}/>
-      <div className="ink-tools">
+      <div className="flex flex-wrap gap-2">
         <button type="button" className="primary" onClick={()=>review.mutate(preview)}>{t('确认发送草稿','Send scratchpad')}</button>
         <button type="button" onClick={review.reset}>{t('取消','Cancel')}</button>
       </div>
@@ -187,34 +188,50 @@ function Surface({target,children}: {target:Target;children?:ReactNode}) {
       if (current.removed.size) commit({add:[],remove:ink.data!.filter(m=>current.removed.has(m.id))})
     } else commit({add:[current.mark],remove:[]})
   }
-  const modes: [Tool,string][] = [['pan',t('滚动','Scroll')],['pen',t('钢笔','Pen')],
-    ['highlighter',t('荧光笔','Highlight')],['eraser',t('橡皮','Eraser')]]
+  const modes: [Tool,string,LucideIcon][] = [['pan',t('滚动','Scroll'),Hand],['pen',t('钢笔','Pen'),PenTool],
+    ['highlighter',t('荧光笔','Highlight'),Highlighter],['eraser',t('橡皮','Eraser'),Eraser]]
+  const finger = t('手指书写','Finger drawing')
+  const undo = t('撤销','Undo')
+  const showActions = !!(ink.data?.length || past.current.length || future.current.length)
   const label = scratch ? t('演算草稿纸','Scratchpad') : t('手写批注','Passage ink')
   return <div role="group" aria-label={label} className="ink">
     <div className="ink-tools">
-      {modes.map(([mode,name])=><button type="button" key={mode} disabled={!ink.data}
-        aria-pressed={tool===mode} onClick={()=>setTool(mode)}>{name}</button>)}
-      <button type="button" aria-pressed={touch} onClick={()=>setTouch(!touch)}>{t('手指书写','Finger drawing')}</button>
-      <button type="button" disabled={!past.current.length} onClick={()=>{
+      {modes.map(([mode,name,Icon])=><button type="button" key={mode} disabled={!ink.data}
+        aria-label={name} title={name} aria-pressed={tool===mode} onClick={()=>setTool(mode)}><Icon aria-hidden/></button>)}
+      <button type="button" aria-label={finger} title={finger} aria-pressed={touch} onClick={()=>setTouch(!touch)}>
+        <Pointer aria-hidden/>
+      </button>
+      <button type="button" aria-label={undo} title={undo} disabled={!past.current.length} onClick={()=>{
         const edit = past.current.pop()!
         future.current.push(edit)
         apply({add:edit.remove,remove:edit.add})
-      }}>{t('撤销','Undo')}</button>
-      <button type="button" disabled={!future.current.length} onClick={()=>{
-        const edit = future.current.pop()!
-        past.current.push(edit)
-        apply(edit)
-      }}>{t('重做','Redo')}</button>
-      <button type="button" disabled={!ink.data?.length} onClick={()=>commit({add:[],remove:ink.data!})}>{t('清空','Clear')}</button>
-      <span aria-live="polite" className="om-muted-note">{save.isPending ? t('保存中…','Saving…')
-        : ink.data && !save.error && t(`已保存 ${ink.data.length} 笔`,`Strokes saved · ${ink.data.length}`)}</span>
+      }}><Undo2 aria-hidden/></button>
     </div>
+    {tool !== 'pan' && <div className="ink-mode">
+      {modes.find(([mode])=>mode===tool)![1]} · {touch ? t('手指书写已开启','Finger drawing on') : t('手指书写已关闭','Finger drawing off')}
+    </div>}
     {ink.error && <button type="button" onClick={()=>ink.refetch()}>{t('重新加载笔迹','Reload strokes')}</button>}
     {save.error && <button type="button" onClick={()=>save.mutate()}>{t('笔迹未保存，重试','Retry saving strokes')}</button>}
     <div className={scratch ? 'ink-sheet' : 'ink-page'}>
       {children}
       <canvas ref={canvas} aria-label={label} style={{pointerEvents:tool==='pan'?'none':'auto',touchAction:tool==='pan'?'auto':'none'}}
         onPointerDown={start} onPointerMove={point} onPointerCancel={finish} onLostPointerCapture={finish} onPointerUp={finish}/>
+    </div>
+    <div className="ink-actions">
+      <span aria-live="polite" className={showActions ? 'om-muted-note' : 'sr-only'}>
+        {save.isPending ? t('保存中…','Saving…')
+          : ink.data && !save.error && t(`已保存 ${ink.data.length} 笔`,`Strokes saved · ${ink.data.length}`)}
+      </span>
+      {showActions && <>
+        <button type="button" disabled={!future.current.length} onClick={()=>{
+          const edit = future.current.pop()!
+          past.current.push(edit)
+          apply(edit)
+        }}><Redo2 aria-hidden/>{t('重做','Redo')}</button>
+        <button type="button" disabled={!ink.data?.length} onClick={()=>commit({add:[],remove:ink.data!})}>
+          <Trash2 aria-hidden/>{t('清空','Clear')}
+        </button>
+      </>}
     </div>
     {target.question_id !== null && <Diagnosis key={output+ink.dataUpdatedAt} question={target.question_id}
       canvas={canvas} disabled={!ink.data?.length || save.isPending || save.isError}/>}
@@ -234,7 +251,9 @@ export function Scratchpad({question}:{question:{id:string;prompt:string}}) {
   const {staleSources} = useContext(Privacy)!
   if (staleSources) return null
   return <div>
-    <button type="button" aria-expanded={open} onClick={()=>setOpen(!open)}>{t('演算草稿纸','Scratchpad')}</button>
+    <button type="button" className="ink-toggle" aria-expanded={open} onClick={()=>setOpen(!open)}>
+      <NotebookPen aria-hidden/>{t('演算草稿纸','Scratchpad')}<ChevronDown aria-hidden/>
+    </button>
     {open && <Surface key={question.id} target={{question_id:question.id}}/>}
   </div>
 }
