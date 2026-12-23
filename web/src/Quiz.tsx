@@ -141,9 +141,11 @@ export function Quiz({
   pending,
   study,
   sheetHost = null,
+  progressHost,
   onSubmitted,
 }: QuizProps & {
   sheetHost?: HTMLElement | null
+  progressHost?: HTMLElement | null
   onSubmitted?: () => void
 }) {
   const { t } = useLanguage()
@@ -260,35 +262,40 @@ export function Quiz({
   if (space.sprint) return null
   if (status === 'restoring') return <p role="status">{saveMessage(t, status)}</p>
   const desktop = window.matchMedia('(min-width: 1100px)').matches
+  const filled = answers.filter(answer => !answer.invalid && answer.confidence !== 'unanswered').length
   const sheetNav = (
-    <nav className="om-quiz-sheet" aria-label={t('测验题号', 'Quiz questions')}>
-      <div className="flex justify-between items-center">
+    <nav className="quiz-sheet" aria-label={t('测验题号', 'Quiz questions')}>
+      <div className="flex flex-wrap justify-between items-center gap-2">
         <h2>
           <List aria-hidden />
           {t('批量答题卡', 'Answer sheet')}
         </h2>
+        <p role="status" className={typeof status === 'object' ? 'unsaved' : 'om-muted-note'}>
+          {saveMessage(t, status)}
+        </p>
+      </div>
+      <div className="flex items-start gap-2">
+        <label className="sr-only" htmlFor="sheet">{t('批量作答', 'Batch answers')}</label>
+        <textarea
+          id="sheet"
+          aria-describedby="sheet-help"
+          disabled={submit.isPending || conflict}
+          value={sheet}
+          maxLength={2048}
+          rows={sheetHost ? 2 : 1}
+          placeholder={t('逐题选择或在此批量输入', 'Pick answers or type here')}
+          onChange={(e) => edit(e.target.value)}
+          onKeyDown={(event) => {
+            if (!desktop || event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return
+            if (event.shiftKey || event.altKey || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            if (!event.repeat) submitButton.current?.click()
+          }}
+        />
         <button disabled={submit.isPending || previous === undefined} onClick={() => edit(previous!, true)}>
           {t('撤销', 'Undo')}
         </button>
       </div>
-      <label htmlFor="sheet">{t('批量作答', 'Batch answers')}</label>
-      <textarea
-        id="sheet"
-        disabled={submit.isPending || conflict}
-        value={sheet}
-        maxLength={2048}
-        rows={2}
-        onChange={(e) => edit(e.target.value)}
-        onKeyDown={(event) => {
-          if (!desktop || event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return
-          if (event.shiftKey || event.altKey || event.nativeEvent.isComposing) return
-          event.preventDefault()
-          if (!event.repeat) submitButton.current?.click()
-        }}
-      />
-      <p role="status" className={typeof status === 'object' ? 'unsaved' : ''}>
-        {saveMessage(t, status)}
-      </p>
       {conflict ? (
         <>
           <p role="alert" className="whitespace-pre-wrap wrap-anywhere">
@@ -300,48 +307,63 @@ export function Quiz({
       ) : (
         typeof status === 'object' && <button id="sync-action" onClick={() => edit(sheet)}>{t('重试保存', 'Retry save')}</button>
       )}
-      <p>{t('答案用逗号或换行分隔。选项后加 ? 表示不确定，单独输入 ? 表示不会，输入「跳」表示自评跳过。', 'Separate answers with commas or line breaks. Add ? after a choice if unsure. Use ? alone for unknown or 跳 to skip.')}</p>
-      <h3>{t('作答预览 · 选择题号定位', 'Preview · Select a number to jump')}</h3>
-      {questions.map(({ id }, i) => (
-        <a
-          key={id}
-          aria-label={t(`第 ${i + 1} 题`, `Question ${i + 1}`)}
-          aria-describedby={'answer-' + id}
-          href={'#' + id}
-          className={answers[i].invalid || answers[i].confidence === 'unanswered' ? 'blank' : ''}
-        >
-          <span>{i + 1}</span>
-          <strong id={'answer-' + id}>{answers[i].label}</strong>
-        </a>
-      ))}
+      <p className="om-muted-note" id="sheet-help">{t('用逗号或换行分隔。A? 表示不确定，? 表示不会，跳表示跳过。点击题号可定位。', 'Use commas or line breaks. A? for unsure, ? for unknown, 跳 to skip. Select a number to jump.')}</p>
+      <div className="quiz-preview">
+        {questions.map(({ id }, i) => (
+          <a
+            key={id}
+            aria-label={t(`第 ${i + 1} 题`, `Question ${i + 1}`)}
+            aria-describedby={'answer-' + id}
+            href={'#' + id}
+            className={answers[i].invalid ? 'invalid' : answers[i].confidence === 'unanswered' ? sheet ? 'invalid' : 'blank' : ''}
+          >
+            <span>{i + 1}</span>
+            <strong id={'answer-' + id}>{answers[i].confidence === 'unanswered' ? t('未答', 'Blank') : answers[i].label}</strong>
+          </a>
+        ))}
+      </div>
       {error && <p role="alert">{error}</p>}
-      {blanks && (
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-          {t('确认留空', 'Leave unanswered')}
-        </label>
-      )}
       {submit.error && <p role="alert">{t('未收到交卷结果，答案已保留。请再次确认交卷。', 'No results received. Your answers are saved. Submit again.')}</p>}
-      <button
-        ref={submitButton}
-        className="primary"
-        aria-keyshortcuts={desktop ? 'Control+Enter Meta+Enter' : undefined}
-        title={desktop ? 'Ctrl+Enter' : undefined}
-        onClick={() => submit.mutate()}
-        disabled={pending || submit.isPending || conflict || !!error || (blanks && !confirmed)}
-      >
-        {submit.isPending ? t('正在交卷…', 'Submitting…') : t('确认交卷', 'Submit quiz')}
-      </button>
+      <div className="flex items-center gap-3">
+        {blanks && (
+          <label className="flex items-center gap-2 min-h-[44px] cursor-pointer">
+            <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+            {t('确认留空', 'Leave unanswered')}
+          </label>
+        )}
+        <button
+          ref={submitButton}
+          className="primary flex-1"
+          aria-keyshortcuts={desktop ? 'Control+Enter Meta+Enter' : undefined}
+          title={desktop ? 'Ctrl+Enter' : undefined}
+          onClick={() => submit.mutate()}
+          disabled={pending || submit.isPending || conflict || !!error || (blanks && !confirmed)}
+        >
+          {submit.isPending ? t('正在交卷…', 'Submitting…') : t('确认交卷', 'Submit quiz')}
+        </button>
+      </div>
     </nav>
   )
   return (
     <>
       <SyncStatus label={t('答题卡', 'Answer sheet')} status={status} conflict={conflict} />
+      {progressHost && createPortal(
+        <nav className="om-outline" aria-label={t('作答进度', 'Quiz progress')}>
+          <h2>{t('已填写', 'Completed')} {filled}/{questions.length}</h2>
+          {questions.map(({ id }, i) => (
+            <a key={id} href={'#' + id} className="om-topic-btn min-h-[44px]">
+              <span className="om-topic-idx">{i + 1}</span>
+              {answers[i].choice && !answers[i].uncertain ? t('已选', 'Answered') : answers[i].label}
+            </a>
+          ))}
+        </nav>,
+        progressHost,
+      )}
       {sheetHost ? createPortal(sheetNav, sheetHost) : sheetNav}
-      <article className="om-card" aria-label={t('学习区', 'Study area')}>
+      <article className="om-card quiz-body" aria-label={t('学习区', 'Study area')}>
         <div className="om-card-header">
           <div>
-            <div className="eyebrow">{space.material_space ? t('个人题库', 'My question bank') : t('自编样题', 'Sample questions')} · {questions.length} {t('题', questions.length === 1 ? 'question' : 'questions')}</div>
+            <div className="eyebrow">{space.material_space ? t('个人题库', 'My question bank') : t('自编样题', 'Samples')} · {questions.length} {t('题', questions.length === 1 ? 'question' : 'questions')}</div>
             <h1>{t('章节测验', 'Chapter quiz')}</h1>
           </div>
           <button
@@ -409,7 +431,7 @@ export function Quiz({
           </fieldset>
         ))}
         <div className="om-card-footer">
-          <a href="#sheet" className="inline-flex items-center py-2 text-sm font-medium text-[var(--accent)] underline">
+          <a href="#sheet" className="inline-flex items-center min-h-[44px] py-2 text-sm font-medium text-[var(--accent)] underline">
             {t('回到答题卡', 'Back to answer sheet')}
           </a>
         </div>
