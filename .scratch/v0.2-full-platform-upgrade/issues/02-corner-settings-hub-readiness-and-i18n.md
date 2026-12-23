@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: LocalVault Standalone Storage & Cross-Language LearningLedger Parity
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Both the bottom-left sidebar footer and the top-right header display compact avatar/icon-only triggers at rest (`>= 44px` touch target on `360px` mobile) and open the unified Profile/Settings/Middleware/About drawer on click or keyboard activation (`aria-expanded`, Escape to close, focus restoration).
 - [ ] **ReadinessMatrix** clearly labels each capability (reading & parsing, vector search, AI tutoring, vision extraction, sandbox verification, cross-device sync) with explicit text-and-color status badges (`ready`, `local_fallback`, or `blocked`) and actionable setup guidance.

@@ -951,3 +951,75 @@ async def test_a_selected_convention_cannot_send_an_out_of_scope_textbook(databa
         await client.patch(url, json={"active_convention": "tail"})
         preview = await client.post(url + "/tutor/preview", json={"topic": topic})
         assert preview.status_code == 409 and "私密定义" not in preview.text
+
+async def test_middleware_probes_before_switching_and_binds_model_and_language_to_consent(database_url):
+    calls = []
+    key = token_urlsafe()
+
+    def provider(request):
+        assert request.headers["Authorization"] == "Bearer " + key
+        body = json.loads(request.content)
+        calls.append(body)
+        if body["model"] == "unreachable":
+            return Response(503)
+        if request.url.path.endswith("/embeddings"):
+            return Response(200, json={"data": [{"index": 0, "embedding": [0.1, 0.2]}]})
+        if body.get("stream"):
+            return Response(
+                200, text='data: {"choices":[{"delta":{"content":"Limit"}}]}\n\ndata: [DONE]\n\n'
+            )
+        return Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+
+    async with (
+        AsyncClient(base_url="https://api.example.test/v1/", transport=MockTransport(provider),
+                    headers={"Authorization": "Bearer " + key}) as http,
+        workbench_client(database_url, llm=OpenAICompatibleLLM(http, "study"),
+                         sandbox=LocalDeterministicSandboxAdapter()) as client,
+    ):
+        url, _ = await notes(client)
+        other, _ = await notes(client)
+        path = url + "/middleware"
+        before = (await client.get(path)).json()
+        assert before["readiness"] == {
+            "reading": "ready", "vector": "local_fallback", "tutor": "ready",
+            "vision": "blocked", "sandbox": "ready", "sync": "blocked"
+        }
+        assert not calls
+        options = {"main": "large", "task": "fast", "embedding": "embed"}
+        saved = await client.put(path, json=options)
+        assert saved.status_code == 200
+        assert key not in saved.text
+        assert {c["model"] for c in calls} == {"large", "fast", "embed"}
+        assert "指数极限" not in str(calls)
+        assert (await client.get(other + "/middleware")).json()["models"]["main"] == "study"
+        bad = await client.put(path, json={**options, "task": "unreachable"})
+        assert bad.status_code == 502
+        assert (await client.get(path)).json()["models"] == options
+        assert (await client.put(path, json={**options, "endpoint": "http://localhost"})).status_code == 422
+        preview = url + "/tutor/preview"
+        body = {"query": "指数极限", "output_language": "en-US", "model_role": "task"}
+        assert (await client.post(preview, json={**body, "output_language": "other"})).status_code == 422
+        calls.clear()
+        data = (await client.post(preview, json=body)).json()
+        assert data["model"] == "fast" and not calls
+        reply = await client.post(url + "/tutor/stream", json={"confirm": True, "token": data["token"]})
+        assert events(reply)[-1][0] == "done"
+        assert calls[0]["model"] == "fast"
+        assert "English" in calls[0]["messages"][0]["content"]
+        default = (await client.post(preview, json={"query": "指数极限"})).json()
+        assert default["model"] == "large" and not default["granted"]
+        assert (await client.put(path, json={**options, "main": "new"})).status_code == 200
+        stale = await client.post(url + "/tutor/stream", json={"confirm": True, "token": default["token"]})
+        assert stale.status_code == 409
+
+
+async def test_readiness_without_hub_provider_never_grants_access_to_local_credentials(client):
+    url, _ = await notes(client)
+    path = url + "/middleware"
+    response = await client.get(path)
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["readiness"]["tutor"] == "blocked"
+    assert response.json()["provider"] is None
+    assert not response.json()["editable"]
+    assert (await client.put(path, json={"main": "a", "task": "b"})).status_code == 409
+    assert (await client.put(path, json={"main": "", "task": "b"})).status_code == 422

@@ -255,7 +255,16 @@ export async function tutorStream(
   progress: (text: string) => void,
   answer: (text: string) => void,
 ): Promise<{ kind: 'answer' | 'variant'; citations: Citation[] }> {
-  const response = await spaces('/' + space + '/tutor/stream', 'POST', { token, confirm: true }, signal)
+  const path = '/' + space + '/tutor/stream'
+  if (!server) {
+    const { localRequest } = await import('./localVault')
+    const { reply, citations } = await localRequest<{ reply: Promise<string>; citations: Citation[] }>(
+      path, 'POST', { token, confirm: true, signal },
+    )
+    answer(await reply)
+    return { kind: 'answer', citations }
+  }
+  const response = await spaces(path, 'POST', { token, confirm: true }, signal)
   for await (const { event, data } of events(response)) {
     if (event === 'done' && ['answer', 'variant'].includes(data?.kind) && Array.isArray(data.citations))
       return data

@@ -11,7 +11,6 @@ import {
   PanelLeft,
   PanelRight,
   Plus,
-  Settings,
   X,
   Zap,
 } from 'lucide-react'
@@ -33,13 +32,15 @@ import {
 import { Materials, QuestionEntry, Remove } from './Materials'
 import { CitedPage, Reading } from './Reading'
 import { Quiz } from './Quiz'
-import { masteryBadgeClass, masteryLabels, PersonalHistory, ResultsLedger, ResultsReview } from './Results'
+import { masteryBadgeClass, masteryLabel, PersonalHistory, ResultsLedger, ResultsReview } from './Results'
 import { Practice } from './Practice'
 import { Sprint, SprintClock } from './Sprint'
 import { Queue } from './Queue'
 import { Consent, Tutor } from './Tutor'
 import { Privacy } from './Privacy'
 import './styles.css'
+import { LanguageProvider, useLanguage } from './language'
+import { useSettings } from './Settings'
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, networkMode: 'always' } } })
 const root = createRootRoute()
@@ -53,23 +54,17 @@ const route = createRoute({
 })
 const router = createRouter({ routeTree: root.addChildren([route]) })
 
-const modes = {
-  learn_then_test: '先学后测',
-  direct_test: '直接测',
-  practice_one_by_one: '逐题练',
-}
-
 const rightTabs = [
-  { id: 'evidence', label: '证据与图示' },
-  { id: 'ledger', label: '掌握账本' },
-  { id: 'privacy', label: '模型与隐私' },
+  { id: 'evidence', label: ['证据与图示', 'Evidence'] },
+  { id: 'ledger', label: ['掌握账本', 'Mastery'] },
+  { id: 'privacy', label: ['模型与隐私', 'Privacy'] },
 ] as const
 type RightTab = (typeof rightTabs)[number]['id']
 
 const mobilePanes = [
-  { id: 'left', label: '资料与目录' },
-  { id: 'center', label: '学习主区' },
-  { id: 'right', label: '证据与账本' },
+  { id: 'left', label: ['资料与目录', 'Sources'] },
+  { id: 'center', label: ['学习主区', 'Study'] },
+  { id: 'right', label: ['证据与账本', 'Review'] },
 ] as const
 type MobilePane = (typeof mobilePanes)[number]['id']
 
@@ -109,13 +104,14 @@ function ScopeEditor({
   pending: boolean
   study: (action: Action) => void
 }) {
+  const { t } = useLanguage()
   const [units, setUnits] = useState(() =>
     Object.entries(space.coverage).map(([name, chapters]) => ({ name, chapters: chapters.join('\n') })),
   )
   const [error, setError] = useState('')
   return (
     <details className="om-scope-editor">
-      <summary>调整学习范围</summary>
+      <summary>{t('调整学习范围', 'Edit scope')}</summary>
       <form
         onSubmit={(event) => {
           event.preventDefault()
@@ -129,18 +125,18 @@ function ScopeEditor({
             ]),
           )
           if (Object.keys(coverage).length !== units.length) {
-            setError('请为各单元填写不同的名称。')
+            setError(t('请为各单元填写不同的名称。', 'Give each unit a different name.'))
             return
           }
           setError('')
           study({ coverage })
         }}
       >
-        <p className="om-muted-note">每行一章，需保留当前章节「{space.chapter}」。章节留空表示暂未覆盖。</p>
+        <p className="om-muted-note">{t(`每行一章，需保留当前章节「${space.chapter}」。章节留空表示暂未覆盖。`, `Enter one chapter per line. Keep “${space.chapter}” in scope. Leave a unit blank to exclude it.`)}</p>
         {units.map((unit, i) => (
           <fieldset key={i}>
             <label>
-              单元名称 {i + 1}
+              {t('单元名称', 'Unit name')} {i + 1}
               <input
                 required
                 maxLength={80}
@@ -152,7 +148,7 @@ function ScopeEditor({
               />
             </label>
             <label>
-              所含章节 {i + 1}
+              {t('所含章节', 'Chapters')} {i + 1}
               <textarea
                 rows={2}
                 value={unit.chapters}
@@ -163,17 +159,17 @@ function ScopeEditor({
             </label>
             {units.length > 1 && (
               <button type="button" onClick={() => setUnits(units.filter((_, j) => i !== j))}>
-                移除单元 {i + 1}
+                {t('移除单元', 'Remove unit')} {i + 1}
               </button>
             )}
           </fieldset>
         ))}
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => setUnits([...units, { name: '', chapters: '' }])}>
-            添加单元
+            {t('添加单元', 'Add unit')}
           </button>
           <button className="primary" disabled={pending}>
-            保存学习范围
+            {t('保存学习范围', 'Save scope')}
           </button>
         </div>
         {error && <p role="alert">{error}</p>}
@@ -185,6 +181,7 @@ function ScopeEditor({
 const createSpaceKey = ['create-space']
 
 function SpaceCreateForm({ onCancel }: { onCancel?: () => void }) {
+  const { t } = useLanguage()
   const navigate = route.useNavigate()
   const create = useMutation({
     mutationKey: createSpaceKey,
@@ -208,21 +205,21 @@ function SpaceCreateForm({ onCancel }: { onCancel?: () => void }) {
       }}
     >
       <label>
-        学科名称
-        <input name="subject" placeholder="例如 数学一" required maxLength={32} pattern=".*\S.*" />
+        {t('学科名称', 'Subject')}
+        <input name="subject" placeholder={t('例如 数学一', 'e.g. Calculus')} required maxLength={32} pattern=".*\S.*" />
       </label>
       <label>
-        当前章节
-        <input name="chapter" placeholder="例如 极限" required maxLength={80} pattern=".*\S.*" />
+        {t('当前章节', 'Current chapter')}
+        <input name="chapter" placeholder={t('例如 极限', 'e.g. Limits')} required maxLength={80} pattern=".*\S.*" />
       </label>
       <div className="flex flex-wrap gap-2">
         {onCancel && (
           <button type="button" disabled={create.isPending} onClick={onCancel}>
-            取消新建
+            {t('取消新建', 'Cancel creation')}
           </button>
         )}
         <button className="primary" disabled={create.isPending}>
-          创建并进入
+          {t('创建并进入', 'Create and open')}
         </button>
       </div>
       {create.error && (
@@ -252,8 +249,15 @@ function Chapter({
   catalog: Space[]
   offlineError: Error | null
 }) {
+  const { t } = useLanguage()
   const navigate = route.useNavigate()
   const isDesktop = useIsDesktop()
+  const settings = useSettings(space)
+  const modes = {
+    learn_then_test: t('先学后测', 'Learn first'),
+    direct_test: t('直接测', 'Quiz now'),
+    practice_one_by_one: t('逐题练', 'Practice'),
+  }
   const [sourceRefresh, setSourceRefresh] = useState<'pending' | 'history' | 'materials'>()
   async function refreshWorkspace(change: 'history' | 'materials', document?: string, excluded?: number[]) {
     // A failed refetch keeps React Query's previous data, including withdrawn passages.
@@ -370,7 +374,7 @@ function Chapter({
     onMutate: async (action: Action) => {
       if ('selection' in action) {
         await practiceSelection(space.id, action.practice_token, action.selection).catch(() => {
-          throw new Error('本机存储不可用。请保留页面并重试。')
+          throw new Error(t('本机存储不可用。请保留页面并重试。', 'Local storage unavailable. Keep the page open and retry.'))
         })
         return true
       }
@@ -418,22 +422,22 @@ function Chapter({
   const quizDock = isDesktop && stageKey === 'draft'
   const offline = !!offlineError || !online
   const backendBadge = !server
-    ? { label: '本地独立', tone: 'om-badge om-badge-ok' }
+    ? { label: t('本地独立', 'Standalone'), tone: 'om-badge om-badge-ok' }
     : offline
-    ? { label: '连接异常', tone: 'om-badge om-badge-err' }
+    ? { label: t('连接异常', 'Disconnected'), tone: 'om-badge om-badge-err' }
     : storageUnavailable
-      ? { label: '临时连接', tone: 'om-badge om-badge-warn' }
+      ? { label: t('临时连接', 'Temporary'), tone: 'om-badge om-badge-warn' }
       : webOrigin && server === webOrigin
-        ? { label: '已连接本站', tone: 'om-badge om-badge-ok' }
+        ? { label: t('已连接本站', 'Connected'), tone: 'om-badge om-badge-ok' }
         : isLocalServer(server)
-          ? { label: '本地服务', tone: 'om-badge om-badge-ok' }
-          : { label: '远端服务', tone: 'om-badge om-badge-ok' }
+          ? { label: t('本地服务', 'Local server'), tone: 'om-badge om-badge-ok' }
+          : { label: t('远端服务', 'Remote server'), tone: 'om-badge om-badge-ok' }
 
   const citation = showReading || (space.material_space && space.sprint && !space.practice) ? card?.citation : null
   const diagram = showReading && card?.diagram_type === 'circular_queue' ? space.diagram : null
   const deferred = space.sprint && (
     <>
-      <h3 className="om-sprint-deferred">本轮未覆盖</h3>
+      <h3 className="om-sprint-deferred">{t('本轮未覆盖', 'Outside this round')}</h3>
       {space.sprint.deferred.map(({ topic, reason }) => (
         <p key={topic} className="om-muted-note">
           {topic} · {reason}
@@ -443,9 +447,9 @@ function Chapter({
   )
 
   const rightPane = (
-    <aside key="right" id="om-pane-right" className="om-pane-right" aria-label="证据与账本">
+    <aside key="right" id="om-pane-right" className="om-pane-right" aria-label={t('证据与账本', 'Review')}>
       {quizDock && <div ref={setSheetHost} className="om-quiz-sheet-host" />}
-      <div className="om-right-tabs" role="tablist" aria-label="右栏功能切换">
+      <div className="om-right-tabs" role="tablist" aria-label={t('右栏功能切换', 'Review tabs')}>
         {rightTabs.map((tab, idx) => (
           <button
             key={tab.id}
@@ -462,7 +466,7 @@ function Chapter({
             onClick={() => setRightTab(tab.id)}
             onKeyDown={(e) => onTabKeyDown(e, idx)}
           >
-            {tab.label}
+            {t(tab.label[0], tab.label[1])}
           </button>
         ))}
       </div>
@@ -477,25 +481,25 @@ function Chapter({
       >
         {stageKey === 'draft' ? (
           <div className="om-panel-card">
-            <span className="om-section-title">测验作答中</span>
+            <span className="om-section-title">{t('测验作答中', 'Quiz in progress')}</span>
             <p className="om-muted-note">
               {isDesktop
-                ? '测验进行中已隐藏原文证据与交互图示，请在上方答题卡核对并确认交卷。'
-                : '测验进行中已隐藏原文证据与交互图示。请切回「学习主区」完成批量答题卡。'}
+                ? t('测验进行中已隐藏原文证据与交互图示，请在上方答题卡核对并确认交卷。', 'Citations and diagrams are hidden during the quiz. Check your answers and submit above.')
+                : t('测验进行中已隐藏原文证据与交互图示。请切回「学习主区」完成批量答题卡。', 'Citations and diagrams are hidden during the quiz. Return to Study to complete your answer sheet.')}
             </p>
           </div>
         ) : space.quiz_pending ? (
           <div className="om-panel-card">
-            <span className="om-section-title">统测尚未交卷</span>
-            <p className="om-muted-note">交卷前暂不展示原文证据与交互图示。</p>
+            <span className="om-section-title">{t('统测尚未交卷', 'Quiz pending')}</span>
+            <p className="om-muted-note">{t('交卷前暂不展示原文证据与交互图示。', 'Citations and diagrams are hidden until submission.')}</p>
           </div>
         ) : (
           <>
             {citation && (
               <div className="om-panel-card">
                 <div className="om-section-header">
-                  <span className="om-section-title">原文引用证据</span>
-                  <span className="om-badge om-badge-accent">第 {citation.page} 页</span>
+                  <span className="om-section-title">{t('原文引用证据', 'Source citation')}</span>
+                  <span className="om-badge om-badge-accent">{t(`第 ${citation.page} 页`, `Page ${citation.page}`)}</span>
                 </div>
                 <p className="om-muted-note">{citation.document}</p>
                 <blockquote className="om-cite-quote">
@@ -508,13 +512,13 @@ function Chapter({
             )}
             {!citation && !diagram && (
               <div className="om-panel-card">
-                <span className="om-section-title">原文证据</span>
+                <span className="om-section-title">{t('原文证据', 'Citation')}</span>
                 <p className="om-muted-note">
                   {result
-                    ? '可在逐题回顾中点击「回到原文」查看各题出处。'
+                    ? t('可在逐题回顾中点击「回到原文」查看各题出处。', 'Choose “View source” when reviewing an answer to see its citation.')
                     : space.practice
-                      ? '提交本题后可在练习卡内查看原文证据。'
-                      : '当前章节暂无可展示的原文证据，可在左侧导入学习资料。'}
+                      ? t('提交本题后可在练习卡内查看原文证据。', 'Submit your answer to see its citation.')
+                      : t('当前章节暂无可展示的原文证据，可在左侧导入学习资料。', 'No citations for this chapter. Import materials in Sources.')}
                 </p>
               </div>
             )}
@@ -533,23 +537,23 @@ function Chapter({
         {space.conflict && showSources && !result && !sourceRefresh && (
           <div className="om-panel-card om-conflict-notice" role={space.conflict.active ? undefined : 'alert'}>
             <div className="om-section-header">
-              <span className="om-section-title">教材约定冲突</span>
+              <span className="om-section-title">{t('教材约定冲突', 'Textbook conventions conflict')}</span>
               <span className={space.conflict.active ? 'om-badge om-badge-ok' : 'om-badge om-badge-err'}>
-                {space.conflict.active ? '约定已生效' : '相关考点暂停计分'}
+                {space.conflict.active ? t('约定已生效', 'Convention applied') : t('相关考点暂停计分', 'Scoring paused for affected topics')}
               </span>
             </div>
             <p className="om-muted-note">
               {space.conflict.active
-                ? '涉及 rear 的题目按生效约定判分。'
-                : '各资料对 rear 的定义不一致。确认生效约定后恢复计分。'}
+                ? t('涉及 rear 的题目按生效约定判分。', 'Questions about rear use the active convention.')
+                : t('各资料对 rear 的定义不一致。确认生效约定后恢复计分。', 'Sources disagree on the definition of rear. Choose a convention to resume scoring.')}
             </p>
           </div>
         )}
         {sourceRefresh ? null : stageKey === 'draft' ? (
           <div className="om-panel-card">
-            <span className="om-section-title">掌握账本</span>
+            <span className="om-section-title">{t('掌握账本', 'Mastery ledger')}</span>
             <p className="om-muted-note">
-              交卷后，系统将重放作答记录，更新考点掌握状态与补弱队列。
+              {t('交卷后，系统将重放作答记录，更新考点掌握状态与补弱队列。', 'After submission, your attempts update topic mastery and the review queue.')}
             </p>
           </div>
         ) : result ? (
@@ -563,24 +567,24 @@ function Chapter({
             onJumpToCenter={jumpToCenter}
           />
         ) : showPracticeQueue ? (
-          <nav className="om-panel-card om-practice-queue" aria-label="单题练习">
-            <h2>{space.sprint ? '冲刺队列' : '本章练习'}</h2>
+          <nav className="om-panel-card om-practice-queue" aria-label={t('单题练习', 'Single-question practice')}>
+            <h2>{space.sprint ? t('冲刺队列', 'Sprint queue') : t('本章练习', 'Chapter practice')}</h2>
             {(space.sprint?.covered ?? space.recommendations).map(({ topic, minutes, reason }) => (
               <button
                 className="flex-col items-start text-left"
                 key={topic}
                 disabled={isPending || space.sprint_done.includes(topic)}
-                aria-label={'练习 · ' + topic}
+                aria-label={t('练习 · ', 'Practice · ') + topic}
                 onClick={() => {
                   setMobilePane('center')
                   mutate({ practice: topic, round_token: space.practice?.round_token ?? space.id })
                 }}
               >
                 <span>
-                  {topic} · {minutes} 分钟
+                  {topic} · {minutes} {t('分钟', 'min')}
                 </span>
                 <small className="text-[var(--ink-muted)]">
-                  {space.sprint_done.includes(topic) ? '已记录' : reason}
+                  {space.sprint_done.includes(topic) ? t('已记录', 'Recorded') : reason}
                 </small>
               </button>
             ))}
@@ -593,35 +597,35 @@ function Chapter({
                   mutate({ practice: topic, round_token: space.id })
                 }}
               >
-                AI 变式 · {topic}
+                {t('AI 变式 ·', 'AI variant ·')} {topic}
               </button>
             ))}
             {space.sprint && space.sprint.review_minutes > 0 && (
-              <p className="om-muted-note">留 {space.sprint.review_minutes} 分钟复盘。</p>
+              <p className="om-muted-note">{t(`留 ${space.sprint.review_minutes} 分钟复盘。`, `Save ${space.sprint.review_minutes} min for review.`)}</p>
             )}
             {deferred}
           </nav>
         ) : card?.citation && readingMaterials ? (
-          <section className="om-panel-card" aria-label="学习记录">
-            <h2>学习记录</h2>
+          <section className="om-panel-card" aria-label={t('学习记录', 'Study history')}>
+            <h2>{t('学习记录', 'Study history')}</h2>
             <strong>
-              {card.citation.document} · 第 {card.citation.page} 页
+              {card.citation.document} · {t(`第 ${card.citation.page} 页`, `Page ${card.citation.page}`)}
             </strong>
             <p className="om-muted-note">
-              阅读位置 · 第 {position + 1} / {cards.length} 张
+              {t('阅读位置 ·', 'Reading position ·')} {t(`第 ${position + 1} / ${cards.length} 张`, `Card ${position + 1} of ${cards.length}`)}
             </p>
-            {!space.practice && space.reading_only && <p className="om-muted-note">待补题 · 阅读原文不计入独立复测。</p>}
-            {!space.reading_only && <p className="om-muted-note">本章已有题目，可选择「直接测」或「逐题练」。</p>}
+            {!space.practice && space.reading_only && <p className="om-muted-note">{t('待补题 · 阅读原文不计入独立复测。', 'Questions needed. Reading the source does not count as an independent retest.')}</p>}
+            {!space.reading_only && <p className="om-muted-note">{t('本章已有题目，可选择「直接测」或「逐题练」。', 'Questions available. Choose Quiz now or Practice.')}</p>}
             {deferred}
           </section>
         ) : (
           <div className="om-panel-card">
             <div className="om-section-header">
-              <span className="om-section-title">掌握账本</span>
-              <span className="om-badge">待测验</span>
+              <span className="om-section-title">{t('掌握账本', 'Mastery ledger')}</span>
+              <span className="om-badge">{t('待测验', 'Quiz pending')}</span>
             </div>
             <p className="om-muted-note">
-              交卷后，系统根据有效作答、提示使用情况和题目异议计算考点掌握状态。
+              {t('交卷后，系统根据有效作答、提示使用情况和题目异议计算考点掌握状态。', 'After submission, mastery reflects valid attempts, hints and disputes.')}
             </p>
             {!space.reading_only && (
               <button
@@ -632,7 +636,7 @@ function Chapter({
                   mutate({ study_mode: 'direct_test' })
                 }}
               >
-                直接开始本章测验
+                {t('直接开始本章测验', 'Start chapter quiz')}
               </button>
             )}
           </div>
@@ -649,9 +653,9 @@ function Chapter({
       >
         <Consent space={space} />
         {rightTab === 'privacy' && <div ref={setPreviewHost} className="contents" />}
-        <section className="om-panel-card" aria-label="后端连接与同步">
+        <section className="om-panel-card" aria-label={t('后端连接与同步', 'Connection and sync')}>
           <div className="om-section-header">
-            <span className="om-section-title">后端连接与同步</span>
+            <span className="om-section-title">{t('后端连接与同步', 'Connection and sync')}</span>
             <span className={backendBadge.tone}>{backendBadge.label}</span>
           </div>
           {rightTab === 'privacy' && <div ref={setSyncHost} className="contents" />}
@@ -662,7 +666,7 @@ function Chapter({
   )
 
   const centerPane = (
-    <section key="center" className="om-pane-center om-scroll-pane" aria-label="学习主区">
+    <section key="center" className="om-pane-center om-scroll-pane" aria-label={t('学习主区', 'Study')}>
       <div className="om-focus-inner">
         {space.draft && (
           <Quiz
@@ -691,14 +695,14 @@ function Chapter({
               study={mutate}
             />
           ) : (
-            <article className="om-card" aria-label="学习区">
+            <article className="om-card" aria-label={t('学习区', 'Study area')}>
               <div className="om-card-header">
                 <div>
-                  <div className="eyebrow">逐题练 · 待选题</div>
+                  <div className="eyebrow">{t('逐题练 · 待选题', 'Practice · Choose a question')}</div>
                   <h1>{space.chapter}</h1>
                 </div>
               </div>
-              <p>当前考点已核验题池已完成，可选择以下 AI 变式继续练习。</p>
+              <p>{t('当前考点已核验题池已完成，可选择以下 AI 变式继续练习。', 'You finished the verified questions. Choose an AI variant to keep practicing.')}</p>
               <div className="flex flex-wrap gap-2">
                 {space.candidate_topics.map((topic) => (
                   <button
@@ -707,19 +711,19 @@ function Chapter({
                     disabled={isPending}
                     onClick={() => mutate({ practice: topic, round_token: space.id })}
                   >
-                    开始 AI 变式 · {topic}
+                    {t('开始 AI 变式 ·', 'Start AI variant ·')} {topic}
                   </button>
                 ))}
               </div>
             </article>
           )
         ) : space.draft ? null : (
-          <article className="om-card" aria-label="学习区">
+          <article className="om-card" aria-label={t('学习区', 'Study area')}>
             {space.conflict && <Conventions conflict={space.conflict} pending={isPending} study={mutate} />}
             {!card && !questions.length && (
               <>
                 <h1>{space.chapter}</h1>
-                <p>{space.study_mode === 'learn_then_test' ? '本章暂无讲解卡' : '本章暂无题目'}</p>
+                <p>{space.study_mode === 'learn_then_test' ? t('本章暂无讲解卡', 'No lessons yet') : t('本章暂无题目', 'No questions yet')}</p>
               </>
             )}
             {card && (
@@ -727,7 +731,7 @@ function Chapter({
                 <div className="om-card-header">
                   <div>
                     <div className="eyebrow">
-                      {space.material_space ? '资料回看' : '本章精读'} · 第 {position + 1} / {cards.length} 张
+                      {space.material_space ? t('资料回看', 'Source review') : t('本章精读', 'Chapter reading')} · {t(`第 ${position + 1} / ${cards.length} 张`, `Card ${position + 1} of ${cards.length}`)}
                     </div>
                     <h1 aria-live="polite">{card.title}</h1>
                   </div>
@@ -738,9 +742,9 @@ function Chapter({
                     <caption>{card.formula}</caption>
                     <thead>
                       <tr>
-                        <th>结构</th>
-                        <th>规则</th>
-                        <th>取出顺序</th>
+                        <th>{t('结构', 'Structure')}</th>
+                        <th>{t('规则', 'Rule')}</th>
+                        <th>{t('取出顺序', 'Removal order')}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -759,7 +763,7 @@ function Chapter({
                   </table>
                 ) : (
                   card.formula && (
-                    <section className="formula" aria-label="公式" tabIndex={0}>
+                    <section className="formula" aria-label={t('公式', 'Formula')} tabIndex={0}>
                       {card.formula}
                     </section>
                   )
@@ -777,7 +781,7 @@ function Chapter({
                     disabled={isPending}
                     onClick={() => mutate({ study_mode: 'direct_test' })}
                   >
-                    继续本章测验
+                    {t('继续本章测验', 'Resume chapter quiz')}
                   </button>
                 )}
                 {space.material_space && card.citation && !space.quiz_pending && !space.sprint && (
@@ -792,19 +796,19 @@ function Chapter({
                       disabled={isPending}
                       onClick={() => mutate({ practice: card.topic, round_token: space.id })}
                     >
-                      继续本页练习
+                      {t('继续本页练习', 'Resume practice')}
                     </button>
                   ) : (
-                    space.tutor_available && <Tutor key={card.topic} space={space} topic={card.topic} />
+                    server && space.tutor_available && <Tutor key={card.topic} space={space} topic={card.topic} />
                   )
                 )}
-                <nav className="om-card-footer" aria-label="讲解卡">
+                <nav className="om-card-footer" aria-label={t('讲解卡', 'Lesson cards')}>
                   <button
                     disabled={isPending || position === 0}
                     onClick={() => mutate({ position: position - 1 })}
                   >
                     <ArrowLeft aria-hidden />
-                    上一张
+                    {t('上一张', 'Previous')}
                   </button>
                   {position < cards.length - 1 ? (
                     <button
@@ -812,18 +816,18 @@ function Chapter({
                       className="primary"
                       onClick={() => mutate({ position: position + 1 })}
                     >
-                      下一张
+                      {t('下一张', 'Next')}
                       <ArrowRight aria-hidden />
                     </button>
                   ) : space.reading_only || space.quiz_pending ? (
-                    <span className="eyebrow">已到最后一张</span>
+                    <span className="eyebrow">{t('已到最后一张', 'Last card')}</span>
                   ) : (
                     <button
                       disabled={isPending}
                       className="primary"
                       onClick={() => mutate({ confirm_walkthrough: true })}
                     >
-                      学完本章，开始测验
+                      {t('学完本章，开始测验', 'Finish chapter and start quiz')}
                     </button>
                   )}
                 </nav>
@@ -854,10 +858,10 @@ function Chapter({
             <button
               type="button"
               className="om-icon-btn om-desktop-only"
-              aria-label="折叠左栏"
+              aria-label={t('折叠左栏', 'Toggle sources')}
               aria-expanded={!leftCollapsed}
               aria-controls="om-pane-left"
-              title="折叠/展开左栏 (Ctrl+B)"
+              title={t('折叠/展开左栏 (Ctrl+B)', 'Toggle sources (Ctrl+B)')}
               onClick={() => setLeftCollapsed((v) => !v)}
             >
               <PanelLeft aria-hidden />
@@ -869,7 +873,7 @@ function Chapter({
             <div className="om-space-wrap">
               <select
                 className="om-space-select"
-                aria-label="切换学习空间"
+                aria-label={t('切换学习空间', 'Switch space')}
                 disabled={creating}
                 value={space.id}
                 onChange={(e) => void navigate({ search: { space: e.target.value } })}
@@ -883,26 +887,16 @@ function Chapter({
               <button
                 type="button"
                 className="om-space-add"
-                aria-label={creatingSpace ? '取消新建' : '新建空间'}
+                aria-label={creatingSpace ? t('取消新建', 'Cancel creation') : t('新建空间', 'New space')}
                 disabled={creating}
                 aria-expanded={creatingSpace}
                 onClick={() => toggleTopPanel('create')}
               >
                 {creatingSpace ? <X aria-hidden /> : <Plus aria-hidden />}
-                <span className="om-space-add-text">{creatingSpace ? '取消' : '新建空间'}</span>
+                <span className="om-space-add-text">{creatingSpace ? t('取消', 'Cancel') : t('新建空间', 'New space')}</span>
               </button>
             </div>
-            <button
-              type="button"
-              className="om-icon-btn om-mobile-only"
-              aria-label="连接与隐私"
-              onClick={() => {
-                setMobilePane('right')
-                setRightTab('privacy')
-              }}
-            >
-              <Settings aria-hidden />
-            </button>
+            {!isDesktop && settings.trigger}
           </div>
 
           <header className="om-topbar-banner">
@@ -915,20 +909,20 @@ function Chapter({
                   aria-expanded={scopeOpen}
                   onClick={() => toggleTopPanel('scope')}
                 >
-                  <span className="om-scope-label">当前范围</span>
+                  <span className="om-scope-label">{t('当前范围', 'Scope')}</span>
                   <span className="om-scope-value">
                     {space.subject} · {space.chapter}
                   </span>
                   <span className="om-scope-count">
-                    {coveredUnits}/{coverageEntries.length} 单元
+                    {coveredUnits}/{coverageEntries.length} {t('单元', coverageEntries.length === 1 ? 'unit' : 'units')}
                   </span>
                   {space.sprint && (
                     <span className="om-badge om-badge-warn">
                       {space.sprint.brief
-                        ? '单卡'
+                        ? t('单卡', 'One card')
                         : space.sprint.minutes
-                          ? space.sprint.minutes + ' 分钟'
-                          : '冲刺'}
+                          ? space.sprint.minutes + t(' 分钟', ' min')
+                          : t('冲刺', 'Sprint')}
                     </span>
                   )}
                   {scopeOpen ? <ChevronUp aria-hidden /> : <ChevronDown aria-hidden />}
@@ -936,7 +930,7 @@ function Chapter({
               </div>
 
               <div className="om-topbar-right">
-                <div className="om-segmented" role="group" aria-label="学习模式">
+                <div className="om-segmented" role="group" aria-label={t('学习模式', 'Study mode')}>
                   {(Object.keys(modes) as Workbench['study_mode'][]).map((mode) => (
                     <button
                       type="button"
@@ -972,11 +966,11 @@ function Chapter({
                   <span>
                     {space.sprint
                       ? space.sprint.brief
-                        ? '冲刺中 · 单卡'
+                        ? t('冲刺中 · 单卡', 'Sprint · One card')
                         : space.sprint.minutes
-                          ? '冲刺中 · ' + space.sprint.minutes + ' 分钟'
-                          : '冲刺中'
-                      : '10 分钟冲刺'}
+                          ? t('冲刺中 · ', 'Sprint · ') + space.sprint.minutes + t(' 分钟', ' min')
+                          : t('冲刺中', 'In sprint')
+                      : t('10 分钟冲刺', '10 min sprint')}
                   </span>
                 </button>
                 {(!server || server !== webOrigin) && (
@@ -985,20 +979,21 @@ function Chapter({
                 <button
                   type="button"
                   className="om-icon-btn om-desktop-only"
-                  aria-label="折叠右栏"
+                  aria-label={t('折叠右栏', 'Toggle review')}
                   aria-expanded={!rightCollapsed}
                   aria-controls="om-pane-right"
-                  title="折叠/展开右栏 (Ctrl+J)"
+                  title={t('折叠/展开右栏 (Ctrl+J)', 'Toggle review (Ctrl+J)')}
                   onClick={() => setRightCollapsed((v) => !v)}
                 >
                   <PanelRight aria-hidden />
                 </button>
+                {isDesktop && settings.trigger}
               </div>
             </div>
 
             {scopeOpen && (
-              <div className="om-scope-panel" role="region" aria-label="学习范围">
-                <ul className="om-coverage" aria-label="学科覆盖范围">
+              <div className="om-scope-panel" role="region" aria-label={t('学习范围', 'Study scope')}>
+                <ul className="om-coverage" aria-label={t('学科覆盖范围', 'Subject coverage')}>
                   {coverageEntries.map(([name, chapters]) => {
                     const count = chapters.filter((c) => space.available_chapters?.includes(c)).length
                     const complete = count > 0 && count === chapters.length
@@ -1006,7 +1001,7 @@ function Chapter({
                       <li key={name} className={complete ? 'included' : ''}>
                         {complete ? <CircleCheck aria-hidden /> : <CircleDashed aria-hidden />}
                         <span className="shrink-0">
-                          {complete ? '已覆盖' : count ? '部分覆盖' : '未覆盖'}
+                          {complete ? t('已覆盖', 'Covered') : count ? t('部分覆盖', 'Partial') : t('未覆盖', 'Uncovered')}
                         </span>
                         <span>
                           {name}
@@ -1030,7 +1025,7 @@ function Chapter({
         </div>
 
         {creatingSpace && (
-          <div className="om-inline-bar" role="region" aria-label="新建学习空间">
+          <div className="om-inline-bar" role="region" aria-label={t('新建学习空间', 'Create a space')}>
             <div className="om-inline-bar-inner">
               <SpaceCreateForm onCancel={() => setActiveTopPanel(null)} />
             </div>
@@ -1038,17 +1033,17 @@ function Chapter({
         )}
 
         {space.sprint ? (
-          <section className="om-sprint-active" aria-label="冲刺状态" ref={sprintBarRef} tabIndex={-1}>
+          <section className="om-sprint-active" aria-label={t('冲刺状态', 'Sprint status')} ref={sprintBarRef} tabIndex={-1}>
             <div className="om-sprint-active-meta">
               <strong>
                 {space.sprint.brief
-                  ? '单卡练习'
+                  ? t('单卡练习', 'One card')
                   : space.sprint.minutes
-                    ? '冲刺中 · ' + space.sprint.minutes + ' 分钟'
-                    : '按优先级冲刺'}
+                    ? t('冲刺中 · ', 'Sprint · ') + space.sprint.minutes + t(' 分钟', ' min')
+                    : t('按优先级冲刺', 'Priority sprint')}
               </strong>
               {space.sprint.minutes && <SprintClock space={space} />}
-              <span>原进度已保留，时间到后不会自动交卷。</span>
+              <span>{t('原进度已保留，时间到后不会自动交卷。', 'Progress saved. The timer will not submit your work.')}</span>
             </div>
             <button
               disabled={isPending}
@@ -1057,7 +1052,7 @@ function Chapter({
                 mutate({ end_sprint: true })
               }}
             >
-              退出冲刺
+              {t('退出冲刺', 'Exit sprint')}
             </button>
           </section>
         ) : (
@@ -1080,7 +1075,8 @@ function Chapter({
         )}
       </div>
 
-      <div className="om-mobile-switcher" role="group" aria-label="工作区切换">
+      {settings.drawer}
+      <div className="om-mobile-switcher" role="group" aria-label={t('工作区切换', 'Workbench panes')}>
         {mobilePanes.map((pane) => (
           <button
             key={pane.id}
@@ -1089,7 +1085,7 @@ function Chapter({
             aria-pressed={mobilePane === pane.id}
             onClick={() => setMobilePane(pane.id)}
           >
-            {pane.label}
+            {t(pane.label[0], pane.label[1])}
           </button>
         ))}
       </div>
@@ -1103,15 +1099,15 @@ function Chapter({
         {(sourceRefresh || offlineError || error) && (
           <div className="om-workspace-alerts">
             {sourceRefresh === 'pending' ? (
-              <p role="status" className="om-offline-alert">正在刷新学习内容…</p>
+              <p role="status" className="om-offline-alert">{t('正在刷新学习内容…', 'Refreshing study materials…')}</p>
             ) : sourceRefresh ? (
               <div role="alert" className="om-offline-alert">
-                {sourceRefresh === 'history' ? '学习记录已删除' : '资料已变更'}，暂时无法刷新学习内容。
-                <button onClick={() => refreshWorkspace(sourceRefresh)}>重试刷新</button>
+                {sourceRefresh === 'history' ? t('学习记录已删除', 'History deleted') : t('资料已变更', 'Materials updated')}{t('，暂时无法刷新学习内容。', '. Unable to refresh the study view.')}
+                <button onClick={() => refreshWorkspace(sourceRefresh)}>{t('重试刷新', 'Retry refresh')}</button>
               </div>
             ) : offlineError && (
               <p role="alert" className="om-offline-alert">
-                离线作答中，连接恢复后可重试保存。
+                {t('离线作答中，连接恢复后可重试保存。', 'Working offline. Retry saving when reconnected.')}
               </p>
             )}
             {error && (
@@ -1122,7 +1118,7 @@ function Chapter({
           </div>
         )}
 
-        <aside id="om-pane-left" className="om-pane-left" aria-label="资料与目录">
+        <aside id="om-pane-left" className="om-pane-left" aria-label={t('资料与目录', 'Sources')}>
           {showSources ? (
             <section className="om-pane-section">
               <Materials workbench={space} refresh={(doc, pages) => refreshWorkspace('materials', doc, pages)} />
@@ -1130,7 +1126,7 @@ function Chapter({
           ) : (
             <section className="om-pane-section">
               <p className="om-muted-note">
-                {space.draft ? '测验进行中，学习资料与章节目录已暂时隐藏。' : '冲刺进行中，可专注于当前优先任务。'}
+                {space.draft ? t('测验进行中，学习资料与章节目录已暂时隐藏。', 'Sources and outline are hidden during the quiz.') : t('冲刺进行中，可专注于当前优先任务。', 'Sprint in progress. Focus on your priorities.')}
               </p>
             </section>
           )}
@@ -1139,19 +1135,19 @@ function Chapter({
               <div className="om-section-header">
                 <h2 className="om-section-title">
                   <List aria-hidden />
-                  本章目录
+                  {t('本章目录', 'Chapter outline')}
                 </h2>
-                <span className="om-muted-note">{cards.length} 个考点</span>
+                <span className="om-muted-note">{cards.length} {t('个考点', cards.length === 1 ? 'topic' : 'topics')}</span>
               </div>
-              <nav className="om-outline" aria-label="本章目录">
+              <nav className="om-outline" aria-label={t('本章目录', 'Chapter outline')}>
                 {cards.map(({ topic }, index) => {
                   const masteryState = space.result?.summary.mastery[topic]
                   const badge = masteryState
-                    ? { label: masteryLabels[masteryState] ?? masteryState, tone: masteryBadgeClass(masteryState) }
+                    ? { label: masteryLabel(t, masteryState), tone: masteryBadgeClass(masteryState) }
                     : space.material_space && space.candidate_topics.includes(topic)
-                      ? { label: '待练习', tone: 'om-badge om-badge-accent' }
+                      ? { label: t('待练习', 'Practice due'), tone: 'om-badge om-badge-accent' }
                       : index === position && !space.practice && !space.quiz_pending
-                        ? { label: '阅读中', tone: 'om-badge om-badge-accent' }
+                        ? { label: t('阅读中', 'Reading'), tone: 'om-badge om-badge-accent' }
                         : null
                   return (
                     <button
@@ -1180,11 +1176,11 @@ function Chapter({
               <div className="om-section-header">
                 <h2 className="om-section-title">
                   <List aria-hidden />
-                  本章考点
+                  {t('本章考点', 'Chapter topics')}
                 </h2>
-                <span className="om-muted-note">{result.attempts.length} 个考点</span>
+                <span className="om-muted-note">{result.attempts.length} {t('个考点', result.attempts.length === 1 ? 'topic' : 'topics')}</span>
               </div>
-              <nav className="om-outline" aria-label="本章考点">
+              <nav className="om-outline" aria-label={t('本章考点', 'Chapter topics')}>
                 {result.attempts.map(({ topic, question_id }, index) => {
                   const state = result.summary.mastery[topic]
                   const label = (
@@ -1195,7 +1191,7 @@ function Chapter({
                       <span className="truncate flex-1">{topic}</span>
                       {state && (
                         <span className={masteryBadgeClass(state) + ' om-topic-badge'}>
-                          {masteryLabels[state] ?? state}
+                          {masteryLabel(t, state)}
                         </span>
                       )}
                     </>
@@ -1232,6 +1228,7 @@ function Chapter({
                 window.location.replace('/')
               }}
             />
+            {settings.trigger}
           </section>
         </aside>
 
@@ -1253,13 +1250,14 @@ function Chapter({
 }
 
 function App() {
+  const { t } = useLanguage()
   const [ready, setReady] = useState(!storageUnavailable)
   if (!ready)
     return (
       <main className="om-standalone">
-        <h1>连接 OpenMind</h1>
-        <p role="alert">无法读取本机连接设置。可以使用本机资料库，或临时连接服务器。</p>
-        <button type="button" onClick={() => setReady(true)}>打开本地独立模式</button>
+        <h1>{t('连接 OpenMind', 'Connect to OpenMind')}</h1>
+        <p role="alert">{t('无法读取本机连接设置。可以使用本机资料库，或临时连接服务器。', 'Cannot read connection settings. Use local storage or connect temporarily.')}</p>
+        <button type="button" onClick={() => setReady(true)}>{t('打开本地独立模式', 'Use standalone mode')}</button>
         <Connection open onReady={() => setReady(true)} />
       </main>
     )
@@ -1267,7 +1265,7 @@ function App() {
     <>
       {storageUnavailable && server && (
         <p className="om-temp-banner wrap-anywhere">
-          本次临时连接 {server}，请在离开前确认作答已保存。
+          {t(`本次临时连接 ${server}，请在离开前确认作答已保存。`, `Temporary connection to ${server}. Check that your work is saved before leaving.`)}
         </p>
       )}
       <Workspace />
@@ -1276,6 +1274,7 @@ function App() {
 }
 
 function Workspace() {
+  const { t } = useLanguage()
   const catalog = useQuery({
     queryKey: ['spaces'],
     queryFn: async () => {
@@ -1309,14 +1308,14 @@ function Workspace() {
   if (offline.isLoading)
     return (
       <p role="status" className="om-status-screen">
-        正在恢复本机草稿…
+        {t('正在恢复本机草稿…', 'Restoring local draft…')}
       </p>
     )
   const space = error instanceof AccessDenied ? undefined : study.data ?? (error && offline.data)
   if (!error && !selected && catalog.data?.length === 0)
     return (
       <main className="om-standalone">
-        <h1>新建学习空间</h1>
+        <h1>{t('新建学习空间', 'Create a space')}</h1>
         <SpaceCreateForm />
         <Connection />
       </main>
@@ -1328,19 +1327,19 @@ function Workspace() {
           {error instanceof AccessDenied
             ? error.message
             : error
-              ? server ? '无法打开学习空间，请检查连接后重试。' : '无法打开本机资料库。' + error.message
-              : '学习空间不存在'}
+              ? server ? t('无法打开学习空间，请检查连接后重试。', 'Cannot open the space. Check your connection and retry.') : t('无法打开本机资料库。', 'Cannot open the local vault. ') + error.message
+              : t('学习空间不存在', 'Space not found')}
         </p>
         <Connection open={!!error} />
         <a className="inline-flex items-center underline" href="/">
-          返回学习空间
+          {t('返回学习空间', 'Back to spaces')}
         </a>
       </main>
     )
   if (!space)
     return (
       <p role="status" className="om-status-screen">
-        正在打开学习空间…
+        {t('正在打开学习空间…', 'Opening space…')}
       </p>
     )
   return <Chapter key={space.id} space={space} catalog={catalog.data ?? [space]} offlineError={error} />
@@ -1348,6 +1347,6 @@ function Workspace() {
 
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={client}>
-    <RouterProvider router={router} />
+    <LanguageProvider><RouterProvider router={router} /></LanguageProvider>
   </QueryClientProvider>,
 )

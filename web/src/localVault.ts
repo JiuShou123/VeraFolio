@@ -1,6 +1,9 @@
 import type { Action, Attempt, BatchResult, Card, Citation, DraftSubmission, Question, Space, SprintRequest, Workbench } from './api'
 import { convention, demo, lesson, permits, rearTopics, type LocalQuestion } from './demo'
 import { planSprint, replay, submit } from './ledger'
+import {
+  confirmTutor, consentActive, localSettings, previewTutor, revoke, type Confirmation, type TutorRequest,
+} from './providers'
 import { openSQLite, type LocalVaultPort } from './sqlite'
 
 type Document = {
@@ -202,7 +205,7 @@ function view(space: Workspace): Workbench {
   const state: Workbench = {
     id, subject, chapter, position, coverage, study_mode, conflict, sprint, sprint_started_at, sprint_done,
     available_chapters: [chapter], material_space: !sample, reading_only: !questions.length,
-    outbound_consent: false, tutor_available: false, candidate_topics: [],
+    outbound_consent: consentActive(id), tutor_available: !!localSettings().models, candidate_topics: [],
     cards: showing || practice ? [] : cards, diagram, questions: showing ? selected.map(visible) : [],
     draft: showing && batch && !batch.submitted
       ? { batch_token: round, sheet: batch.sheet, revision: batch.revision } : null,
@@ -350,9 +353,17 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
   const [, id, resource, key] = path.split('/')
   if (!resource && method === 'DELETE') {
     await db.execute('DELETE FROM spaces WHERE id=?', [id])
+    revoke(id)
     return
   }
   const { space, commit } = await load(db, id)
+  if (resource === 'tutor') {
+    if (method === 'DELETE' && key === 'consent') return revoke(id)
+    const state = view(space)
+    state.cards = pool(space).cards
+    if (method === 'POST' && key === 'preview') return previewTutor(state, body as TutorRequest)
+    if (method === 'POST' && key === 'stream') return confirmTutor(state, body as Confirmation)
+  }
   if (!resource && method === 'GET') return view(space)
   if (!resource && method === 'PATCH') {
     study(space, body as Action)
