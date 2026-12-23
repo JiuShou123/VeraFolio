@@ -94,6 +94,12 @@ Use `D:/Projects/DeepTutor` only as a read-only reference for architecture and i
 
 Apply Ponytail in full mode and `academic-humanizer` for prose. Use red-green TDD at the five existing seams only. Verify the running bilingual workbench with synthetic data at 1440x900 and 360x800. Capture and inspect actual screenshots, fix defects and recapture affected views. Keep controls accessible with a keyboard and touch, preserve in-flow study actions and respect the mobile safe area. Record tests and visual evidence for each ticket.
 
+## Release acceptance
+
+[Issue 15](issues/15-three-platform-packaging-and-v0.2-release.md) covers the final builds, upgrade checks, documentation and publication. Use the [DeepTutor README](https://github.com/HKUDS/DeepTutor#readme) and [Google NotebookLM](https://notebook.google/) as references for explaining the product. Write an original bilingual guide that starts with a learner's question and follows one chapter through practice and review. Use actual VeraFolio screenshots and distinguish offline study from optional network services.
+
+After verification and review, publish the tested revision on `main` as the latest GitHub release, `v0.2.0`. Link the verified downloads and checksums from the README. This replaces the pre-release version comparison in #22. Remove old client links and version references from the repository homepage in both languages. Preserve historical releases, tags and assets, the separate 11408 bank release and the [migration guide](../../docs/migration.md).
+
 ## Out of Scope
 
 - Multi-channel IM chatbot integrations (WeChat/Telegram/Slack bots), parental/guardian account hierarchies, and long-form video streaming players.
