@@ -371,6 +371,16 @@ class KnowledgeVault:
         )
         await db.execute(
             text("""
+            CREATE TABLE IF NOT EXISTS study_records (
+                space_id uuid REFERENCES spaces ON DELETE CASCADE,
+                document_id uuid, kind text, id text, body jsonb NOT NULL,
+                PRIMARY KEY (space_id, kind, id),
+                FOREIGN KEY (space_id, document_id) REFERENCES source_documents ON DELETE CASCADE
+            )
+        """)
+        )
+        await db.execute(
+            text("""
             CREATE TABLE IF NOT EXISTS source_pages (
                 space_id uuid, document_id uuid, page_no int, page_text text NOT NULL,
                 parse_status text GENERATED ALWAYS AS

@@ -19,6 +19,7 @@ export function saveMessage(t: Translate, status: SaveStatus) {
 
 export const Privacy = createContext<{
   space: string
+  tutorAvailable: boolean
   preview: HTMLElement | null
   previewToken?: string
   setPreviewToken: (token?: string) => void

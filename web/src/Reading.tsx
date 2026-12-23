@@ -4,6 +4,7 @@ import { BookMarked, Lightbulb } from 'lucide-react'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { readStep, request, type Citation } from './api'
 import { Privacy } from './Privacy'
+import { Selectable } from './Selection'
 
 export function locator(t: Translate, { page, label }: Pick<Citation, 'page' | 'label'>) {
   return label && label !== 'Page ' + page ? label : t(`第 ${page} 页`, `Page ${page}`)
@@ -47,7 +48,7 @@ export function SourceReview({ source, quiz, close }: { source: UseQueryResult<C
     </form> : <>
       {answer && <p role="status">{answer === chars.slice(split).join('').trim()
         ? t('与原文一致。', 'Exact match.') : t('请对照原文核对差异。', 'Compare your response with the passage.')}</p>}
-      <p className="whitespace-pre-wrap">{text}</p>
+      <Selectable citation={unit}><p className="whitespace-pre-wrap">{unit.page_text}</p></Selectable>
       <Figures citation={unit} />
       <Reading citation={unit} />
     </>}
@@ -68,13 +69,13 @@ function Step({ url }: { url: string }) {
   return <p role="status">{text || t('正在加载推导…', 'Loading steps…')}</p>
 }
 
-export function CitedPage({ citation: { page_text, passage } }: { citation: Citation }) {
-  const start = page_text.indexOf(passage)
+export function CitedPage({ citation: { page_text, passage }, offset }: { citation: Citation; offset?: number }) {
+  const start = offset === undefined ? page_text.indexOf(passage) : Array.from(page_text).slice(0, offset).join('').length
   if (start < 0) return page_text
   return <>{page_text.slice(0, start)}<mark>{passage}</mark>{page_text.slice(start + passage.length)}</>
 }
 
-export function Reading({ url, citation }: { url?: string; citation: Citation }) {
+export function Reading({ url, citation, offset }: { url?: string; citation: Citation; offset?: number }) {
   const { t } = useLanguage()
   const [open, setOpen] = useState<'step' | 'citation' | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -120,9 +121,11 @@ export function Reading({ url, citation }: { url?: string; citation: Citation })
           <h2>
             {citation.document} · {locator(t, citation)}
           </h2>
-          <p className="whitespace-pre-line mt-3">
-            <CitedPage citation={citation} />
-          </p>
+          <Selectable citation={citation}>
+            <p className="whitespace-pre-line mt-3">
+              <CitedPage citation={citation} offset={offset} />
+            </p>
+          </Selectable>
           <Figures citation={citation} />
           <button onClick={close}>{t('收起原文', 'Hide source')}</button>
         </section>

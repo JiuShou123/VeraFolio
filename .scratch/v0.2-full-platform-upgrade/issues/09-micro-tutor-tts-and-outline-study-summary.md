@@ -4,7 +4,7 @@
 
 **Blocked by:** 02: Collapsible Corner Profile/Settings Hub, ReadinessMatrix, Main/Task Models & Dual-Axis i18n, 04: Observable Multi-Format Ingestion, Embedded Figure Extraction & Single-File Recovery
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Selecting text or a formula in reading or summary cards surfaces an accessible in-flow action bar (`微追问 | 朗读`) without auto-playing audio or triggering an unrequested LLM call (Seam 5).
 - [ ] Opening a **MicroTutorThread** anchors the conversation to the exact `(document_id, unit_index, quote)` span, persists inside **LocalVault**, and keeps local clarifications separate from the main session stream (Seam 2 and Seam 5).
