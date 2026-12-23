@@ -67,7 +67,7 @@ export function AttemptGrade({
               <label>
                 {t('更正答案', 'Correct answer key')}
                 <select
-                  className="mt-2 block min-h-[44px] w-full rounded-lg border bg-white px-2"
+                  className="mt-2 block w-full rounded-lg border bg-(--bg-surface) px-2"
                   name="answer"
                   defaultValue=""
                   disabled={pending}

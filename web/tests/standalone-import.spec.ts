@@ -101,7 +101,7 @@ test('a persisted textbook figure follows the cited unit and disappears on exclu
   await expect(materials).toContainText('已排除第 1 页')
   await openPane(page, '学习主区')
   await expect(article).toContainText('Moon and ocean')
-  await expect(page.locator('img')).toHaveCount(0)
+  await expect(page.locator('img:not([src^="/brand/"])')).toHaveCount(0)
 })
 
 test('a slide label selects the exact reading and search anchor', async ({ page }) => {

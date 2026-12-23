@@ -52,7 +52,6 @@ import { Sprint, SprintClock } from './Sprint'
 import { Queue } from './Queue'
 import { Consent, Tutor, WidgetText } from './Tutor'
 import { Privacy } from './Privacy'
-import './styles.css'
 import './quiz.css'
 import { LanguageProvider, useLanguage } from './language'
 import { MemoryEditor, Brief } from './LearnerMemory'
@@ -958,7 +957,7 @@ function Chapter({
                   onClick={() => toggleTopPanel('scope')}
                 >
                   <span className="om-scope-label"><BookOpen aria-hidden />{t('当前范围', 'Scope')}</span>
-                  <span className="om-scope-value">
+                  <span className="sr-only">
                     {space.subject} · {space.chapter}
                   </span>
                   <span className="om-scope-count">

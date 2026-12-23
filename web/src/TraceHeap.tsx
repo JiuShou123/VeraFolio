@@ -101,13 +101,13 @@ export function TraceHeap({ frame, changes, target, onTarget }: {
         const label = id + ' · ' + value
         return <g key={id} data-node={id} transform={`translate(${x}, ${y})`} textAnchor="middle">
           <title>{id} · {frame.heap_nodes[id]}</title>
-          <rect x="-43" y="-24" width="86" height="48" rx="8" fill={target === id ? '#fffbeb' : '#fff'}
-            stroke={target === id ? '#b45309' : '#57534e'} strokeWidth={target === id ? 3 : 1}/>
+          <rect x="-43" y="-24" width="86" height="48" rx="8" fill={target === id ? 'var(--status-warn-bg)' : 'var(--bg-surface)'}
+            stroke={target === id ? 'var(--status-warn-fg)' : 'var(--ink-muted)'} strokeWidth={target === id ? 3 : 1}/>
           <text y={fields.length ? -3 : 5}>{label.length <= 10 ? label : label.slice(0, 9) + '…'}</text>
-          <text y="14" fill="#57534e">{fields.join(', ').slice(0, 10)}</text>
+          <text y="14" fill="var(--ink-muted)">{fields.join(', ').slice(0, 10)}</text>
         </g>
       })}
-      {stroke && <path d={stroke.path} fill="none" stroke="#b45309" strokeWidth="3" markerEnd={`url(#${marker})`} />}
+      {stroke && <path d={stroke.path} fill="none" stroke="var(--status-warn-fg)" strokeWidth="3" markerEnd={`url(#${marker})`} />}
     </svg>
   </div>
 }

@@ -81,7 +81,7 @@ function QuizHelp({ space, pending, study, id }: QuizProps & { id: string }) {
           <textarea
             name="doubt"
             aria-label={t('本题疑问', 'Question note')}
-            className="mt-2 w-full rounded-lg border bg-white p-3"
+            className="mt-2 w-full rounded-lg border bg-(--bg-surface) p-3"
             autoFocus
             required
             maxLength={500}
