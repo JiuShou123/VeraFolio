@@ -26,8 +26,8 @@ async function restoreWalkthrough(page: Page) {
   await openPane(page, '学习主区')
 }
 
-test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => {
-  test('viewport-fit=cover, Variant A palette tokens, and single-row desktop top bar', async ({ page }) => {
+test.describe('VeraFolio study workbench', () => {
+  test('viewport-fit=cover, theme palette, and single-row desktop top bar', async ({ page }) => {
     await page.goto('/')
 
     const viewport = await page.locator('meta[name="viewport"]').getAttribute('content')
@@ -48,10 +48,11 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
     })
     expect(hasSafeAreaCss).toBe(true)
 
-    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(250, 250, 249)')
+    const dark = test.info().project.use.colorScheme === 'dark'
+    await expect(page.locator('body')).toHaveCSS('background-color', dark ? 'rgb(11, 15, 23)' : 'rgb(250, 250, 249)')
     const primaryBtn = page.getByRole('button', { name: '下一张' })
-    await expect(primaryBtn).toHaveCSS('background-color', 'rgb(24, 24, 27)')
-    await expect(primaryBtn).toHaveCSS('color', 'rgb(255, 255, 255)')
+    await expect(primaryBtn).toHaveCSS('background-color', dark ? 'rgb(96, 165, 250)' : 'rgb(29, 78, 216)')
+    await expect(primaryBtn).toHaveCSS('color', dark ? 'rgb(19, 28, 46)' : 'rgb(255, 255, 255)')
 
     await expect(page.getByRole('combobox', { name: '切换学习空间' })).toBeVisible()
     await expect(page.getByRole('button', { name: '新建空间' })).toBeVisible()
@@ -409,11 +410,11 @@ test.describe('Editorial Academic Stone three-pane redesign (Variant A)', () => 
       const ledger = page.getByRole('tabpanel', { name: '掌握账本' })
       await expect(ledger.getByRole('alert')).toContainText('教材约定冲突')
       await expect(ledger.getByRole('alert')).toContainText('相关考点暂停计分')
-      await expect(ledger.getByRole('alert')).toHaveCSS('border-radius', '11px')
+      await expect(ledger.getByRole('alert')).toHaveCSS('border-radius', '12px')
       await openPane(page, '学习主区')
-      await expect(page.getByRole('region', { name: '教材约定冲突' })).toHaveCSS('border-radius', '11px')
+      await expect(page.getByRole('region', { name: '教材约定冲突' })).toHaveCSS('border-radius', '12px')
       await openPane(page, '资料与目录')
-      await expect(page.locator('.source').first()).toHaveCSS('border-radius', '11px')
+      await expect(page.locator('.source').first()).toHaveCSS('border-radius', '12px')
       expect(await page.evaluate(() => document.querySelectorAll('aside aside').length)).toBe(0)
     } finally {
       await request.delete('/api/spaces/' + id)

@@ -106,7 +106,7 @@ export function Reading({ url, citation, offset }: { url?: string; citation: Cit
             {t('查看推导', 'View steps')}
           </button>
         )}
-        <button aria-expanded={open === 'citation'} onClick={(e) => toggle(e.currentTarget, 'citation')}>
+        <button className="om-view-source" aria-expanded={open === 'citation'} onClick={(e) => toggle(e.currentTarget, 'citation')}>
           <BookMarked aria-hidden />
           {t('回到原文', 'View source')}
         </button>

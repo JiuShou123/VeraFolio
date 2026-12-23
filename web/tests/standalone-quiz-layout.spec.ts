@@ -31,6 +31,27 @@ for (const language of ['zh-CN', 'en-US']) {
       await links.last().press('Enter')
       await expect(page.getByRole('group', { name: /^5\./ })).toBeFocused()
     })
+
+    test('the first review link leads to the priority question and a fresh variant', async ({ page }, info) => {
+      await page.getByLabel(en ? 'Batch answers' : '批量作答').fill('A,B?,A,跳,D')
+      await page.getByRole('button', { name: en ? 'Submit quiz' : '确认交卷' }).click()
+      const summary = page.getByRole('region', { name: en ? 'Submission summary' : '交卷摘要' })
+      await expect(summary).toBeFocused()
+      const next = summary.getByRole('link').first()
+      await expect(next).toHaveAccessibleName(en ? /Review Question 3.*循环队列判满/ : /先回顾第 3 题.*循环队列判满/)
+      await expect(next).toBeInViewport({ ratio: 1 })
+      await page.screenshot({ path: info.outputPath('summary.png') })
+      await next.press('Enter')
+      const question = page.getByRole('region', { name: /3.*循环队列判满/ })
+      await expect(question).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(question.getByRole('button', { name: en ? 'Dispute answer' : '提出异议' })).toBeFocused()
+      const review = question.getByRole('button', { name: en ? 'Review · 循环队列判满' : '补弱 · 循环队列判满' })
+      await expect(review).toBeInViewport({ ratio: 1 })
+      await page.screenshot({ path: info.outputPath('review.png') })
+      await review.press('Enter')
+      await expect(page.getByRole('region', { name: en ? 'Variant practice' : '变式练习' })).toBeFocused()
+    })
   })
 }
 

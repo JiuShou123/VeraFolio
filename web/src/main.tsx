@@ -5,6 +5,9 @@ import { createRootRoute, createRoute, createRouter, RouterProvider } from '@tan
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
+  Layers,
+  NotebookText,
   ChevronDown,
   ChevronUp,
   CircleCheck,
@@ -50,6 +53,7 @@ import { Queue } from './Queue'
 import { Consent, Tutor, WidgetText } from './Tutor'
 import { Privacy } from './Privacy'
 import './styles.css'
+import './quiz.css'
 import { LanguageProvider, useLanguage } from './language'
 import { MemoryEditor, Brief } from './LearnerMemory'
 import { useSettings } from './Settings'
@@ -313,6 +317,7 @@ function Chapter({
   const [activeTopPanel, setActiveTopPanel] = useState<'scope' | 'create' | 'sprint' | null>(null)
   const [rightTab, setRightTab] = useState<RightTab>(defaultTab)
   const [mobilePane, setMobilePane] = useState<MobilePane>('center')
+  const [progressHost, setProgressHost] = useState<HTMLDivElement | null>(null)
   const [sheetHost, setSheetHost] = useState<HTMLDivElement | null>(null)
   const [previewHost, setPreviewHost] = useState<HTMLDivElement | null>(null)
   const [previewToken, setPreviewToken] = useState<string>()
@@ -510,10 +515,10 @@ function Chapter({
         ) : (
           <>
             {citation && (
-              <div className="om-panel-card">
+              <div className="om-evidence">
                 <div className="om-section-header">
-                  <span className="om-section-title">{t('原文引用证据', 'Source citation')}</span>
-                  <span className="om-badge om-badge-accent">{locator(t, citation)}</span>
+                  <h2 className="om-section-title"><BookOpen aria-hidden /> {t('原文引用证据', 'Source citation')}</h2>
+                  <span className="om-badge om-badge-ok">{locator(t, citation)}</span>
                 </div>
                 <p className="om-muted-note">{citation.document}</p>
                 <Selectable citation={citation}>
@@ -700,6 +705,7 @@ function Chapter({
             space={space}
             pending={isPending}
             study={mutate}
+            progressHost={quizDock && !leftCollapsed ? progressHost : null}
             sheetHost={quizDock && !rightCollapsed ? sheetHost : null}
             onSubmitted={() => {
               setFocusSummary(true)
@@ -757,13 +763,9 @@ function Chapter({
             )}
             {card && (
               <>
-                <div className="om-card-header">
-                  <div>
-                    <div className="eyebrow">
-                      {space.material_space ? t('资料回看', 'Source review') : t('本章精读', 'Chapter reading')} · {t(`第 ${position + 1} / ${cards.length} 张`, `Card ${position + 1} of ${cards.length}`)}
-                    </div>
-                    <h1 aria-live="polite">{card.title}</h1>
-                  </div>
+                <div className="om-reading-title">
+                  <h1 aria-live="polite">{card.title}</h1>
+                  <span>{space.material_space ? t('资料回看', 'Source review') : t('本章精读', 'Chapter reading')}</span>
                 </div>
                 <InkLayer citation={space.quiz_pending ? undefined : card.citation}>
                   <WidgetText text={card.body} space={space} onPrompt={showTutor ? text => prefill.current!(text) : undefined}
@@ -845,6 +847,10 @@ function Chapter({
                     <ArrowLeft aria-hidden />
                     {t('上一张', 'Previous')}
                   </button>
+                  <div className="om-reading-progress">
+                    <progress aria-label={t('阅读进度', 'Reading progress')} max={cards.length} value={position + 1} />
+                    <span>{t(`第 ${position + 1} / ${cards.length} 张`, `Card ${position + 1} of ${cards.length}`)}</span>
+                  </div>
                   {position < cards.length - 1 ? (
                     <button
                       disabled={isPending}
@@ -905,7 +911,10 @@ function Chapter({
             </button>
             <div className="om-brand">
               <img src="/brand/color-logo.svg" alt="" width="32" height="32" />
-              <img src="/brand/topbar-word.svg" alt="VeraFolio" width="90" height="29" />
+              <span className="om-word">
+                <img src="/brand/topbar-word.svg" alt="VeraFolio" width="90" height="29" />
+                <img src="/brand/dark-word.svg" alt="VeraFolio" width="120" height="29" />
+              </span>
               {ui === 'zh-CN' && <span>知隅</span>}
             </div>
             <div className="om-space-wrap">
@@ -948,12 +957,12 @@ function Chapter({
                   aria-expanded={scopeOpen}
                   onClick={() => toggleTopPanel('scope')}
                 >
-                  <span className="om-scope-label">{t('当前范围', 'Scope')}</span>
+                  <span className="om-scope-label"><BookOpen aria-hidden />{t('当前范围', 'Scope')}</span>
                   <span className="om-scope-value">
                     {space.subject} · {space.chapter}
                   </span>
                   <span className="om-scope-count">
-                    {coveredUnits}/{coverageEntries.length} {t('单元', coverageEntries.length === 1 ? 'unit' : 'units')}
+                    {coveredUnits}/{coverageEntries.length} <span>{t('单元', coverageEntries.length === 1 ? 'unit' : 'units')}</span>
                   </span>
                   {space.sprint && (
                     <span className="om-badge om-badge-warn">
@@ -988,6 +997,7 @@ function Chapter({
                 <button
                   type="button"
                   className="om-sprint-btn"
+                  title={t('10 分钟冲刺', '10 min sprint')}
                   aria-pressed={!!space.sprint || sprintOpen}
                   disabled={creating || isPending || (space.reading_only && !card && !space.sprint)}
                   onClick={() => {
@@ -1002,7 +1012,7 @@ function Chapter({
                   }}
                 >
                   <Zap aria-hidden />
-                  <span>
+                  <span className="om-sprint-label">
                     {space.sprint
                       ? space.sprint.brief
                         ? t('冲刺中 · 单卡', 'Sprint · One card')
@@ -1174,23 +1184,9 @@ function Chapter({
               <p className="om-muted-note">
                 {space.draft ? t('测验进行中，学习资料与章节目录已暂时隐藏。', 'Sources and outline are hidden during the quiz.') : t('冲刺进行中，可专注于当前优先任务。', 'Sprint in progress. Focus on your priorities.')}
               </p>
+              {quizDock && <div ref={setProgressHost} />}
             </section>
           )}
-          {showReading && !sourceRefresh && !space.quiz_pending &&
-            <button className="mx-3" aria-expanded={showSummary} onClick={() => {
-              setShowDeck(false)
-              setShowSummary(true)
-              jumpToCenter('study-summary')
-            }}>{t('资料信息汇总', 'Study summary')}</button>}
-          {showSources && !sourceRefresh && !space.quiz_pending && space.material_space &&
-            <Generate space={space} pending={isPending} start={generate_quiz =>
-              mutate({ generate_quiz }, { onSuccess: () => jumpToCenter() })} />}
-          {showSources && !sourceRefresh && !space.quiz_pending &&
-            <button className="mx-3" aria-expanded={showDeck} onClick={() => {
-              setShowSummary(false)
-              setShowDeck(true)
-              jumpToCenter('flashcards')
-            }}>{t('生成闪卡', 'Create flashcards')}</button>}
           {showSources && card && (
             <section className="om-pane-section">
               <div className="om-section-header">
@@ -1221,9 +1217,6 @@ function Chapter({
                         mutate({ position: index })
                       }}
                     >
-                      <span className="om-topic-idx" aria-hidden>
-                        {index + 1}
-                      </span>
                       <span className="truncate flex-1">{topic}</span>
                       {badge && <span className={badge.tone + ' om-topic-badge'}>{badge.label}</span>}
                     </button>
@@ -1242,13 +1235,10 @@ function Chapter({
                 <span className="om-muted-note">{result.attempts.length} {t('个考点', result.attempts.length === 1 ? 'topic' : 'topics')}</span>
               </div>
               <nav className="om-outline" aria-label={t('本章考点', 'Chapter topics')}>
-                {result.attempts.map(({ topic, question_id }, index) => {
+                {result.attempts.map(({ topic, question_id }) => {
                   const state = result.summary.mastery[topic]
                   const label = (
                     <>
-                      <span className="om-topic-idx" aria-hidden>
-                        {index + 1}
-                      </span>
                       <span className="truncate flex-1">{topic}</span>
                       {state && (
                         <span className={masteryBadgeClass(state) + ' om-topic-badge'}>
@@ -1273,22 +1263,39 @@ function Chapter({
               </nav>
             </section>
           )}
+          {showReading && !sourceRefresh && !space.quiz_pending &&
+            <button className="om-study-action" aria-expanded={showSummary} onClick={() => {
+              setShowDeck(false)
+              setShowSummary(true)
+              jumpToCenter('study-summary')
+            }}><NotebookText aria-hidden /> {t('资料信息汇总', 'Study summary')}</button>}
+          {showSources && !sourceRefresh && !space.quiz_pending && space.material_space &&
+            <Generate space={space} pending={isPending} start={generate_quiz =>
+              mutate({ generate_quiz }, { onSuccess: () => jumpToCenter() })} />}
+          {showSources && !sourceRefresh && !space.quiz_pending &&
+            <button className="om-study-action" aria-expanded={showDeck} onClick={() => {
+              setShowSummary(false)
+              setShowDeck(true)
+              jumpToCenter('flashcards')
+            }}><Layers aria-hidden /> {t('生成闪卡', 'Create flashcards')}</button>}
           <section className="om-pane-section om-pane-footer">
-            <Remove
-              type="学习记录"
-              name={space.subject + ' · ' + space.chapter}
-              path={'/' + space.id + '/history'}
-              onRemoved={() => refreshWorkspace('history')}
-            />
-            <Remove
-              type="空间"
-              name={space.subject + ' · ' + space.chapter}
-              path={'/' + space.id}
-              onRemoved={async () => {
-                await removeDrafts((id) => id === space.id).catch(() => {})
-                window.location.replace('/')
-              }}
-            />
+            <div className="om-delete-actions">
+              <Remove
+                type="学习记录"
+                name={space.subject + ' · ' + space.chapter}
+                path={'/' + space.id + '/history'}
+                onRemoved={() => refreshWorkspace('history')}
+              />
+              <Remove
+                type="空间"
+                name={space.subject + ' · ' + space.chapter}
+                path={'/' + space.id}
+                onRemoved={async () => {
+                  await removeDrafts((id) => id === space.id).catch(() => {})
+                  window.location.replace('/')
+                }}
+              />
+            </div>
             {settings.trigger}
           </section>
         </aside>

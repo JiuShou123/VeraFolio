@@ -102,7 +102,7 @@ export function ResultsLedger({
       {disputed > 0 && <p className="om-badge om-badge-warn self-start">{t(`异议待处理 ${disputed} 题`, `Disputes pending · ${disputed}`)}</p>}
       <h3>{t('补弱队列', 'Review queue')}</h3>
       {!queue.length && <p className="om-muted-note">{t('本轮暂无待补项', 'Nothing to review this round')}</p>}
-      {queue.map((topic) => {
+      {queue.map((topic, priority) => {
         const index = attempts.findIndex((a) => a.topic === topic)
         if (card)
           return (
@@ -124,6 +124,7 @@ export function ResultsLedger({
             onClick={(event) => onJumpToCenter?.(attempts[index].question_id, event)}
           >
             <span>
+              {priority === 0 && t('先回顾', 'Review ')}
               {t(`第 ${index + 1} 题`, `Question ${index + 1}`)} · {topic}
             </span>
             <strong className={masteryBadgeClass(mastery[topic])}>{masteryLabel(t, mastery[topic])}</strong>
@@ -308,21 +309,12 @@ export function ResultsReview({
           (p) => p.attempt.question_id === attempt.question_id && p.attempt.topic === attempt.topic,
         )
         return (
-          <section className="review" key={attempt.question_id} id={attempt.question_id} tabIndex={-1}>
-            <h2>
+          <section className="review" key={attempt.question_id} id={attempt.question_id} tabIndex={-1} aria-labelledby={'attempt-' + i}>
+            <h2 id={'attempt-' + i}>
               {t(`第 ${i + 1} 题`, `Question ${i + 1}`)} · {attempt.topic}
               <span className={masteryBadgeClass(mastery[attempt.topic])}>{masteryLabel(t, mastery[attempt.topic])}</span>
             </h2>
             <p>{question.prompt}</p>
-            <Scratchpad question={question} />
-            {result.doubts?.[question.id]?.map((note) => (
-              <div key={note} className="grid gap-2">
-                <p className="whitespace-pre-wrap">
-                  <strong>{t('交卷前的疑问', 'Note before submission')}</strong> · {note}
-                </p>
-                {space.tutor_available && <Tutor space={space} doubt={note} />}
-              </div>
-            ))}
             <AttemptGrade
               attempt={attempt}
               grade={grade}
@@ -331,6 +323,14 @@ export function ResultsReview({
               pending={pending}
               study={study}
             />
+            {result.doubts?.[question.id]?.map((note) => (
+              <div key={note} className="grid gap-2">
+                <p className="whitespace-pre-wrap">
+                  <strong>{t('交卷前的疑问', 'Note before submission')}</strong> · {note}
+                </p>
+                {space.tutor_available && <Tutor space={space} doubt={note} />}
+              </div>
+            ))}
             {grade && <WidgetText text={grade.explanation} space={space} />}
             {grade?.diagram_type === 'reserved_slot' && (
               <ReservedSlot tail={result.conflict?.active === 'tail'} />
@@ -425,6 +425,7 @@ export function ResultsReview({
                 </button>
               ))
             )}
+            <Scratchpad question={question} />
           </section>
         )
       })}

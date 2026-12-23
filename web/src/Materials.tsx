@@ -324,14 +324,14 @@ export function Materials({ workbench, refresh, open }: {
         <div onDragOver={event => event.preventDefault()} onDrop={event => {
           event.preventDefault()
           enqueue(event.dataTransfer.files)
-        }} className="grid grid-cols-2 gap-1.5">
+        }} className="om-dropzone">
           <input hidden data-import ref={picker} type="file" multiple
             accept=".pdf,.docx,.pptx,.xlsx,.md,.epub,.xmind,.mm,.opml,.png,.jpg,.jpeg,.webp"
             onChange={event => {
               enqueue(event.currentTarget.files!)
               event.currentTarget.value = ''
             }} />
-          <button onClick={() => picker.current!.click()}>
+          <button id="om-import" onClick={() => picker.current!.click()}>
             <Upload aria-hidden />
             {t('选择文件', 'Choose files')}
           </button>
@@ -339,7 +339,7 @@ export function Materials({ workbench, refresh, open }: {
             <Text aria-hidden />
             {t('粘贴文字', 'Paste text')}
           </button>
-          <p className="col-span-2 rounded-lg border border-dashed p-2">
+          <p className="col-span-2">
             {t('或拖放到这里', 'Or drop files here')} · PDF, DOCX, PPTX, XLSX, MD, EPUB, XMind, MM, OPML, PNG, JPG, WebP
           </p>
         </div>

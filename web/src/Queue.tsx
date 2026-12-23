@@ -89,7 +89,7 @@ export function Queue({ path, rear, captions, notes }: QueueDiagram) {
           <ChevronLeft aria-hidden />
           {t('后退一步', 'Back')}
         </button>
-        <button className="primary" disabled={step === path.length - 1} onClick={() => setStep(step + 1)}>
+        <button className="om-queue-next" disabled={step === path.length - 1} onClick={() => setStep(step + 1)}>
           {t('前进一步', 'Next')}
           <ChevronRight aria-hidden />
         </button>
