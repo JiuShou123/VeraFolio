@@ -4,10 +4,10 @@
 
 **Blocked by:** 01: LocalVault Standalone Storage & Cross-Language LearningLedger Parity, 02: Collapsible Corner Profile/Settings Hub, ReadinessMatrix, Main/Task Models & Dual-Axis i18n
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `VectorStorePort` supports local SQLite vector search (default standalone), PostgreSQL `pgvector` (hub mode), and Qdrant-compatible HTTP endpoints behind one retrieval contract that enforces **Space** isolation and **ExcludedPage** pre-filtering (`ADR-0004`, Seam 2).
-- [ ] `EmbedderPort` defaults to a deterministic zero-config local lexical-vector fallback when no external Embedding API is configured, and switches cleanly to OpenAI-compatible Embedding endpoints when configured.
-- [ ] Changing the active embedding model, dimension, or vector backend flags existing **Space** indexes as `needs_reindex` without breaking document reading or overwriting the prior working index until the versioned re-index job succeeds.
-- [ ] **WorkspaceManifest** enumerates exact **SourceDocument** names, unit counts, parse status, and index health into tutor context so file-inventory questions return authoritative counts without retrieval hallucination (Seam 2 and Seam 4).
-- [ ] A pure-function retrieval evaluation runner computes `Recall@k` and `MRR` over golden query-passage fixtures without requiring an LLM judge.
+- [x] `VectorStorePort` supports local SQLite vector search (default standalone), PostgreSQL `pgvector` (hub mode), and Qdrant-compatible HTTP endpoints behind one retrieval contract that enforces **Space** isolation and **ExcludedPage** pre-filtering (`ADR-0004`, Seam 2).
+- [x] `EmbedderPort` defaults to a deterministic zero-config local lexical-vector fallback when no external Embedding API is configured, and switches cleanly to OpenAI-compatible Embedding endpoints when configured.
+- [x] Changing the active embedding model, dimension, or vector backend flags existing **Space** indexes as `needs_reindex` without breaking document reading or overwriting the prior working index until the versioned re-index job succeeds.
+- [x] **WorkspaceManifest** enumerates exact **SourceDocument** names, unit counts, parse status, and index health into tutor context so file-inventory questions return authoritative counts without retrieval hallucination (Seam 2 and Seam 4).
+- [x] A pure-function retrieval evaluation runner computes `Recall@k` and `MRR` over golden query-passage fixtures without requiring an LLM judge.

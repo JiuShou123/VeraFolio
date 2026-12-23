@@ -1,4 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { Retrieval } from './retrieval'
+import { RetrievalSettings } from './RetrievalSettings'
 import { useRef } from 'react'
 import { request } from './api'
 import { useLanguage } from './language'
@@ -51,6 +53,9 @@ export function MiddlewareSettings({ space }: { space: string }) {
     queryKey: ['middleware', space],
     queryFn: () => server ? request<Middleware>(path) : localSettings(),
   })
+  const index = useQuery({
+    queryKey: ['retrieval',space], queryFn: () => request<Retrieval>('/' + space + '/retrieval'), gcTime: 0,
+  })
   const save = useMutation({
     networkMode: 'always',
     gcTime: 0,
@@ -65,6 +70,7 @@ export function MiddlewareSettings({ space }: { space: string }) {
     onSuccess: async () => {
       if (secret.current) secret.current.value = ''
       await query.refetch()
+      await cache.invalidateQueries({ queryKey: ['retrieval'] })
       await cache.invalidateQueries({ queryKey: ['space'] })
     },
   })
@@ -106,8 +112,12 @@ export function MiddlewareSettings({ space }: { space: string }) {
             {save.isSuccess && <p role="status">{save.variables ? t('已移除服务。', 'Provider removed.') : t('连接成功，已保存。', 'Connected and saved.')}</p>}
           </form>
         )}
+        {index.isError && <p role="alert">{t('无法读取索引。', 'Cannot read the index.')}</p>}
+        {index.data && <RetrievalSettings key={space} space={space} data={index.data} />}
       </details>
-      <ReadinessMatrix readiness={readiness} />
+      <ReadinessMatrix readiness={index.data?.active.provider === 'openai' || index.data?.active.backend === 'qdrant'
+        ? { ...readiness, vector: index.data.index_health === 'ready' ? 'ready' : 'local_fallback' }
+        : readiness} />
     </>
   )
 }

@@ -4,16 +4,18 @@ import { planSprint, replay, submit } from './ledger'
 import {
   confirmTutor, consentActive, localSettings, previewTutor, revoke, type Confirmation, type TutorRequest,
 } from './providers'
+import { inventory, purgeDocument, purgeSlots, configure, indexDocument, search, retrieval, type IndexState, type Unit, type Selection, type Approval } from './retrieval'
 import { openSQLite, type LocalVaultPort } from './sqlite'
 
 type Document = {
   id: string; name: string; chapter: string; topics: string[]; page_count: number
   scan_pages: number[]; excluded_pages: number[]
 }
-type Unit = { id: string; document_id: string; page: number; text: string }
+
 type Batch = DraftSubmission & { ids: string[]; submitted: boolean; doubts: Workbench['doubts']; aids: string[] }
 type Practice = { question_id: string; round_token: string; batch_token: string; sheet: string; hints: number }
 type Session = Pick<Workbench, 'coverage' | 'position' | 'study_mode' | 'sprint' | 'sprint_started_at' | 'sprint_done'> & {
+  index?: IndexState
   active: 'tail' | 'next_slot' | null
   batch: Batch | null
   practice: Practice | null
@@ -36,6 +38,9 @@ async function openVault() {
   const db = await openSQLite()
   await db.execute(`CREATE TABLE IF NOT EXISTS spaces(
     id TEXT PRIMARY KEY, subject TEXT NOT NULL, chapter TEXT NOT NULL, session TEXT NOT NULL, writes TEXT)`)
+  await db.execute(`CREATE TABLE IF NOT EXISTS qdrant_slots(
+    space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE, version TEXT NOT NULL,
+    endpoint TEXT NOT NULL, PRIMARY KEY(space_id,version))`)
   for (const table of tables) {
     await db.execute(`CREATE TABLE IF NOT EXISTS ${table}(
       space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
@@ -351,18 +356,19 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     return view({ id, subject, chapter, session, documents: [], units: [], questions: [], attempts: [], disputes: [] })
   }
   const [, id, resource, key] = path.split('/')
+  const { space, commit } = await load(db, id)
   if (!resource && method === 'DELETE') {
+    await purgeSlots(db, id, true)
     await db.execute('DELETE FROM spaces WHERE id=?', [id])
     revoke(id)
     return
   }
-  const { space, commit } = await load(db, id)
   if (resource === 'tutor') {
     if (method === 'DELETE' && key === 'consent') return revoke(id)
     const state = view(space)
     state.cards = pool(space).cards
-    if (method === 'POST' && key === 'preview') return previewTutor(state, body as TutorRequest)
-    if (method === 'POST' && key === 'stream') return confirmTutor(state, body as Confirmation)
+    if (method === 'POST' && key === 'preview') return previewTutor(state, body as TutorRequest, inventory(space))
+    if (method === 'POST' && key === 'stream') return confirmTutor(state, body as Confirmation, inventory(space))
   }
   if (!resource && method === 'GET') return view(space)
   if (!resource && method === 'PATCH') {
@@ -414,9 +420,24 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     await commit()
     return result
   }
+  if (resource === 'retrieval') {
+    if (method === 'PUT') {
+      await configure(space, body as Selection)
+      await commit()
+    }
+    if (method === 'POST') {
+      try {
+        await indexDocument(db, space, body as Approval)
+        await commit()
+      } finally {
+        await purgeSlots(db, id)
+      }
+    }
+    return retrieval(space)
+  }
   if (resource === 'search' && method === 'POST') {
     const query = (body as { query: string }).query.trim().toLowerCase()
-    return cardsFor(space).filter(card => card.body.toLowerCase().includes(query)).map(card => card.citation)
+    return search(space, query, body as Approval)
   }
   if (resource === 'questions' && method === 'POST') {
     const { document_id, page, topic, answer, prompt, options, confirm } = body as
@@ -446,6 +467,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
         if (id !== demoId) space.questions.push(...recall(
           { document_id: doc.id, document: name, page, page_text: text, passage: text }, name + ' · 第 ' + page + ' 页'))
       }
+      await indexDocument(db, space, body as Approval, doc.id)
       await commit()
       return doc
     }
@@ -458,6 +480,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
       doc.excluded_pages = excluded_pages
       if (chapter !== undefined) Object.assign(doc, { chapter, topics })
     } else if (method === 'DELETE') {
+      await purgeDocument(space, key)
       space.documents = space.documents.filter(d => d.id !== key)
       space.units = space.units.filter(u => u.document_id !== key)
       space.questions = space.questions.filter(q => q.citation.document_id !== key)

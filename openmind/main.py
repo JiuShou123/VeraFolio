@@ -86,8 +86,8 @@ from .sandbox import DockerSandboxAdapter, VerificationSandbox
 from .tutor import consent_active, register_tutor, requests
 from .vault import (
     ConventionConflict,
-    HashFakeEmbedder,
     KnowledgeVault,
+    LexicalHashEmbedder,
     OpenAICompatibleEmbedder,
     Rear,
 )
@@ -342,6 +342,7 @@ def create_app(
     database_url: str,
     *,
     embedder: OpenAICompatibleEmbedder | None = None,
+    qdrant=None,
     candidates: list[dict] | None = None,
     sandbox: VerificationSandbox | None = None,
     verification_timeout_ms: int = 5000,
@@ -352,7 +353,9 @@ def create_app(
     engine = create_async_engine(
         make_url(database_url).set(drivername="postgresql+psycopg"), hide_parameters=True
     )
-    vault = KnowledgeVault(engine, embedder or HashFakeEmbedder())
+    vault = KnowledgeVault(
+        engine, embedder or LexicalHashEmbedder(), llm.client if llm else None, qdrant
+    )
     sandbox = sandbox or DockerSandboxAdapter()
     verify_variant = partial(sandbox.verify_variant, timeout_ms=verification_timeout_ms)
     if candidates is None:

@@ -107,7 +107,7 @@ flowchart LR
 | 架构决策 | 核心实现 | 决策文档 |
 |---|---|---|
 | **三端同源前端** | 单一 `React 19 + Vite` 静态 SPA，经 `Tauri v2` 打包为 Windows 与 Android 原生客户端，客户端通过 IndexedDB 维护离线草稿并直连 FastAPI。 | [ADR-0001](docs/adr/0001-vite-spa-and-tauri-over-nextjs-ssr.md) |
-| **SQL 原生混合检索** | 基于官方 `pgvector/pgvector:pg17`，结合 Python `jieba` 分词 `tsvector` 与 `1024` 维向量执行单 SQL RRF 融合，在排序前强制执行空间隔离与排除页过滤。 | [ADR-0002](docs/adr/0002-postgres-hybrid-rag-over-llamaindex.md) |
+| **SQL 原生混合检索** | 基于官方 `pgvector/pgvector:pg17`，结合 Python `jieba` 分词 `tsvector` 与按版本保存的向量执行 RRF 融合，在排序前强制执行空间隔离与排除页过滤。 | [ADR-0002](docs/adr/0002-postgres-hybrid-rag-over-llamaindex.md) |
 | **事件重放与沙箱验算** | 考点掌握状态由作答、异议与生效约定重放推导；AI 生成的变式题须经无网受限 Docker 容器验算通过后，方可晋升为计分题并产生掌握证据。 | [ADR-0003](docs/adr/0003-event-replay-mastery-and-sandbox-verified-variants.md) |
 
 ---
@@ -212,6 +212,8 @@ $env:ACCESS_TOKEN = Read-Host 'OpenMind 单用户访问令牌' -MaskInput
 
 - **离线默认模式**：不配置外部模型即可完整使用本地检索、讲义精读、个人题库录入与确定性判分。
 - **本机演示模式**：设置 `$env:OPENMIND_FAKE_LLM = '1'`（设为 `fail_once` 可验证断流恢复与重试）。
+- **检索设置。** 独立端默认使用 SQLite，Hub 默认使用 pgvector。打开「设置」中的「中间件」可选择本地词项向量或已探测的嵌入模型。更换模型、维度或数据库后，点「重建索引」。重建成功前仍可查看原文和使用旧索引。
+- **Qdrant。** 独立端填入允许跨域的 HTTPS 地址和可选密钥。Hub 由管理员设置 `OPENMIND_QDRANT_BASE_URL` 和可选的 `OPENMIND_QDRANT_API_KEY`。请保留旧端点访问权限直到旧索引清理完成。外发前可预览待处理的文本。Qdrant 接收向量、空间及片段标识，不接收正文。
 - **外部 LLM / Embedding**：清除 `OPENMIND_FAKE_LLM`，按需配置 `OPENMIND_LLM_BASE_URL`（非本机须 HTTPS）、`OPENMIND_LLM_MODEL`、`OPENMIND_LLM_API_KEY`，以及 1024 维兼容服务 `OPENMIND_EMBEDDING_BASE_URL`、`OPENMIND_EMBEDDING_MODEL`、`OPENMIND_EMBEDDING_API_KEY`。每次外发前均需在界面核对提供方、模型与完整片段，且支持随时按空间撤销授权。
 - **Docker 验算沙箱**：生产限制为非特权用户、只读根文件系统、禁用网络、`0.5 CPU`、`128 MiB` 内存、最多 32 进程与 5 秒超时。单独验证沙箱：
 
