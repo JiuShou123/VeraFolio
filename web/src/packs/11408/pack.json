@@ -1,0 +1,23 @@
+{
+  "name": ["11408 考研", "11408 Postgraduate"],
+  "skills": ["exam-reasoning"],
+  "conventions": {
+    "tail": ["rear 指向队尾元素", "rear points to the last element"],
+    "next_slot": ["rear 指向下一写入位", "rear points to the next write slot"]
+  },
+  "courses": [
+    {"id": "DS", "title": ["数据结构", "Data structures"], "topics": ["栈", "队列", "树", "图", "排序", "查找"]},
+    {"id": "CO", "title": ["计算机组成原理", "Computer organization"], "topics": ["指令", "流水线", "存储器", "总线", "中断"]},
+    {"id": "OS", "title": ["操作系统", "Operating systems"], "topics": ["进程", "线程", "分页", "死锁", "文件系统"]},
+    {"id": "CN", "title": ["计算机网络", "Networks"], "topics": ["路由", "TCP", "IP", "链路", "子网"]}
+  ],
+  "views": [
+    {"subject": "408", "title": ["408 四科覆盖", "408 coverage"], "mode": "coverage", "rubric": []},
+    {"subject": "数学一", "title": ["数学一 · 推导批注", "Math I · derivations"], "mode": "steps",
+      "rubric": [["写明定义域与已知条件", "State domain and assumptions"], ["每行注明等价变形的依据", "Justify each transformation"], ["验算边界和增根", "Check endpoints and extraneous roots"]]},
+    {"subject": "英语一", "title": ["英语一 · 语境辨义", "English I · word sense"], "mode": "sense",
+      "rubric": [["指出词性和搭配", "Identify grammatical role and collocation"], ["用上下文排除另一词义", "Rule out another sense with context"]]},
+    {"subject": "政治", "title": ["政治 · 材料辨析", "Politics · evidence"], "mode": "claim",
+      "rubric": [["标出原文依据", "Quote evidence"], ["区分原文陈述与推论", "Distinguish source from inference"], ["核对结论的适用范围", "Check the scope of the claim"]]}
+  ]
+}

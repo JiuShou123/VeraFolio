@@ -41,7 +41,7 @@ export function Consent({ space }: { space: Workbench }) {
   )
 }
 
-type TutorProps = { space: Workbench; prefill?: Ref<(text: string) => void>; initial?: string; doubt?: string; topic?: string }
+type TutorProps = { space: Workbench; task?: 'summary' | 'rubric'; prefill?: Ref<(text: string) => void>; initial?: string; doubt?: string; topic?: string }
 
 export function Tutor(props: TutorProps) {
   const { space } = props
@@ -56,11 +56,11 @@ export function Tutor(props: TutorProps) {
       <input className="max-w-full" readOnly value={draft} />
     </label>
   ) : null
-  const version = JSON.stringify([space.coverage, space.position, space.conflict?.active, documents.data])
+  const version = JSON.stringify([space.domain, space.coverage, space.position, space.conflict?.active, documents.data])
   return <TutorSession key={version} {...props} prefill={session} draft={draft} setDraft={setDraft} />
 }
 
-function TutorSession({ space, prefill, doubt, topic, draft, setDraft }: TutorProps & {
+function TutorSession({ space, task, prefill, doubt, topic, draft, setDraft }: TutorProps & {
   draft: string
   setDraft: (text: string) => void
 }) {
@@ -103,7 +103,7 @@ function TutorSession({ space, prefill, doubt, topic, draft, setDraft }: TutorPr
     mutationFn: (subject: string) => {
       privacy?.setPreviewToken()
       return request<TutorPreview>('/' + space.id + '/tutor/preview', 'POST', {
-        ...(topic ? { topic } : { query: subject }),
+        ...(topic ? { topic } : { query: subject, task }),
         model_role: role,
         output_language: output,
       })
@@ -137,6 +137,7 @@ function TutorSession({ space, prefill, doubt, topic, draft, setDraft }: TutorPr
       <p>{t('服务提供方 ·', 'Provider ·')} {data.provider}</p>
       <p>{t('模型 ·', 'Model ·')} {data.model}</p>
       <p className="whitespace-pre-wrap">{topic ? t('生成变式', 'Generate variant') : t('问题', 'Question')} · {preview.variables}</p>
+      {data.playbook && <pre className="whitespace-pre-wrap wrap-anywhere">{data.playbook}</pre>}
       <details>
         <summary>{t('资料清单', 'Source inventory')} · {data.manifest.count} · {data.manifest.index_health === 'ready'
           ? t('索引就绪', 'Index ready') : t('需要重建索引', 'Rebuild needed')}</summary>

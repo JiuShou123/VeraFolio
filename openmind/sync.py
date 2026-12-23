@@ -7,12 +7,13 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import JSON, BigInteger, Boolean, Column, LargeBinary, Table, Text, Uuid, delete, func, select, text
 from sqlalchemy.dialects.postgresql import ARRAY, insert
 
+from .domain import Domain, Drill
 from .ink import SyncedStroke
 from .quiz import metadata
 
 Entity = Literal[
     "spaces", "session", "documents", "excluded_pages", "units", "questions",
-    "attempts", "disputes", "figures", "strokes", "threads", "flashcards", "summaries",
+    "attempts", "disputes", "figures", "strokes", "threads", "flashcards", "summaries", "drills",
 ]
 Clock = Annotated[int, Field(strict=True, ge=0, lt=2**53 - 1)]
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -34,7 +35,7 @@ class SyncEnvelope(BaseModel, extra="forbid", frozen=True):
         if self.entity_kind == "spaces" and self.entity_id != str(self.space_id):
             raise ValueError("Space mismatch")
         if self.entity_kind == "session" and self.entity_id not in {
-            "coverage", "position", "study_mode", "active", "batch", "practice",
+            "domain", "coverage", "position", "study_mode", "active", "batch", "practice",
             "paused", "sprint", "sprint_started_at", "sprint_done",
         }:
             raise ValueError("Unknown session field")
@@ -42,6 +43,11 @@ class SyncEnvelope(BaseModel, extra="forbid", frozen=True):
             raise ValueError("Tombstones cannot contain data")
         if self.entity_kind == "figures" and self.op == "put" and self.blob_hashes != [self.entity_id]:
             raise ValueError("Figure hash mismatch")
+        if self.op == "put" and self.entity_kind == "session" and self.entity_id == "domain":
+            Domain.model_validate(self.payload.get("value"))
+        if self.op == "put" and self.entity_kind == "drills":
+            if Drill.model_validate(self.payload).id != self.entity_id or self.blob_hashes:
+                raise ValueError("Invalid drill")
         if self.entity_kind == "strokes" and self.op == "put":
             stroke = SyncedStroke.model_validate(self.payload)
             if self.entity_id != str(stroke.id) or self.blob_hashes:

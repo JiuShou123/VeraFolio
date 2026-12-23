@@ -27,6 +27,7 @@ export type Citation = {
   passage: string
 }
 export type TutorPreview = {
+  playbook: string
   manifest: import('./retrieval').WorkspaceManifest
   token: string
   provider: string
@@ -156,6 +157,7 @@ export type SprintOverlay = {
   review_minutes: number
 }
 export type Workbench = Space & {
+  domain: import("./packs/domain").Domain
   material_space: boolean
   reading_only: boolean
   outbound_consent: boolean

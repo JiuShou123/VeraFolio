@@ -31,7 +31,8 @@
     "react": "^19",
     "react-dom": "^19",
     "tesseract.js-core": "^6.1.2",
-    "wa-sqlite": "^1.0.0"
+    "wa-sqlite": "^1.0.0",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

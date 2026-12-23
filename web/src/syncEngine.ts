@@ -15,7 +15,7 @@ export function validStroke(p: Record<string, unknown>): p is Stroke {
     p.points.every(pt => Array.isArray(pt) && pt.length === 3 && pt.every(n => Number.isFinite(n) && n >= 0 && n <= 1))
 }
 
-export const tables = ['documents', 'units', 'questions', 'attempts', 'disputes', 'strokes', 'threads', 'flashcards', 'summaries'] as const
+export const tables = ['documents', 'units', 'questions', 'attempts', 'disputes', 'strokes', 'threads', 'flashcards', 'summaries', 'drills'] as const
 type Session = Workspace['session']
 type HLC = [number, number]
 export type SyncEnvelope = {
@@ -25,7 +25,7 @@ export type SyncEnvelope = {
 }
 
 export function start(coverage: Session['coverage']): Session {
-  return { coverage, position: 0, study_mode: 'learn_then_test', active: null, batch: null,
+  return { domain: { pack: '', preset: '', skills: [] }, coverage, position: 0, study_mode: 'learn_then_test', active: null, batch: null,
     practice: null, paused: [], sprint: null, sprint_started_at: null, sprint_done: [] }
 }
 
@@ -63,6 +63,9 @@ function valid(e: SyncEnvelope) {
     case 'units': return p.id === id && id === p.document_id + ':' + p.page && typeof p.text === 'string' &&
       !('point' in p) && JSON.stringify(p.figure_hashes) === JSON.stringify(hashes)
     case 'questions': return p.id === id && !!p.citation && Array.isArray(p.options) && typeof p.prompt === 'string'
+    case 'drills': return id === p.id && hash.test(id) && !hashes.length && typeof p.answer === 'string' &&
+      p.answer.length <= 16000 && Array.isArray(p.marked) && p.marked.every(Number.isInteger) &&
+      Number.isSafeInteger(p.seconds) && Number(p.seconds) >= 0
     case 'strokes': return id === p.id && !hashes.length && validStroke(p)
     case 'attempts': return p.id === id && typeof p.question_id === 'string' && typeof p.batch_token === 'string'
     case 'summaries':
@@ -122,7 +125,8 @@ export function project(events: SyncEnvelope[]): Workspace | null {
   for (const table of tables) {
     if (table === 'disputes') continue
     const entries = space[table].filter(row => !('document_id' in row) ||
-      row.document_id === first.space_id || docs.has(row.document_id))
+      row.document_id === first.space_id || docs.has(row.document_id) ||
+      table === 'strokes' && /^passage:[0-9a-f]{64}$/.test(row.document_id))
     Object.assign(space, {[table]:entries})
   }
   space.units = space.units.filter(u => u.page <= docs.get(u.document_id)!.page_count)

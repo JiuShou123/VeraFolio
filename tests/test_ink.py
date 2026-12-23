@@ -45,6 +45,7 @@ async def test_diagnosis_requires_exact_preview_once_and_leaves_assessment_untou
         workbench_client(database_url, llm=OpenAICompatibleLLM(http, "vision")) as client,
     ):
         url = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        assert (await client.put(url + "/domain", json={"pack": "11408"})).status_code == 200
         quiz = (await client.patch(url, json={"study_mode": "direct_test"})).json()
         await client.post(url + "/submissions", json={
             **quiz["draft"], "sheet": "?,?,?,?,?", "confirm_submission": True,
@@ -58,6 +59,7 @@ async def test_diagnosis_requires_exact_preview_once_and_leaves_assessment_untou
         assert response.status_code == 200
         draft = response.json()
         assert draft["images"] == [body["image"]]
+        assert "diagnosis" in draft["text"] and "定义域" in draft["text"]
         assert draft["provider"] == "https://vision.example/v1/"
         assert draft["model"] == "vision"
         assert question["prompt"] in draft["text"] and "English" in draft["text"]

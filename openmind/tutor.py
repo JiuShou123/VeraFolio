@@ -61,7 +61,7 @@ class TutorOptions(BaseModel, extra="forbid"):
 
 
 class AskTutor(FollowUp, TutorOptions):
-    pass
+    task: Literal["explanation", "summary", "rubric"] = "explanation"
 
 
 class NewVariant(TutorOptions):
@@ -122,6 +122,9 @@ class OpenAICompatibleLLM:
             "不讲故事，不用比喻、套话或破折号，不复述图示。"
             "阅读讲解或借助提示完成练习，均不作为独立掌握的证据。"
         )
+        if "playbook" in manifest:
+            manifest = manifest.copy()
+            instruction += manifest.pop("playbook")
         if isinstance(question, NewVariant):
             instruction += (
                 "改变条件或求解方向，给考点出一道新的单选题。原文不足以出题时输出 null。"
@@ -131,6 +134,9 @@ class OpenAICompatibleLLM:
                 "结果与选项文本完全相同，其他题填 null）。"
             )
             prompt = {"考点": question.topic}
+        elif question.task == "rubric":
+            instruction += "逐条评议作答，指出缺少依据的地方。未提供题目原文，不推测原题或判分。"
+            prompt = {"评议": question.query}
         else:
             missing = "The sources do not establish this." if english else "当前资料无法确认"
             instruction += f"仅回答所提问题。证据不足时只回答“{missing}”。"
@@ -187,6 +193,7 @@ class Preview(BaseModel):
     granted: bool
     passages: list[Citation]
     manifest: dict
+    playbook: str
 
 
 async def consent_active(db, space_id):
@@ -269,9 +276,12 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
 
     async def evidence(db, space_id, question):
         state = await current_state(db, space_id)
+        rubric = isinstance(question, AskTutor) and question.task == "rubric"
         if isinstance(question, NewVariant):
             parent = await variant_parent(db, state, question)
             passages = [parent["citation"]]
+        elif rubric:
+            passages = []
         else:
             passages = await readings(db, state, question)
         inventory = isinstance(question, AskTutor) and re.search(
@@ -279,12 +289,15 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
             question.query,
             re.IGNORECASE,
         )
-        if not passages and not inventory:
+        if not passages and not inventory and not rubric:
             raise HTTPException(409, "当前资料无法确认，请换资料或补充原文。")
         manifest = await vault.manifest(space_id, connection=db)
         facts = {key: manifest[key] for key in ("count", "documents", "index_health")}
         models = await managed_models(db, space_id, llm)
         model = models.main if question.model_role == "main" else models.task
+        facts["playbook"] = state.domain.playbook(
+            question.task if isinstance(question, AskTutor) else "variant"
+        )
         payload = [llm.provider, model, question.model_dump(), passages, facts]
         return (
             passages,
@@ -311,6 +324,7 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
                 model=model,
                 granted=consent == fingerprint,
                 passages=passages,
+                playbook=facts.pop("playbook"),
                 manifest=facts,
             )
 

@@ -4,7 +4,7 @@
 
 **Blocked by:** 02: Collapsible Corner Profile/Settings Hub, ReadinessMatrix, Main/Task Models & Dual-Axis i18n, 05: Image/Scan OCR & Vision Extraction, Source-Figure VisualPractice & Linked Local Folder Sync, 10: On-Demand GeneratedQuiz & Dual-Track Anki .apkg / TSV FlashcardDeck Exporter
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Core database tables, `LearningLedger`, `KnowledgeVault`, and `LocalVault` contain zero hardcoded `11408` or `Guokao` columns; packs load from declarative manifests (`pack.json` + standard `agentskills.io` `SKILL.md` playbooks + taxonomy/convention/rubric assets), and general-purpose spaces operate with no pack mounted (Seam 1 and Seam 2).
 - [ ] Active **Space** `SKILL.md` playbooks (from a mounted **DomainPack** or user-imported skill folder) route deterministically into tutor explanation, step-diagnosis, summary, and rubric critique calls so model outputs follow domain formatting and rigor rules (Seam 4).
