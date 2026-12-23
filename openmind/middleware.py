@@ -108,7 +108,7 @@ def register_middleware(app, vault, spaces, llm, verify_variant):
                 if remote and index["index_health"] == "ready"
                 else "local_fallback",
                 "tutor": "ready" if llm else "blocked",
-                "vision": "blocked",
+                "vision": "local_fallback",
                 "sandbox": "ready" if sandbox == "rule_verified" else "blocked",
                 "sync": "blocked",
             },

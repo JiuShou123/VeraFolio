@@ -638,7 +638,7 @@ def create_app(
                     return await workbench(db, updated)
             return state
 
-    register_materials(app, vault, read_space)
+    register_materials(app, vault, read_space, llm)
     register_middleware(app, vault, spaces, llm, verify_variant)
     register_tutor(app, vault, spaces, workbench, llm, verify_variant)
     return app

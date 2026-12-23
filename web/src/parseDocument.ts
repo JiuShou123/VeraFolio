@@ -66,12 +66,16 @@ class Archive {
   }
 }
 
+export async function sha256(data: Bytes) {
+  const digest = await crypto.subtle.digest('SHA-256', data)
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
+}
+
 async function figure(data: Bytes, type: string) {
   const blob = new Blob([data], { type })
   const bitmap = await createImageBitmap(blob)
   bitmap.close()
-  const digest = await crypto.subtle.digest('SHA-256', data)
-  const hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
+  const hash = await sha256(data)
   const data_url = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(reader.result as string)

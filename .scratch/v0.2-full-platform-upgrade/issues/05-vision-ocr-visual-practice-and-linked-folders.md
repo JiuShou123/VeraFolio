@@ -4,7 +4,7 @@
 
 **Blocked by:** 04: Observable Multi-Format Ingestion, Embedded Figure Extraction & Single-File Recovery
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Importing `.png`/`.jpg`/`.webp` or scanned PDF pages runs local OCR fallback offline and offers multimodal Vision extraction only after displaying an **OutboundConsent** preview of the target provider and image payload (Seam 2 and Seam 4).
 - [ ] Recognized text and LaTeX formulas open in an editable confirmation preview before final indexing so OCR slips never silently pollute **Citation** passages.
