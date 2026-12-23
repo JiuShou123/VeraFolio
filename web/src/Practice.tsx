@@ -6,7 +6,7 @@ import { choiceKeys, type Action, type Attempt, type Workbench, type PracticeCar
 import { Reading } from './Reading'
 import { Privacy, saveMessage, type SaveStatus, SyncStatus } from './Privacy'
 import { practiceSelection, server } from './storage'
-import { Tutor } from './Tutor'
+import { Tutor, WidgetText } from './Tutor'
 
 export function variantLabel(t: Translate, origin: VariantOrigin, status: Attempt['verification_status']) {
   if (origin.provenance === 'curated') return status === 'rule_verified' ? t('原文回忆 · 规则已核验', 'Source recall · Rule verified') : t('自编变式 · 已核验', 'Curated variant · Verified')
@@ -98,7 +98,7 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
             pending={pending}
             study={study}
           />
-          {reference && <p>{feedback.explanation}</p>}
+          {reference && <WidgetText text={feedback.explanation} space={space} />}
           {!reference && !feedback.disputed && (
             <div role="status">
               <strong>
@@ -127,7 +127,7 @@ export function Practice({ card, space, study, pending: updating }: PracticeProp
                         : t('请核对关键步骤', 'Check the key steps')}
                 </p>
               )}
-              <p>{feedback.explanation}</p>
+              <WidgetText text={feedback.explanation} space={space} />
             </div>
           )}
           {feedback.citation && <Reading citation={feedback.citation} />}

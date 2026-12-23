@@ -13,6 +13,7 @@ import {
   type Workbench,
 } from './api'
 import { localDraft, server, unsavedSheet } from './storage'
+import { WidgetText } from './Tutor'
 import { parseAnswer } from './ledger'
 import { saveMessage, type SaveStatus, SyncStatus } from './Privacy'
 
@@ -100,7 +101,7 @@ function QuizHelp({ space, pending, study, id }: QuizProps & { id: string }) {
             <>
               <strong>{t('已转为辅助练习 · 本题不计入掌握证据', 'Assisted practice · Excluded from mastery evidence')}</strong>
               <p>{t('标准答案', 'Answer key')} {aid.answer}</p>
-              <p>{aid.explanation}</p>
+              <WidgetText text={aid.explanation} space={space} />
             </>
           ) : (
             <>

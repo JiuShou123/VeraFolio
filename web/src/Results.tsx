@@ -8,7 +8,7 @@ import { localDraft } from './storage'
 import { Queue, ReservedSlot } from './Queue'
 import { Reading } from './Reading'
 import { MissingVariant, Practice, variantLabel } from './Practice'
-import { Tutor } from './Tutor'
+import { Tutor, WidgetText } from './Tutor'
 
 export function masteryLabel(t: Translate, state: string) {
   const labels: Record<string, string> = {
@@ -190,8 +190,8 @@ type RecordProps = {
 }
 
 function HistoryRecord({
-  record, independent, ...props
-}: RecordProps & { record: BatchResult['retests'][number]; independent?: boolean }) {
+  record, space, independent, ...props
+}: RecordProps & { space: Workbench; record: BatchResult['retests'][number]; independent?: boolean }) {
   const { t } = useLanguage()
   const { attempt, prompt, options, feedback } = record
   return (
@@ -201,7 +201,7 @@ function HistoryRecord({
       {independent && <strong>{t('首次独立答对', 'First independent pass')}</strong>}
       <p>{t(`提示 ${attempt.hints_used} 次`, `Hints used · ${attempt.hints_used}`)}</p>
       <AttemptGrade attempt={attempt} grade={feedback} options={options} {...props} />
-      {feedback && !feedback.disputed && <p>{feedback.explanation}</p>}
+      {feedback && !feedback.disputed && <WidgetText text={feedback.explanation} space={space} />}
       {feedback && <Reading citation={feedback.citation} />}
     </div>
   )
@@ -221,7 +221,7 @@ export function PersonalHistory({ space, pending, study }: Omit<RecordProps, 'pa
           return (
             <div className="review" key={batch_token + question_id}>
               <h2>{topic} <span className={masteryBadgeClass(state)}>{masteryLabel(t, state)}</span></h2>
-              <HistoryRecord record={record} pending={pending} study={study} paused={t('待核对约定', 'Check convention')} />
+              <HistoryRecord space={space} record={record} pending={pending} study={study} paused={t('待核对约定', 'Check convention')} />
             </div>
           )
         })}
@@ -280,7 +280,7 @@ export function ResultsReview({
           {prior.map(record => (
             <section key={record.attempt.batch_token} role="group" aria-label={t('往期变式', 'Previous variant')} className="review">
               <h2>{record.attempt.topic}</h2>
-              <HistoryRecord record={record} {...recordProps} />
+              <HistoryRecord space={space} record={record} {...recordProps} />
             </section>
           ))}
         </details>
@@ -328,7 +328,7 @@ export function ResultsReview({
               pending={pending}
               study={study}
             />
-            {grade && <p>{grade.explanation}</p>}
+            {grade && <WidgetText text={grade.explanation} space={space} />}
             {grade?.diagram_type === 'reserved_slot' && (
               <ReservedSlot tail={result.conflict?.active === 'tail'} />
             )}
@@ -383,7 +383,7 @@ export function ResultsReview({
                     </div>
                   )}
                   {shown.map(record => (
-                    <HistoryRecord key={record.attempt.batch_token} record={record}
+                    <HistoryRecord space={space} key={record.attempt.batch_token} record={record}
                       independent={independent(record)} {...recordProps} />
                   ))}
                 </section>
@@ -394,7 +394,7 @@ export function ResultsReview({
                 <summary>{t('查看其他复测记录', 'View other retests')}</summary>
                 <section aria-label={t('其他复测记录', 'Other retests')}>
                   {other.map(record => (
-                    <HistoryRecord key={record.attempt.batch_token} record={record} {...recordProps} />
+                    <HistoryRecord space={space} key={record.attempt.batch_token} record={record} {...recordProps} />
                   ))}
                 </section>
               </details>

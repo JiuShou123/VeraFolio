@@ -36,7 +36,7 @@ import { masteryBadgeClass, masteryLabel, PersonalHistory, ResultsLedger, Result
 import { Practice } from './Practice'
 import { Sprint, SprintClock } from './Sprint'
 import { Queue } from './Queue'
-import { Consent, Tutor } from './Tutor'
+import { Consent, Tutor, WidgetText } from './Tutor'
 import { Privacy } from './Privacy'
 import './styles.css'
 import { LanguageProvider, useLanguage } from './language'
@@ -400,6 +400,7 @@ function Chapter({
   })
 
   const sources = cards.map(({ citation }) => [citation?.document_id, citation?.page])
+  const prefill = useRef<(text: string) => void>(null)
   const showTutor = showReading && !space.quiz_pending && space.tutor_available
   const coverageEntries = Object.entries(space.coverage)
   const coveredUnits = coverageEntries.filter(
@@ -736,7 +737,7 @@ function Chapter({
                     <h1 aria-live="polite">{card.title}</h1>
                   </div>
                 </div>
-                <p className="whitespace-pre-line">{card.body}</p>
+                <WidgetText text={card.body} space={space} onPrompt={showTutor ? text => prefill.current!(text) : undefined} />
                 {card.comparison ? (
                   <table className="comparison">
                     <caption>{card.formula}</caption>
@@ -840,7 +841,7 @@ function Chapter({
         )}
         {showTutor && (
           <div className="om-card">
-            <Tutor space={space} />
+            <Tutor space={space} prefill={prefill} />
           </div>
         )}
       </div>

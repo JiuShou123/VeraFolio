@@ -4,7 +4,7 @@
 
 **Blocked by:** 02: Collapsible Corner Profile/Settings Hub, ReadinessMatrix, Main/Task Models & Dual-Axis i18n
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Declarative visualizer registry validates all five **InteractiveWidget** payload formats prior to rendering: `SVG` enforces `viewBox`, `<title>`, and `<desc>` with theme-compatible CSS classes; `Mermaid`/`Mindmap` validates diagram headers; `Chart.js` accepts strict JSON only (zero executable JS functions); `GeoGebra` validates command count and numeric `x_min/x_max/y_min/y_max` bounds (Seam 1 / validator tests and Seam 5).
 - [ ] `Interactive HTML` payloads must contain at least one interactive learner control (`<input>`, `<button>`, or `<select>`), an explicit `Reset` action, and accessible labels (`<label>` or `aria-label`), and render exclusively inside a null-origin `<iframe sandbox="allow-scripts">` (`connect-src 'none'`, zero parent DOM or storage access).

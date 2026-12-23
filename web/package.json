@@ -17,7 +17,10 @@
     "@tanstack/react-router": "^1",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-sql": "^2.7.0",
+    "chart.js": "^4.6.3",
     "lucide-react": "^0.560.0",
+    "mermaid": "^13.0.0",
+    "parse5": "^8.1.1",
     "react": "^19",
     "react-dom": "^19",
     "wa-sqlite": "^1.0.0"
