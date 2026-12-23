@@ -1,6 +1,7 @@
 import { CircleUserRound, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Workbench } from './api'
+import { HubSync } from './HubSync'
 import { Connection } from './Connection'
 import { LanguageControls, useLanguage } from './language'
 import { MiddlewareSettings } from './Middleware'
@@ -51,6 +52,7 @@ export function useSettings(space: Workbench) {
           <p className="om-muted-note">{t('个人资料与语言偏好仅保存在此设备。', 'Profile and language preferences stay on this device.')}</p>
           <details>
             <summary>{t('同步', 'Sync')}</summary>
+            <HubSync />
             <p>{t('切换服务器会打开独立的学习空间，本机资料保留在此设备。', 'Switching servers opens separate spaces. Local materials stay on this device.')}</p>
             <Connection open />
           </details>

@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { AccessDenied, checkServer } from './api'
 import { saveConnection, server, storageUnavailable, tokenForServer, webOrigin } from './storage'
 
-function serverURL(address: string) {
+export function serverURL(address: string) {
   if (!/^https?:\/\/[^/?#@\\\s]+\/?$/i.test(address)) return null
   try {
     return new URL(address)

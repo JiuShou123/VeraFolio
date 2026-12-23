@@ -1,0 +1,120 @@
+import type { Workspace } from './localVault'
+
+export const tables = ['documents', 'units', 'questions', 'attempts', 'disputes'] as const
+type Session = Workspace['session']
+type HLC = [number, number]
+export type SyncEnvelope = {
+  event_id: string; space_id: string; hlc: HLC; device_id: string
+  entity_kind: typeof tables[number] | 'spaces' | 'session' | 'excluded_pages' | 'figures'
+  entity_id: string; op: 'put' | 'delete'; payload: Record<string, unknown>; blob_hashes: string[]
+}
+
+export function start(coverage: Session['coverage']): Session {
+  return { coverage, position: 0, study_mode: 'learn_then_test', active: null, batch: null,
+    practice: null, paused: [], sprint: null, sprint_started_at: null, sprint_done: [] }
+}
+
+export function tick(now: number, [time, counter]: HLC): HLC {
+  return now > time ? [now, 0] : [time, counter + 1]
+}
+
+function canonical(event: SyncEnvelope) {
+  return JSON.stringify(event, (_, value) => value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key,value[key]])) : value)
+}
+
+const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/
+const hash = /^[\da-f]{64}$/
+const entities = new Set([...tables,'spaces','session','excluded_pages','figures'])
+
+function valid(e: SyncEnvelope) {
+  const {payload:p,entity_kind:k,entity_id:id,blob_hashes:hashes} = e
+  if (![e.event_id,e.space_id,e.device_id].every(v => uuid.test(v)) || !Array.isArray(e.hlc) ||
+      e.hlc.length !== 2 || !e.hlc.every(n => Number.isSafeInteger(n) && n >= 0 && n < Number.MAX_SAFE_INTEGER) ||
+      !entities.has(k) || typeof id !== 'string' || !id || !p || typeof p !== 'object' || Array.isArray(p) ||
+      !Array.isArray(hashes) || !hashes.every(h => hash.test(h))) return false
+  if (k === 'session' && !Object.hasOwn(start({}),id)) return false
+  if (k === 'spaces' && id !== e.space_id) return false
+  if (e.op === 'delete') return !Object.keys(p).length && !hashes.length
+  if (e.op !== 'put') return false
+  switch (k) {
+    case 'spaces': return typeof p.subject === 'string' && typeof p.chapter === 'string'
+    case 'session': return Object.hasOwn(p,'value')
+    case 'excluded_pages': return Number.isInteger(p.page) && Number(p.page) > 0 && id === p.document_id + ':' + p.page
+    case 'disputes': return p.batch ? id === p.id + ':' + p.batch : id === p.id && Array.isArray(p.corrections)
+    case 'figures': return hashes.length === 1 && hashes[0] === id && /^image\/(jpeg|png|gif|webp|bmp)$/.test(String(p.mime))
+    case 'documents': return p.id === id && typeof p.name === 'string' && Number.isInteger(p.page_count) &&
+      Array.isArray(p.topics) && Array.isArray(p.scan_pages) && p.source_hash === hashes[0]
+    case 'units': return p.id === id && id === p.document_id + ':' + p.page && typeof p.text === 'string' &&
+      !('point' in p) && JSON.stringify(p.figure_hashes) === JSON.stringify(hashes)
+    case 'questions': return p.id === id && !!p.citation && Array.isArray(p.options) && typeof p.prompt === 'string'
+    case 'attempts': return p.id === id && typeof p.question_id === 'string' && typeof p.batch_token === 'string'
+    default: return p.id === id
+  }
+}
+
+export function mergeSync(events: SyncEnvelope[]) {
+  const union = new Map<string, SyncEnvelope>()
+  for (const event of events) {
+    if (!valid(event)) throw new Error('Invalid sync event')
+    const previous = union.get(event.event_id)
+    if (previous && canonical(event) !== canonical(previous)) throw new Error('Conflicting sync event')
+    union.set(event.event_id, event)
+  }
+  return [...union.values()].sort((a,b) => a.hlc[0] - b.hlc[0] || a.hlc[1] - b.hlc[1] ||
+    (a.device_id + a.event_id < b.device_id + b.event_id ? -1 : 1))
+}
+
+export function project(events: SyncEnvelope[]): Workspace | null {
+  const first = events.find(e => e.entity_kind === 'spaces')
+  if (!first || events.some(e => e.space_id !== first.space_id)) throw new Error('Invalid space')
+  if (events.some(e => e.entity_kind === 'spaces' && e.op === 'delete')) return null
+  const { subject, chapter } = first.payload as Workspace
+  const defaults = start({ [subject]: [chapter] })
+  const session = {...defaults}
+  const rows = new Map<string, SyncEnvelope>()
+  const deleted = new Set<string>()
+  for (const event of events) {
+    const { entity_kind: kind, entity_id: id, op, payload } = event
+    const key = kind + ':' + id
+    if (kind === 'session') Object.assign(session, { [id]: op === 'put' ? structuredClone(payload.value) : defaults[id as keyof Session] })
+    else if (op === 'delete') {
+      rows.delete(key)
+      if (kind === 'documents') deleted.add(id)
+    } else rows.set(key, event)
+  }
+  const space = { id: first.space_id, subject, chapter, session } as Workspace
+  for (const table of tables) {
+    if (table === 'disputes') continue
+    const entries = [...rows.values()].filter(e => e.entity_kind === table).map(e => ({ ...e.payload }))
+    Object.assign(space, { [table]: entries })
+  }
+  space.documents = space.documents.filter(d => !deleted.has(d.id))
+  const docs = new Map(space.documents.map(d => [d.id, d]))
+  for (const doc of docs.values()) doc.excluded_pages = []
+  for (const table of tables) {
+    if (table === 'disputes') continue
+    const entries = space[table].filter(row => !('document_id' in row) ||
+      row.document_id === first.space_id || docs.has(row.document_id))
+    Object.assign(space, {[table]:entries})
+  }
+  space.units = space.units.filter(u => u.page <= docs.get(u.document_id)!.page_count)
+  space.questions = space.questions.filter(q => docs.has(q.citation.document_id!))
+  const disputes = new Map<string, Workspace['disputes'][number]>()
+  for (const { entity_kind, payload } of rows.values()) {
+    if (entity_kind === 'excluded_pages') {
+      const doc = docs.get(String(payload.document_id))
+      if (doc && Number(payload.page) <= doc.page_count) doc.excluded_pages.push(Number(payload.page))
+    }
+    if (entity_kind === 'disputes') {
+      const id = String(payload.id)
+      const dispute = disputes.get(id) ?? { id, batches: [], corrections: [] }
+      if (payload.batch) dispute.batches.push(String(payload.batch))
+      else dispute.corrections = payload.corrections as string[]
+      disputes.set(id, dispute)
+    }
+  }
+  space.disputes = [...disputes.values()]
+  for (const doc of docs.values()) doc.excluded_pages.sort((a,b) => a-b)
+  return space
+}
