@@ -48,7 +48,7 @@ function Playback({ source, frames }: { source: string, frames: Frame[] }) {
       <button aria-label={t('下一步', 'Next step')} disabled={at === end} onClick={() => go(at + 1)}>&gt;</button>
       <button aria-label={t('最后一步', 'Last step')} disabled={at === end} onClick={() => go(end)}>&gt;|</button>
     </nav>
-    <mark aria-current="step">{frame.line}　{source.split('\n')[frame.line - 1]}</mark>
+    <code aria-current="step">{frame.line}　{source.split('\n')[frame.line - 1]}</code>
     {answer && <p role="status" className={'om-badge om-badge-' + (answer.correct ? 'ok' : 'err')}>
       {answer.correct ? t('预测正确', 'Correct') : t('预测不符', 'Mismatch')} · {answer.actual}
     </p>}

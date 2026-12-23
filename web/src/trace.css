@@ -11,11 +11,11 @@
 .om-prediction { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .om-heap { overflow: auto; max-height: 340px; background-color: var(--bg-canvas); }
 .om-heap svg { margin: auto; display: block; font: 13px var(--font-mono); fill: currentColor; }
-.om-trace :is(mark, code, textarea, .om-trace-array) { font: 14px/1.55 var(--font-mono); }
+.om-trace :is(code, textarea, .om-trace-array) { font: 14px/1.55 var(--font-mono); }
 .om-trace textarea { resize: vertical; white-space: pre; }
 .om-trace nav { display: flex; gap: 4px; align-items: center; justify-content: space-between; }
 .om-trace nav button { min-width: 44px; padding: 0; }
-.om-trace mark { display: block; padding: 6px; margin: 8px 0; background: var(--accent-soft); color: var(--accent); border-left: 3px solid; }
+.om-trace code[aria-current=step] { display: block; padding: 6px; margin: 8px 0; background: var(--accent-soft); color: var(--accent); border-left: 3px solid; }
 .om-trace-array { display: flex; align-items: center; gap: 4px; overflow-x: auto; margin: 6px 0; }
 .om-trace-array div { display: flex; gap: 4px; }
 .om-trace-array [data-stack=true] { flex-direction: column-reverse; gap: 0; }
