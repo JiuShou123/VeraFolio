@@ -8,42 +8,54 @@
 <h1>VeraFolio · 知隅</h1>
 
 <p><strong>举一隅而以三隅反 · Evidence-grounded adaptive study workbench</strong></p>
-<p>用自己的资料精读、练习和复测。每次讲解都能回到原文，学习记录保存在本机。</p>
+<p>导入自己的讲义，边读边批注。交卷后，从错题回到原文，再用新题检验理解。</p>
 
 <p>
-  <a href="https://github.com/Koala-No/openmind/releases"><img src="https://img.shields.io/badge/version-v0.2.0-18181B?style=flat-square" alt="v0.2.0" /></a>
-  <a href="#quick-start"><img src="https://img.shields.io/badge/Web-React_19-1D4ED8?style=flat-square" alt="Web" /></a>
-  <a href="#client-downloads"><img src="https://img.shields.io/badge/Windows-x64-1D4ED8?style=flat-square" alt="Windows x64" /></a>
-  <a href="#client-downloads"><img src="https://img.shields.io/badge/Android-arm64-00836A?style=flat-square" alt="Android arm64" /></a>
-</p>
-
-<p>
-  <a href="#interface-preview">界面预览</a> &nbsp;·&nbsp;
-  <a href="#client-downloads">客户端下载</a> &nbsp;·&nbsp;
-  <a href="#system-architecture">系统架构</a> &nbsp;·&nbsp;
-  <a href="#key-capabilities">核心特性</a> &nbsp;·&nbsp;
-  <a href="#quick-start">快速开始</a> &nbsp;·&nbsp;
-  <a href="#contributors">贡献者</a>
+  <a href="#quick-start">运行开发版</a> ·
+  <a href="#interface-preview">界面预览</a> ·
+  <a href="#client-downloads">客户端下载</a> ·
+  <a href="#bank">11408 题库</a> ·
+  <a href="#sync">备份与同步</a> ·
+  <a href="#english">English</a>
 </p>
 
 </div>
 
----
+| 版本 | 适合谁 | 入口 |
+|---|---|---|
+| **v0.2.0 开发版**（`main`，尚未发布） | 想离线学习，或体验下方截图中的新工作台 | [从源码启动 Web 版](#quick-start) · [自行构建 Windows 和 Android 客户端](#build) |
+| **v0.1.0 已发布** | 已有配套服务端，需要 Windows 或 Android 客户端 | [下载历史版本](#client-downloads) · [配套服务端说明](https://github.com/Koala-No/VeraFolio/blob/v0.1.0/README.md#快速开始) |
 
-## 概述
+<a id="english"></a>
+**English quick start** · To study offline with your own notes, use the unreleased v0.2.0 workbench on `main`. Install Git, Node.js 24 and pnpm 12.15.0, then [run the commands below](#quick-start). Open the avatar menu and set **界面语言** to English. Try **Quiz now** in the sample chapter. The [v0.1.0 downloads](#client-downloads) require a backend and still display the previous app name.
 
-VeraFolio 在 Web、Windows 和 Android 上都能独立运行。打开内置的「栈与队列」示例即可开始学习，也可以新建任意学科的空间，导入讲义、教材或笔记。每个空间单独保存资料、学习范围与作答记录。只有经过核验的作答才可能计入掌握证据。
+<a id="quick-start"></a>
+## 从源码启动独立工作台
 
-外部模型默认关闭。需要模型辅导时，先核对服务商和待发送的原文片段，再按空间授权。跨设备学习可使用 WebDAV、S3 兼容存储、自托管 FastAPI 服务或 `.openmind.zip` 存档。
+准备 Git、Node.js 24 和 pnpm 12.15.0。首次下载源码和安装依赖需要联网，独立学习无需 Python、Docker 或模型密钥。
 
----
+```sh
+git clone https://github.com/Koala-No/VeraFolio.git
+cd VeraFolio
+pnpm --dir web install --frozen-lockfile
+pnpm --dir web dev
+```
+
+打开 [本地工作台](http://127.0.0.1:5173/)。保留运行 Vite 的终端，断开外网后也能继续学习。下次在仓库根目录运行 `pnpm --dir web dev`，用同一浏览器和地址打开工作台。清除站点数据前请先[导出学习空间](#sync)。
+
+<a id="key-capabilities"></a>
+### 试一次离线测验
+
+1. 打开内置的「栈与队列」示例，选择「直接测」。答题时工作台会暂时隐藏讲义和原文。
+2. 逐题点选，也可以在「批量作答」里输入 `A, B?, ?, 跳, D`。`B?` 表示选 B 但不确定，`?` 表示不会，`跳` 表示跳过。
+3. 选择「确认交卷」，从「交卷摘要」进入错题。点「补弱」回看原文、查看提示或做变式练习。掌握账本会区分借助提示完成和独立答对。
+
+换成自己的资料时，点「新建空间」，填写学科与章节，选择「创建并进入」。在「资料与目录」中粘贴文字或选择文件，核对学习范围，排除无需复习的页。支持 PDF、Word（DOCX）、PowerPoint（PPTX）、Excel（XLSX）、Markdown、EPUB、思维导图（XMind、MM、OPML）和图片（PNG、JPEG、WebP）。
 
 <a id="interface-preview"></a>
-## 界面预览
+## 工作台预览
 
-打开「栈与队列」示例，沿左栏目录切换考点，在正文下方翻页，或在右栏核对讲义原文并逐步演示队列变化。小屏通过「资料与目录」「学习主区」「证据与账本」切换。进入测验后，资料和讲义暂时隐藏，交卷摘要会列出优先回顾的题目。
-
-点击右上角或资料栏底部的头像，进入[个人中心](docs/assets/desktop-profile.png)。填写显示名称后，头像会显示首字。学习目标和语言偏好会自动保存在当前设备上。输入「嵌入模型」并按回车可直接定位到对应设置。在[外观](docs/assets/desktop-appearance.png)中可选择浅色、深色或跟随系统。
+以下是 v0.2.0 开发版在 Chrome 中的实拍。桌面左栏选章节，中间阅读和手写批注，右栏对照原文或逐步演示队列变化。手机上通过「资料与目录」「学习主区」「证据与账本」切换。
 
 <table>
   <thead>
@@ -70,170 +82,82 @@ VeraFolio 在 Web、Windows 和 Android 上都能独立运行。打开内置的�
   </tbody>
 </table>
 
-以上为独立 Web 工作台的 Chrome 实拍。可分别查看 [浅色桌面](docs/assets/desktop-workbench.png)、[浅色手机](docs/assets/mobile-workbench.png)、[深色桌面](docs/assets/desktop-workbench-dark.png)和[深色手机](docs/assets/mobile-workbench-dark.png)。
+查看原图 · [浅色桌面](docs/assets/desktop-workbench.png) · [浅色手机](docs/assets/mobile-workbench.png) · [深色桌面](docs/assets/desktop-workbench-dark.png) · [深色手机](docs/assets/mobile-workbench-dark.png)
 
----
+点击右上角或资料栏底部的头像进入[个人中心](docs/assets/desktop-profile.png)，可分别设置界面语言和模型输出语言。在[外观](docs/assets/desktop-appearance.png)中选择浅色、深色或跟随系统。要查找某个选项，可直接搜索「嵌入模型」并按回车。
 
 <a id="client-downloads"></a>
-## 客户端下载
+## 下载 v0.1.0 客户端
 
-请在 [GitHub Releases](https://github.com/Koala-No/openmind/releases) 核对版本与文件名。v0.2.0 的 Windows x64 客户端提供 MSI、NSIS 安装包和便携版 `verafolio.exe`，Android 使用 `arm64-v8a` APK。独立学习无需启动 Python、PostgreSQL 或 Docker。
+**这些客户端需要连接配套的 FastAPI 与 PostgreSQL 服务端。** 附件已更名，程序内容未变，安装后仍显示旧名称。请在 [v0.1.0 发布页](https://github.com/Koala-No/VeraFolio/releases/tag/v0.1.0) 核对 SHA-256。
 
-### 可选题库 · 11408 考研
+| 平台 | 下载 |
+|---|---|
+| Windows x64 安装版（NSIS，未签名） | [VeraFolio_0.1.0_x64-setup.exe](https://github.com/Koala-No/VeraFolio/releases/download/v0.1.0/VeraFolio_0.1.0_x64-setup.exe) |
+| Windows x64 便携版 | [verafolio.exe](https://github.com/Koala-No/VeraFolio/releases/download/v0.1.0/verafolio.exe) |
+| Android arm64-v8a（已签名） | [VeraFolio_0.1.0_android-arm64.apk](https://github.com/Koala-No/VeraFolio/releases/download/v0.1.0/VeraFolio_0.1.0_android-arm64.apk) |
 
-[下载独立的 Markdown 题库及校验信息](https://github.com/Koala-No/openmind/releases/tag/bank-11408-v2.0)。`VeraFolio-11408-MD-v2.zip` 含 5,206 张题卡和 23 张配图，覆盖 408（846 张）、数学一（893 张）、英语一（2,052 张）和政治（1,415 张）。其中 4,078 张附有全部或部分答案。题库不含第三方解析，来源与许可见压缩包。所有题卡均未经核验，2,297 张暂停使用，另有 2,909 张仅供练习，均不计入掌握证据。
+<a id="bank"></a>
+## 可选题库 · 11408 考研
+
+下载 [VeraFolio-11408-MD-v2.zip](https://github.com/Koala-No/VeraFolio/releases/download/bank-11408-v2.0/VeraFolio-11408-MD-v2.zip)，可直接阅读 Markdown，或在 **v0.2.0 开发版**中练习。应用不会自动下载题库。来源、许可和校验值见[题库发布页](https://github.com/Koala-No/VeraFolio/releases/tag/bank-11408-v2.0)。
 
 1. 解压题库，保留 `_assets` 目录及原有文件结构。
 2. 在本地独立模式下打开「设置 → 记忆与技能」，将「学科包」设为「11408 考研」。
 3. 切换到「先学后测」，在「11408 考研」下展开「使用示例题 · 打开本机题库」，选择包含 `_assets` 的 DeepTutor-v2 题库根目录。下次打开时重选同一目录，可恢复已提交的练习与批注。
 
----
+题库共 5,206 张题卡，涵盖 408、数学一、英语一和政治。4,078 张附有全部或部分答案。题库中有 2,297 张暂停使用，其余 2,909 张仅供练习。全部题卡均按未核验处理，不计入掌握证据。
+
+<a id="sync"></a>
+## 备份与同步
+
+在 v0.2.0 独立模式下，点击头像进入「同步」。第一次同步前，建议先导出一份归档。在线同步会合并全部空间的原文件、学习记录和删除操作。
+
+- 在「**离线归档**」中勾选空间，点「导出所选空间」，在另一台设备上选择「导入归档」。归档包含原文件和学习历史，不含设置与密钥。文件未加密，解压后上限为 256 MB。
+- 选择 **WebDAV 或 S3**，输入自己的 HTTPS 文件夹或存储桶地址和凭据。S3 还需填写区域，R2 填 `auto`。网页端需允许跨域请求。点「检查读写并保存」，再点「立即同步」。
+- 在 **FastAPI Sync Hub** 中填写同步中心地址和所需令牌，点「同步全部空间」。同页的「连接设置」会切换到服务端的独立空间，本机资料仍留在设备上。
 
 <a id="system-architecture"></a>
-## 系统架构
+## 开发与部署
 
-```mermaid
-flowchart LR
-    subgraph Clients["Standalone clients (React 19 · Vite · SQLite)"]
-        W["Web SPA"]
-        Win["Windows Desktop (Tauri v2)"]
-        And["Android Client (Tauri v2)"]
-    end
+Web、Windows 和 Android 共用 React 19 与 Vite 前端。Windows 和 Android 由 Tauri v2 打包。独立模式使用本机 SQLite，自托管服务使用 PostgreSQL 17。以下说明适用于 `main`。
 
-    subgraph Backend["Optional FastAPI + SSE Hub"]
-        L["LearningLedger\nGrading · Event Replay · Sprint Planner"]
-        V["KnowledgeVault\nPDF Ingestion · Excluded Pages · RRF Search"]
-        T["TutorWorkflow\nLangGraph Checkpoints · Outbound Consent"]
-        S["VerificationSandbox\nNetwork-Disabled Docker Verifier"]
-    end
+<details>
+<summary><strong>运行可选的 FastAPI 服务端</strong></summary>
 
-    PG[("PostgreSQL 17\npgvector (1024d) + tsvector GIN\n+ LangGraph Checkpointer")]
-    LLM["OpenAI-Compatible Provider\n(Opt-in per Space)"]
-
-    W & Win & And -.->|"Optional HTTP / SSE"| Backend
-    V --> PG
-    T --> PG
-    T -->|"Approved Passages Only"| LLM
-    T --> S
-```
-
-| 架构决策 | 核心实现 | 决策文档 |
-|---|---|---|
-| **三端同源前端** | 单一 `React 19 + Vite` 静态 SPA，经 `Tauri v2` 打包为 Windows 与 Android 原生客户端，各端使用本机 SQLite 保存学习记录，可按需连接 FastAPI。 | [ADR-0001](docs/adr/0001-vite-spa-and-tauri-over-nextjs-ssr.md) |
-| **SQL 原生混合检索** | 基于官方 `pgvector/pgvector:pg17`，结合 Python `jieba` 分词 `tsvector` 与按版本保存的向量执行 RRF 融合，在排序前强制执行空间隔离与排除页过滤。 | [ADR-0002](docs/adr/0002-postgres-hybrid-rag-over-llamaindex.md) |
-| **事件重放与沙箱验算** | 考点掌握状态由作答、异议与生效约定重放推导；AI 生成的变式题须经无网受限 Docker 容器验算通过后，方可晋升为计分题并产生掌握证据。 | [ADR-0003](docs/adr/0003-event-replay-mastery-and-sandbox-verified-variants.md) |
-
----
-
-<a id="key-capabilities"></a>
-## 核心特性
-
-- **空间强隔离与资料溯源**：每个学习空间独立维护资料、范围、排除页（`ExcludedPage`）与作答记录；支持文本型 PDF 解析、无文本层扫描页识别与手动补录，删除空间时级联清理正文、向量索引与衍生记录。
-- **确定性批量测验与草稿恢复**：内嵌 `BatchAnswerSheet` 支持点选与 `A, B?, ?, 跳, D` 批量速填，严格保留空位对齐并拦截超长输入；按批次幂等交卷，结合 IndexedDB 与服务端双端存储保证刷新或断网不丢卷。
-- **分层证据与补弱复测**：区分首次无提示独立掌握证据、提示辅助完成与自评跳过；提供两步提示（`TwoStepHint`）、未见变式题独立复测，以及不破坏原范围与草稿的限时冲刺叠加视图（`SprintOverlay`）。
-- **教材约定冲突与题目异议**：同一空间的多份资料出现定义冲突时自动挂起相关考点计分并并列展示双份原文，选定生效约定（`ActiveConvention`）或提出/撤回异议（`Dispute`）后即时按历史记录重算。
-- **可控外发隐私与流式编排**：基于 LangGraph 与 PostgreSQL Checkpointer 管理统测挂起与恢复；外部模型调用按空间显式授权，发送前逐次预览服务商与精确原文片段，支持断流取消与无重复重试。
-- **全视口无障碍适配**：桌面端三栏与移动端三段切换均保持操作按钮位于正常文档流内（零悬浮遮挡），支持宽公式横向滚动、全键盘操作与双编码状态提示，通过 `360×800` 至 `1920×1080` 九种视口无横向溢出校验。
-
----
-
-<a id="quick-start"></a>
-## 快速开始
-
-仅运行 Web 独立端时，安装 Node.js 24 和 pnpm，在仓库根目录执行 `pnpm --dir web install --frozen-lockfile` 和 `pnpm --dir web dev`，然后打开 [本地工作台](http://127.0.0.1:5173/)。下列步骤适用于同时运行自托管服务和隔离测试。
-
-### 自托管环境要求
-
-- Python `3.12`（使用 `uv` 管理依赖）
-- Node.js `24` 与 `pnpm`
-- 运行中的 Docker（用于 PostgreSQL `pgvector` 与无网验算沙箱）
-
-### 1. 安装依赖
-
-以下命令在仓库根目录的 Windows PowerShell 中执行：
+准备 Python 3.12、uv 和 Docker。保持 Web 版运行，另开 PowerShell 7.1 或更高版本的终端，在仓库根目录执行以下命令。首次启动会创建持久化数据库，后续启动请使用同一密码。
 
 ```powershell
 uv sync --locked
-pnpm --dir web install --frozen-lockfile
-```
-
-### 2. 启动本地开发环境
-
-```powershell
-# 终端 1：启动持久化开发数据库与 FastAPI 服务端
 $env:OPENMIND_DB_PASSWORD = Read-Host '本地数据库密码' -MaskInput
 $env:OPENMIND_DB_PORT = '55432'
 docker compose up -d --wait db
-$env:OPENMIND_DATABASE_URL = "postgresql://openmind:${env:OPENMIND_DB_PASSWORD}@127.0.0.1:${env:OPENMIND_DB_PORT}/openmind"
+$password = [Uri]::EscapeDataString($env:OPENMIND_DB_PASSWORD)
+$env:OPENMIND_DATABASE_URL = "postgresql://openmind:${password}@127.0.0.1:${env:OPENMIND_DB_PORT}/openmind"
 uv run --locked python -m openmind
-
-# 终端 2：启动前端开发服务器
-pnpm --dir web dev
 ```
 
-启动后访问 [http://127.0.0.1:5173/](http://127.0.0.1:5173/) 打开工作台，访问 [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) 查阅 OpenAPI 文档。
+打开 [API 文档](http://127.0.0.1:8000/docs) 确认服务可用。要在浏览器中使用服务端空间，进入「同步 → 连接设置」，选择「使用本站地址」和「检查并连接」。Vite 会将 `/api/` 转发到本机服务。
 
-### 3. 运行全量隔离验收
-
-脚本会自动构建 `openmind-verifier:2` 镜像并拉起临时 `pgvector/pgvector:pg17` 容器，随机分配端口，退出后自动清理，不影响本地开发数据卷：
-
-```powershell
-$env:PLAYWRIGHT_CHANNEL = 'chrome'
-uv run --locked scripts/check.py
-```
-
-> 若使用 Playwright 内置 Chromium，先运行 `pnpm --dir web exec playwright install chromium --only-shell` 并省略 `PLAYWRIGHT_CHANNEL`。可在命令末尾追加 `backend`、`web` 或 `golden` 单独运行对应套件。
-
----
-
-## 进阶配置与构建说明
-
-<details>
-<summary><strong>Windows 与 Android 原生构建（Tauri v2）</strong></summary>
-
-两个原生客户端共用同一份 `web/dist` 静态产物，打包命令会自动触发 `pnpm build`。
-
-- **前置依赖**：Windows 需 MSVC、Windows SDK、WebView2 与 Rust MSVC（见 [Tauri 前置条件](https://v2.tauri.app/start/prerequisites/)）；Android 需 JDK、Android SDK Platform 36、Build-Tools 36.0.0、NDK 与目标架构 Rust 工具链，并配置 `JAVA_HOME`、`ANDROID_HOME`、`NDK_HOME`。
-- **构建命令**（已于 Windows x64 + Rust 1.100.1 + JDK 25 + NDK 29.0.14206865 + Gradle 9.9.2 验证）：
-
-```powershell
-pnpm --dir web install --frozen-lockfile
-pnpm --dir web tauri build --bundles msi,nsis
-pnpm --dir web tauri android build --apk --target aarch64
-```
-
-- **产物位置**：
-  - Windows 安装包：`web/src-tauri/target/release/bundle/nsis/VeraFolio_0.2.0_x64-setup.exe`
-  - Android Release 未签名 APK：`web/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk`（通过 `zipalign` 与 `apksigner` 使用本地密钥库签名后即可安装，参见 [Android 应用签名文档](https://developer.android.com/studio/publish/app-signing)）
+跨设备部署时，在启动后端前设置单用户令牌 `ACCESS_TOKEN`，通过 HTTPS 反向代理转发 `/api/`，保留 `Authorization` 请求头并关闭 SSE 缓冲。前后端分站时，在 `OPENMIND_WEB_ORIGIN` 中填写前端的确切来源。客户端填写受信任的 HTTPS 服务地址，不含 `/api`、凭据或查询参数。
 
 </details>
 
 <details>
-<summary><strong>自托管部署、单用户令牌与反向代理</strong></summary>
+<summary><strong>模型、检索与代码验算</strong></summary>
 
-- **客户端配置**：Web 默认同源请求 `/api/`；Windows 客户端可直连 `http://127.0.0.1:8000`；Android 端在「连接设置」中填入受信任的 HTTPS `Server URL`（不含 `/api`、凭据或查询参数）与可选令牌，通过 `GET /api/health` 校验后生效。
-- **单用户访问令牌**：跨设备访问前在后端设置独立随机令牌，并通过 HTTPS 反向代理转发 `/api/`（保留 `Authorization` 请求头并关闭 SSE 缓冲）：
+外部模型默认关闭。需要辅导时，先核对服务商和待发送的原文片段，再按空间授权。点头像进入「中间件」可选择本地词项向量或已探测的嵌入模型。更换模型、维度或数据库后，点「重建索引」。重建完成前仍可查看原文和使用旧索引。
 
-```powershell
-$env:ACCESS_TOKEN = Read-Host 'VeraFolio 单用户访问令牌' -MaskInput
-```
+| 服务端选项 | 配置 |
+|---|---|
+| 本机演示 | `OPENMIND_FAKE_LLM` 设为 `1`，或设为 `fail_once` 验证断流恢复。接入真实模型前先移除此变量。 |
+| 兼容 OpenAI 的模型 | `OPENMIND_LLM_BASE_URL`、`OPENMIND_LLM_MODEL`、`OPENMIND_LLM_API_KEY` |
+| 嵌入模型 | `OPENMIND_EMBEDDING_BASE_URL`、`OPENMIND_EMBEDDING_MODEL`、`OPENMIND_EMBEDDING_API_KEY` |
+| Qdrant | `OPENMIND_QDRANT_BASE_URL` 和可选的 `OPENMIND_QDRANT_API_KEY`。保留旧端点访问权限直至旧索引清理完成。 |
 
-- **跨域来源控制**：前后端分站部署时设置 `OPENMIND_WEB_ORIGIN` 为精确来源（不含通配符）；默认允许本机 Vite（`5173`）与 Tauri 协议来源。
+在「证据与图示」打开代码执行轨迹图。离线示例支持逐行 Python 赋值、整数数组和 `Node(值)`。服务端通过禁用网络的 Docker 沙箱运行 Python 或编译带 `main` 的 C/C++ 程序。原生程序从标准输入读取空格分隔的整数，建议每行只写一条语句，便于观察栈帧、数组和指针。
 
-</details>
-
-<details>
-<summary><strong>外部模型接入、外发授权与 Docker 验算沙箱</strong></summary>
-
-- **离线默认模式**：不配置外部模型即可完整使用本地检索、讲义精读、个人题库录入与确定性判分。
-- **本机演示模式**：设置 `$env:OPENMIND_FAKE_LLM = '1'`（设为 `fail_once` 可验证断流恢复与重试）。
-- **检索设置。** 独立端默认使用 SQLite，Hub 默认使用 pgvector。打开「设置」中的「中间件」可选择本地词项向量或已探测的嵌入模型。更换模型、维度或数据库后，点「重建索引」。重建成功前仍可查看原文和使用旧索引。
-- **Qdrant。** 独立端填入允许跨域的 HTTPS 地址和可选密钥。Hub 由管理员设置 `OPENMIND_QDRANT_BASE_URL` 和可选的 `OPENMIND_QDRANT_API_KEY`。请保留旧端点访问权限直到旧索引清理完成。外发前可预览待处理的文本。Qdrant 接收向量、空间及片段标识，不接收正文。
-- **外部 LLM / Embedding**：清除 `OPENMIND_FAKE_LLM`，按需配置 `OPENMIND_LLM_BASE_URL`（非本机须 HTTPS）、`OPENMIND_LLM_MODEL`、`OPENMIND_LLM_API_KEY`，以及 1024 维兼容服务 `OPENMIND_EMBEDDING_BASE_URL`、`OPENMIND_EMBEDDING_MODEL`、`OPENMIND_EMBEDDING_API_KEY`。每次外发前均需在界面核对提供方、模型与完整片段，且支持随时按空间撤销授权。
-- **Docker 验算沙箱**：使用非特权用户、只读根文件系统、禁用网络、`0.5 CPU`、`128 MiB` 内存、最多 32 进程。答案核验最多 5 秒。代码轨迹最多 8 秒、128 步、32 个可达节点，每个数组最多 64 项。
-- **代码执行轨迹图**：在「证据与图示」打开。离线示例支持逐行 Python 赋值、整数数组和 `Node(值)`，输入从 `input[0]` 开始。连接服务器后，可明确选择 Docker 运行 Python 或编译带 `main` 的 C/C++ 程序。原生程序从标准输入读取空格分隔的整数，每行写一条语句以便逐步观察。GDB 展示当前栈帧、数值数组和结构体指针。请使用确定性代码，避免随机数、未初始化内存和悬空指针。选择指针并用笔划到预测目标，也可直接选目标。预测只在当前视图生效。
-
-单独验证沙箱：
+在仓库根目录构建并测试沙箱。
 
 ```powershell
 docker build -t openmind-verifier:2 verifier
@@ -243,17 +167,46 @@ uv run --locked pytest tests/test_sandbox.py tests/test_trace.py -q
 
 </details>
 
----
+<a id="build"></a>
+<details>
+<summary><strong>构建 Windows 与 Android 客户端</strong></summary>
+
+先按[独立工作台](#quick-start)的步骤安装前端依赖，再按 [Tauri 前置条件](https://v2.tauri.app/start/prerequisites/) 准备目标平台的工具链。
+
+- Windows x64 需要 MSVC、Windows SDK、WebView2 和 Rust MSVC。构建后可在 `web/src-tauri/target/release/` 找到 `verafolio.exe`，在 `bundle/msi/` 和 `bundle/nsis/` 找到安装包。
+- Android arm64 需要 JDK、Android SDK Platform 36、Build-Tools 36.0.0、NDK 与目标架构 Rust 工具链。配置 `JAVA_HOME`、`ANDROID_HOME`、`NDK_HOME`。构建产物在 `web/src-tauri/gen/android/app/build/outputs/apk/` 下，未签名 APK 需[对齐和签名](https://developer.android.com/studio/publish/app-signing)后安装。
+
+在仓库根目录选择对应平台的命令。
+
+```powershell
+# Windows x64
+pnpm --dir web tauri build --bundles msi,nsis
+
+# Android arm64
+pnpm --dir web tauri android build --apk --target aarch64
+```
+
+</details>
+
+<details>
+<summary><strong>运行隔离测试</strong></summary>
+
+安装前端依赖，准备 uv、Python 3.12、Docker 和 Chrome。测试脚本会构建验算镜像，创建临时 pgvector 数据库，分配随机端口并在退出时清理测试容器。
+
+```powershell
+$env:PLAYWRIGHT_CHANNEL = 'chrome'
+uv run --locked scripts/check.py all
+```
+
+将 `all` 改为 `backend`、`web` 或 `golden` 可单独运行对应套件。使用 Playwright 内置 Chromium 时，先运行 `pnpm --dir web exec playwright install chromium --only-shell` 并省略 `PLAYWRIGHT_CHANNEL`。
+
+</details>
 
 ## 项目文档
 
-- [领域术语表 (`GLOSSARY.md`)](GLOSSARY.md)
-- [设计系统规范 (`DESIGN.md`)](DESIGN.md)
-- [工程约束与测试接缝 (`AGENTS.md`)](AGENTS.md)
-- [产品需求与验收基线 (`docs/product-requirements.md`)](docs/product-requirements.md)
-- [架构决策记录 (`docs/adr/`)](docs/adr/)
-
----
+- [产品需求与验收基线](docs/product-requirements.md) · [领域术语](GLOSSARY.md) · [设计规范](DESIGN.md) · [工程约束](AGENTS.md)
+- [三端架构](docs/adr/0001-vite-spa-and-tauri-over-nextjs-ssr.md) · [混合检索](docs/adr/0002-postgres-hybrid-rag-over-llamaindex.md) · [掌握记录与验算](docs/adr/0003-event-replay-mastery-and-sandbox-verified-variants.md) · [向量与嵌入模型](docs/adr/0004-pluggable-vector-and-embedding-ports.md)
+- [离线存储与同步](docs/adr/0005-local-first-clients-and-event-log-sync.md) · [交互图示](docs/interactive-widgets.md) · [学科包与学习记忆](docs/adr/0007-subject-agnostic-core-with-pluggable-domain-packs-and-transparent-memory.md) · [学科包示例](web/src/packs/)
 
 <a id="contributors"></a>
 ## 贡献者
