@@ -41,7 +41,7 @@ test('citation opens the page with its exact passage marked and restores keyboar
   await expect(trigger).toBeVisible()
   await trigger.press('Enter')
   const evidence = article.getByRole('region', { name: '原文证据' })
-  await expect(evidence).toContainText('OpenMind 数据结构讲义 · 第 1 页')
+  await expect(evidence).toContainText('VeraFolio 数据结构讲义 · 第 1 页')
   await expect(evidence).toContainText('线性表可以限制')
   await expect(evidence.locator('mark')).toHaveText(
     '栈只允许在栈顶插入和删除，遵循后进先出。队列在队尾插入、队头删除，遵循先进先出。',

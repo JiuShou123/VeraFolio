@@ -32,7 +32,6 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   const t: Translate = (zh, en) => ui === 'zh-CN' ? zh : en
   useLayoutEffect(() => {
     document.documentElement.lang = ui
-    document.title = 'OpenMind · ' + t('学习工作台', 'Study workbench')
   }, [ui])
   return <Languages value={{ ui, output, setUI, setOutput, t }}>{children}</Languages>
 }

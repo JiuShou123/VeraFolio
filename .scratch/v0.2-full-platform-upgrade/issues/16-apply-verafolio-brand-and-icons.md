@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 through 14 (execute immediately before or inside Ticket 15 packaging & release build)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Pre-Rendered Approved Asset Bundle (`%TEMP%\verafolio-brand-assets\`)
 
@@ -24,14 +24,14 @@ Do NOT redraw or approximate the logo or wordmark. Copy the approved studio asse
 
 ## Acceptance Criteria
 
-- [ ] **Web Workbench Header, About Drawer & HTML Metadata**:
+- [x] **Web Workbench Header, About Drawer & HTML Metadata**:
   - `web/index.html` links `/brand/favicon.svg` and `/brand/apple-touch-icon.png`, and sets `<title>VeraFolio · 知隅</title>`.
   - Top Bar (`52px`) renders the compact `VeraFolio` mark + `topbar-word.svg` art-wordmark (paired with `知隅` in `zh-CN` UI mode and `VeraFolio` accessible label), while the Profile/Settings `About` panel renders the full `VeraFolio · 知隅` lockup and motto (*"举一隅而以三隅反 · Evidence-grounded adaptive study workbench"*).
   - Existing Playwright selectors/assertions updated cleanly where exact brand title text was asserted, without weakening any behavioral check.
-- [ ] **Tauri Windows & Android Packaging Metadata**:
+- [x] **Tauri Windows & Android Packaging Metadata**:
   - `web/src-tauri/tauri.conf.json` sets `"productName": "VeraFolio"` (and window title `"VeraFolio · 知隅"`), installs the new `web/src-tauri/icons/*` and Android `mipmap-*` resources, and keeps Android signing / upgrade compatibility intact with `%USERPROFILE%\.openmind-release.jks`.
   - Ticket `15` Release binaries output cleanly branded artifacts (`VeraFolio_0.2.0_x64-setup.exe`, `verafolio.exe` or `VeraFolio.exe`, and `VeraFolio_0.2.0_android-arm64.apk`).
-- [ ] **GitHub `README.md` Hero Banner & Documentation**:
+- [x] **GitHub `README.md` Hero Banner & Documentation**:
   - Top of `README.md` renders a centered `<picture>` block switching automatically between `docs/assets/brand/dark-full.png` (`prefers-color-scheme: dark`) and `docs/assets/brand/color-full.png` (`width="480"`), followed by `VeraFolio · 知隅` positioning, platform badges, and updated `v0.2.0` documentation (zero em-dashes, zero banned AI hype words).
-- [ ] **Zero Regression on Internal Contracts**:
+- [x] **Zero Regression on Internal Contracts**:
   - Internal Python module `openmind`, CLI entrypoints, `OPENMIND_*` environment variables, IndexedDB database name, and `.openmind.zip` archive import compatibility remain intact so all backend tests, cross-language parity checks, and dual-viewport Playwright E2E suites pass 100% green.

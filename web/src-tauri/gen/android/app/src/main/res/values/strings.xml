@@ -1,4 +1,4 @@
 <resources>
-    <string name="app_name">"OpenMind"</string>
-    <string name="main_activity_title">"OpenMind"</string>
+    <string name="app_name">VeraFolio</string>
+    <string name="main_activity_title">@string/app_name</string>
 </resources>

@@ -91,22 +91,6 @@ function useIsDesktop() {
   return desktop
 }
 
-function BrandMark() {
-  return (
-    <svg className="om-brand-mark" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-      <rect x="2" y="2" width="24" height="24" rx="6" fill="var(--btn-primary-bg)" />
-      <path
-        d="M8.5 18.5V9.5L14 14.5L19.5 9.5V18.5"
-        stroke="var(--btn-primary-fg)"
-        strokeWidth="2.1"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="14" cy="8.5" r="1.5" fill="var(--accent-on-dark)" />
-    </svg>
-  )
-}
-
 function ScopeEditor({
   space,
   pending,
@@ -265,7 +249,7 @@ function Chapter({
   catalog: Space[]
   offlineError: Error | null
 }) {
-  const { t } = useLanguage()
+  const { t, ui } = useLanguage()
   const navigate = route.useNavigate()
   const isDesktop = useIsDesktop()
   const settings = useSettings(space,catalog)
@@ -920,8 +904,9 @@ function Chapter({
               <PanelLeft aria-hidden />
             </button>
             <div className="om-brand">
-              <BrandMark />
-              <span>OpenMind</span>
+              <img src="/brand/color-logo.svg" alt="" width="32" height="32" />
+              <img src="/brand/topbar-word.svg" alt="VeraFolio" width="90" height="29" />
+              {ui === 'zh-CN' && <span>知隅</span>}
             </div>
             <div className="om-space-wrap">
               <select
@@ -1331,7 +1316,7 @@ function App() {
   if (!ready)
     return (
       <main className="om-standalone">
-        <h1>{t('连接 OpenMind', 'Connect to OpenMind')}</h1>
+        <h1>{t('连接 VeraFolio · 知隅', 'Connect to VeraFolio')}</h1>
         <p role="alert">{t('无法读取本机连接设置。可以使用本机资料库，或临时连接服务器。', 'Cannot read connection settings. Use local storage or connect temporarily.')}</p>
         <button type="button" onClick={() => setReady(true)}>{t('打开本地独立模式', 'Use standalone mode')}</button>
         <Connection open onReady={() => setReady(true)} />

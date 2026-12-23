@@ -32,7 +32,7 @@ async def package(vault, state, cards, edits):
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive, closing(sqlite3.connect(":memory:")) as db:
         db.executescript(Path(__file__).with_suffix(".sql").read_text(encoding="utf-8"))
         db.execute("INSERT INTO deck VALUES (?,?)", (int(state.id.hex[:12], 16) + 2,
-                   f"OpenMind::{state.subject} · {state.chapter}"))
+                   f"VeraFolio::{state.subject} · {state.chapter}"))
         now = int(time.time())
         for index, edit in enumerate(edits):
             note = notes[edit.guid]
@@ -55,7 +55,7 @@ async def package(vault, state, cards, edits):
                 answer += f'<br><img src="{media[digest]}">'
             checksum = int(hashlib.sha1(edit.front.encode()).hexdigest()[:8], 16)
             db.execute("INSERT INTO notes VALUES (?,?,?,?,-1,?,?,?,?,0,'')", (
-                now * 1000 + index * 2, edit.guid, 1799086501 + cloze, now, " OpenMind ",
+                now * 1000 + index * 2, edit.guid, 1799086501 + cloze, now, " VeraFolio ",
                 prompt + "\x1f" + answer, edit.front, checksum,
             ))
         db.commit()

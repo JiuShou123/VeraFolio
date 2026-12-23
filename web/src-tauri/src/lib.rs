@@ -16,5 +16,5 @@ pub fn run() {
     ]);
     builder
         .run(tauri::generate_context!())
-        .expect("failed to launch OpenMind");
+        .expect("failed to launch VeraFolio");
 }

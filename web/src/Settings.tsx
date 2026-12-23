@@ -68,7 +68,10 @@ export function useSettings(space: Workbench, catalog:Space[]) {
           </details>
           <details>
             <summary>{t('关于', 'About')}</summary>
-            <p>OpenMind · {t('基于个人资料的自适应学习工作台', 'Adaptive study workbench for your own materials')}</p>
+            <figure className="om-about">
+              <img src="/brand/color-full.svg" alt="VeraFolio · 知隅" width="334" height="77" />
+              <figcaption><span lang="zh-CN">举一隅而以三隅反</span> · <span lang="en">Evidence-grounded adaptive study workbench</span></figcaption>
+            </figure>
           </details>
         </div>
         <div>

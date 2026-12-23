@@ -29,6 +29,14 @@
 .om-settings-body > div { min-width: 0; }
 .om-settings-body > div > details { border-bottom: 1px solid var(--border); padding: 8px 0; }
 .om-settings-body summary { cursor: pointer; font-weight: 600; align-content: center; }
+.om-about {
+  margin: 12px auto;
+  color: var(--ink-muted);
+  text-align: center;
+  text-wrap: balance;
+}
+.om-about img { max-width: 100%; height: auto; margin: 0 auto 8px; }
+.om-about span { display: inline-block; }
 .om-preferences { display: grid; gap: 10px; margin: 12px 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .om-preferences label { display: grid; gap: 4px; color: var(--ink-muted); min-width: 0; }
 .om-preferences :is(select, input) {

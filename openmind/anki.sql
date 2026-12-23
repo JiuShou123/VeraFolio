@@ -25,8 +25,8 @@ INSERT INTO col VALUES (1,unixepoch(),unixepoch()*1000,unixepoch()*1000,11,0,-1,
   '{"schedVer":2,"curDeck":1,"activeDecks":[1]}','{}','{}','{}','{}');
 UPDATE col SET models=(
   WITH kinds(mid,kind,name,front,back) AS (VALUES
-    (1799086501,0,'OpenMind Q&A','{{Front}}','{{FrontSide}}<hr id="answer">{{Back}}'),
-    (1799086502,1,'OpenMind Cloze','{{cloze:Front}}','{{cloze:Front}}<br>{{Back}}'))
+    (1799086501,0,'VeraFolio Q&A','{{Front}}','{{FrontSide}}<hr id="answer">{{Back}}'),
+    (1799086502,1,'VeraFolio Cloze','{{cloze:Front}}','{{cloze:Front}}<br>{{Back}}'))
   SELECT json_group_object(mid,json_object(
     'id',mid,'name',name,'type',kind,'mod',unixepoch(),'usn',-1,'sortf',0,'did',1,
     'css','.card {font: 20px sans-serif; line-height: 1.6; text-align: left} .cloze {color: #2563eb} img {max-width:100%}',

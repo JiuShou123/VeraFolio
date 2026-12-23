@@ -1,21 +1,20 @@
 <div align="center">
 
-<img src="web/src-tauri/icons/128x128@2x.png" width="84" height="84" alt="OpenMind Logo" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/dark-full.png" />
+  <img src="docs/assets/brand/color-full.png" width="480" alt="VeraFolio · 知隅" />
+</picture>
 
-<h1>OpenMind</h1>
+<h1>VeraFolio · 知隅</h1>
 
-<p><strong>A Subject-Agnostic Adaptive Learning Workbench for Web, Windows, and Android</strong></p>
-<p>学科无关的自适应学习工作台 · 确定性掌握账本 · 混合检索溯源 · 无网沙箱验算</p>
+<p><strong>举一隅而以三隅反 · Evidence-grounded adaptive study workbench</strong></p>
+<p>用自己的资料精读、练习和复测。每次讲解都能回到原文，学习记录保存在本机。</p>
 
 <p>
-  <a href="https://github.com/Koala-No/openmind/releases/tag/v0.1.0"><img src="https://img.shields.io/github/v/release/Koala-No/openmind?style=flat-square&color=18181B&label=Release" alt="Release" /></a>
-  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12" /></a>
-  <a href="openmind/main.py"><img src="https://img.shields.io/badge/FastAPI-SSE-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI" /></a>
-  <a href="openmind/workflow.py"><img src="https://img.shields.io/badge/LangGraph-Checkpointer-27272A?style=flat-square" alt="LangGraph" /></a>
-  <a href="openmind/vault.py"><img src="https://img.shields.io/badge/PostgreSQL_17-pgvector_1024d-336791?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL pgvector" /></a>
-  <a href="web/package.json"><img src="https://img.shields.io/badge/React_19-Tauri_v2-1D4ED8?style=flat-square&logo=react&logoColor=white" alt="React 19 + Tauri v2" /></a>
-  <a href="verifier/Dockerfile"><img src="https://img.shields.io/badge/Docker-Isolated_Verifier-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Verifier" /></a>
-  <a href="scripts/check.py"><img src="https://img.shields.io/badge/Checks-279_Backend_%C2%B7_197_E2E-15803D?style=flat-square" alt="Verified Checks" /></a>
+  <a href="https://github.com/Koala-No/openmind/releases"><img src="https://img.shields.io/badge/version-v0.2.0-18181B?style=flat-square" alt="v0.2.0" /></a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/Web-React_19-1D4ED8?style=flat-square" alt="Web" /></a>
+  <a href="#client-downloads"><img src="https://img.shields.io/badge/Windows-x64-1D4ED8?style=flat-square" alt="Windows x64" /></a>
+  <a href="#client-downloads"><img src="https://img.shields.io/badge/Android-arm64-00836A?style=flat-square" alt="Android arm64" /></a>
 </p>
 
 <p>
@@ -33,9 +32,9 @@
 
 ## 概述
 
-OpenMind 面向个人讲义、教材、论文与技术文档，构建了一套从资料精读、测验诊断到独立变式复测的闭环工作台。系统在架构层面将**确定性程序状态**与**概率性大模型生成**解耦：资料隔离检索、客观判分、事件重放掌握度推导与代码验算均由确定性模块承担；外部大模型默认关闭，仅在用户按学习空间显式授权并预览外发片段后介入溯源追问与变式生成。
+VeraFolio 在 Web、Windows 和 Android 上都能独立运行。打开内置的「栈与队列」示例即可开始学习，也可以新建任意学科的空间，导入讲义、教材或笔记。每个空间单独保存资料、学习范围与作答记录。只有经过核验的作答才可能计入掌握证据。
 
-项目内置一组轻量示例空间（计算机数据结构「栈与队列」），启动后即可直接体验完整流程；用户可随时创建任意学科的独立学习空间（`Space`）并导入个人 PDF 或正文资料。
+外部模型默认关闭。需要模型辅导时，先核对服务商和待发送的原文片段，再按空间授权。跨设备学习可使用 WebDAV、S3 兼容存储、自托管 FastAPI 服务或 `.openmind.zip` 存档。
 
 ---
 
@@ -52,10 +51,10 @@ OpenMind 面向个人讲义、教材、论文与技术文档，构建了一套�
   <tbody>
     <tr>
       <td align="center" valign="middle">
-        <img src="docs/assets/desktop-workbench.png" alt="OpenMind Desktop Three-Pane Workbench" />
+        <img src="docs/assets/desktop-workbench.png" alt="VeraFolio Desktop Three-Pane Workbench" />
       </td>
       <td align="center" valign="middle">
-        <img src="docs/assets/mobile-workbench.png" alt="OpenMind Mobile Single-Column View" />
+        <img src="docs/assets/mobile-workbench.png" alt="VeraFolio Mobile Single-Column View" />
       </td>
     </tr>
   </tbody>
@@ -66,13 +65,15 @@ OpenMind 面向个人讲义、教材、论文与技术文档，构建了一套�
 <a id="client-downloads"></a>
 ## 客户端下载
 
-前往 [**Releases (`v0.1.0`)**](https://github.com/Koala-No/openmind/releases/tag/v0.1.0) 获取预构建桌面与移动端安装包。客户端不包含服务端运行环境，使用前请按下方「快速开始」启动本机或自托管的 FastAPI 与 PostgreSQL 服务。
+请在 [GitHub Releases](https://github.com/Koala-No/openmind/releases) 核对版本与文件名。v0.2.0 的 Windows x64 客户端提供 MSI、NSIS 安装包和便携版 `verafolio.exe`，Android 使用 `arm64-v8a` APK。独立学习无需启动 Python、PostgreSQL 或 Docker。
 
-| 平台 | 构建产物 | 体积 | 说明 | 获取 |
-|---|---|---:|---|---|
-| **Windows x64** | `OpenMind_0.1.0_x64-setup.exe` | `1.89 MiB` | NSIS 标准安装程序（未签名） | [Download](https://github.com/Koala-No/openmind/releases/download/v0.1.0/OpenMind_0.1.0_x64-setup.exe) |
-| **Windows x64** | `openmind.exe` | `8.04 MiB` | 免安装单文件便携程序 | [Download](https://github.com/Koala-No/openmind/releases/download/v0.1.0/openmind.exe) |
-| **Android (`arm64-v8a`)** | `OpenMind_0.1.0_android-arm64.apk` | `10.80 MiB` | Release 签名安装包（适用于现代 64 位设备） | [Download](https://github.com/Koala-No/openmind/releases/download/v0.1.0/OpenMind_0.1.0_android-arm64.apk) |
+### 可选题库 · 11408 考研
+
+[下载独立的 Markdown 题库及校验信息](https://github.com/Koala-No/openmind/releases/tag/bank-11408-v2.0)。`VeraFolio-11408-MD-v2.zip` 含 5,206 张题卡和 23 张配图，覆盖 408（846 张）、数学一（893 张）、英语一（2,052 张）和政治（1,415 张）。其中 4,078 张附有全部或部分答案。题库不含第三方解析，来源与许可见压缩包。所有题卡均未经核验，2,297 张暂停使用，另有 2,909 张仅供练习，均不计入掌握证据。
+
+1. 解压题库，保留 `_assets` 目录及原有文件结构。
+2. 在本地独立模式下打开「设置 → 记忆与技能」，将「学科包」设为「11408 考研」。
+3. 切换到「先学后测」，在「11408 考研」下展开「使用示例题 · 打开本机题库」，选择包含 `_assets` 的 DeepTutor-v2 题库根目录。下次打开时重选同一目录，可恢复已提交的练习与批注。
 
 ---
 
@@ -81,13 +82,13 @@ OpenMind 面向个人讲义、教材、论文与技术文档，构建了一套�
 
 ```mermaid
 flowchart LR
-    subgraph Clients["Unified Client Surface (React 19 · Vite · IndexedDB)"]
+    subgraph Clients["Standalone clients (React 19 · Vite · SQLite)"]
         W["Web SPA"]
         Win["Windows Desktop (Tauri v2)"]
         And["Android Client (Tauri v2)"]
     end
 
-    subgraph Backend["FastAPI + SSE Backend"]
+    subgraph Backend["Optional FastAPI + SSE Hub"]
         L["LearningLedger\nGrading · Event Replay · Sprint Planner"]
         V["KnowledgeVault\nPDF Ingestion · Excluded Pages · RRF Search"]
         T["TutorWorkflow\nLangGraph Checkpoints · Outbound Consent"]
@@ -97,7 +98,7 @@ flowchart LR
     PG[("PostgreSQL 17\npgvector (1024d) + tsvector GIN\n+ LangGraph Checkpointer")]
     LLM["OpenAI-Compatible Provider\n(Opt-in per Space)"]
 
-    W & Win & And -->|"HTTP / SSE"| Backend
+    W & Win & And -.->|"Optional HTTP / SSE"| Backend
     V --> PG
     T --> PG
     T -->|"Approved Passages Only"| LLM
@@ -106,7 +107,7 @@ flowchart LR
 
 | 架构决策 | 核心实现 | 决策文档 |
 |---|---|---|
-| **三端同源前端** | 单一 `React 19 + Vite` 静态 SPA，经 `Tauri v2` 打包为 Windows 与 Android 原生客户端，客户端通过 IndexedDB 维护离线草稿并直连 FastAPI。 | [ADR-0001](docs/adr/0001-vite-spa-and-tauri-over-nextjs-ssr.md) |
+| **三端同源前端** | 单一 `React 19 + Vite` 静态 SPA，经 `Tauri v2` 打包为 Windows 与 Android 原生客户端，各端使用本机 SQLite 保存学习记录，可按需连接 FastAPI。 | [ADR-0001](docs/adr/0001-vite-spa-and-tauri-over-nextjs-ssr.md) |
 | **SQL 原生混合检索** | 基于官方 `pgvector/pgvector:pg17`，结合 Python `jieba` 分词 `tsvector` 与按版本保存的向量执行 RRF 融合，在排序前强制执行空间隔离与排除页过滤。 | [ADR-0002](docs/adr/0002-postgres-hybrid-rag-over-llamaindex.md) |
 | **事件重放与沙箱验算** | 考点掌握状态由作答、异议与生效约定重放推导；AI 生成的变式题须经无网受限 Docker 容器验算通过后，方可晋升为计分题并产生掌握证据。 | [ADR-0003](docs/adr/0003-event-replay-mastery-and-sandbox-verified-variants.md) |
 
@@ -127,7 +128,9 @@ flowchart LR
 <a id="quick-start"></a>
 ## 快速开始
 
-### 环境要求
+仅运行 Web 独立端时，安装 Node.js 24 和 pnpm，在仓库根目录执行 `pnpm --dir web install --frozen-lockfile` 和 `pnpm --dir web dev`，然后打开 [本地工作台](http://127.0.0.1:5173/)。下列步骤适用于同时运行自托管服务和隔离测试。
+
+### 自托管环境要求
 
 - Python `3.12`（使用 `uv` 管理依赖）
 - Node.js `24` 与 `pnpm`
@@ -183,12 +186,12 @@ uv run --locked scripts/check.py
 
 ```powershell
 pnpm --dir web install --frozen-lockfile
-pnpm --dir web tauri build --bundles nsis
+pnpm --dir web tauri build --bundles msi,nsis
 pnpm --dir web tauri android build --apk --target aarch64
 ```
 
 - **产物位置**：
-  - Windows 安装包：`web/src-tauri/target/release/bundle/nsis/OpenMind_0.1.0_x64-setup.exe`
+  - Windows 安装包：`web/src-tauri/target/release/bundle/nsis/VeraFolio_0.2.0_x64-setup.exe`
   - Android Release 未签名 APK：`web/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk`（通过 `zipalign` 与 `apksigner` 使用本地密钥库签名后即可安装，参见 [Android 应用签名文档](https://developer.android.com/studio/publish/app-signing)）
 
 </details>
@@ -200,7 +203,7 @@ pnpm --dir web tauri android build --apk --target aarch64
 - **单用户访问令牌**：跨设备访问前在后端设置独立随机令牌，并通过 HTTPS 反向代理转发 `/api/`（保留 `Authorization` 请求头并关闭 SSE 缓冲）：
 
 ```powershell
-$env:ACCESS_TOKEN = Read-Host 'OpenMind 单用户访问令牌' -MaskInput
+$env:ACCESS_TOKEN = Read-Host 'VeraFolio 单用户访问令牌' -MaskInput
 ```
 
 - **跨域来源控制**：前后端分站部署时设置 `OPENMIND_WEB_ORIGIN` 为精确来源（不含通配符）；默认允许本机 Vite（`5173`）与 Tauri 协议来源。
@@ -225,18 +228,6 @@ docker build -t openmind-verifier:2 verifier
 $env:OPENMIND_TEST_DOCKER = '1'
 uv run --locked pytest tests/test_sandbox.py tests/test_trace.py -q
 ```
-
-</details>
-
-<details>
-<summary><strong>自动化验收覆盖概览</strong></summary>
-
-| 验收套件 | 覆盖范围 | 结果 |
-|---|---|---:|
-| **后端测试（`pytest`）** | 确定性账本、混合检索与空间隔离、Docker 沙箱正反例、`T01–T08` 黄金评测与 SSE 流式编排 | `279 / 279` |
-| **桌面端 E2E（`1440 × 900`）** | 三栏交互、批量答题卡、草稿恢复、冲突重算、连接切换与全键盘操作 | `105 / 105` |
-| **移动端 E2E（`360 × 800`）** | 三段切换、触控热区、窄屏公式滚动、离线保存与单题补弱流 | `92 / 92` |
-| **响应矩阵检查** | `360×800` 至 `1920×1080` 共 9 种标准视口无横向溢出校验 | `9 / 9` |
 
 </details>
 
