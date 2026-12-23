@@ -13,7 +13,7 @@ export function unsavedSheet(id: string, batch: string) {
   return typeof value === 'object' ? value.space.draft : undefined
 }
 
-function transaction<T>(
+export function transaction<T>(
   store: 'drafts' | 'settings',
   mode: IDBTransactionMode,
   run: (store: IDBObjectStore) => IDBRequest<T> | void,

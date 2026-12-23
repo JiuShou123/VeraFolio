@@ -1,0 +1,66 @@
+import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from 'react'
+
+export type Language = 'zh-CN' | 'en-US'
+export type Translate = (zh: string, en: string) => string
+
+function language(value: string): Language {
+  if (value === 'zh-CN' || value === 'en-US') return value
+  throw new Error('Unsupported language: ' + value)
+}
+
+function usePreference(key: string) {
+  const [current, setCurrent] = useState(() => language(localStorage.getItem(key) ?? 'zh-CN'))
+  function save(value: string) {
+    const selected = language(value)
+    localStorage.setItem(key, selected)
+    setCurrent(selected)
+  }
+  return [current, save] as const
+}
+
+const Languages = createContext<{
+  ui: Language
+  output: Language
+  setUI: (value: string) => void
+  setOutput: (value: string) => void
+  t: Translate
+} | null>(null)
+
+export function LanguageProvider({ children }: { children: ReactNode }) {
+  const [ui, setUI] = usePreference('openmind:ui-language')
+  const [output, setOutput] = usePreference('openmind:output-language')
+  const t: Translate = (zh, en) => ui === 'zh-CN' ? zh : en
+  useLayoutEffect(() => {
+    document.documentElement.lang = ui
+    document.title = 'OpenMind · ' + t('学习工作台', 'Study workbench')
+  }, [ui])
+  return <Languages value={{ ui, output, setUI, setOutput, t }}>{children}</Languages>
+}
+
+export function useLanguage() {
+  const value = useContext(Languages)
+  if (!value) throw new Error('Missing LanguageProvider')
+  return value
+}
+
+export function LanguageControls() {
+  const { ui, setUI, output, setOutput, t } = useLanguage()
+  const options = (
+    <>
+      <option value="zh-CN" lang="zh-CN">简体中文</option>
+      <option value="en-US" lang="en-US">English</option>
+    </>
+  )
+  return (
+    <>
+      <label>
+        {t('界面语言', 'Interface language')}
+        <select value={ui} onChange={event => setUI(event.target.value)}>{options}</select>
+      </label>
+      <label>
+        {t('模型输出语言', 'Model output language')}
+        <select value={output} onChange={event => setOutput(event.target.value)}>{options}</select>
+      </label>
+    </>
+  )
+}

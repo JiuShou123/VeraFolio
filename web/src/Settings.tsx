@@ -1,0 +1,74 @@
+import { CircleUserRound, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import type { Workbench } from './api'
+import { Connection } from './Connection'
+import { LanguageControls, useLanguage } from './language'
+import { MiddlewareSettings } from './Middleware'
+import './settings.css'
+
+export function useSettings(space: Workbench) {
+  const { t } = useLanguage()
+  const [opener, setOpener] = useState<HTMLButtonElement>()
+  function close() {
+    setOpener(undefined)
+    opener!.focus()
+  }
+  useEffect(() => {
+    if (!opener) return
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape') close()
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [opener])
+
+  const trigger = (
+    <button type="button" className="om-avatar" aria-label={t('设置', 'Settings')}
+      aria-expanded={!!opener} aria-controls="om-settings"
+      onClick={event => opener ? close() : setOpener(event.currentTarget)}>
+      <CircleUserRound aria-hidden />
+    </button>
+  )
+  const drawer = opener && (
+    <section id="om-settings" aria-label={t('个人设置', 'Personal settings')}>
+      <div className="om-settings-body">
+        <div>
+          <div className="om-section-header">
+            <h2>{t('个人设置', 'Personal settings')}</h2>
+            <button autoFocus aria-label={t('关闭设置', 'Close settings')} onClick={close}><X aria-hidden /></button>
+          </div>
+          <div className="om-preferences">
+            <label>{t('显示名称', 'Display name')}
+              <input maxLength={48} defaultValue={localStorage.getItem('openmind:name') ?? ''}
+                onChange={event => localStorage.setItem('openmind:name', event.target.value)} />
+            </label>
+            <label>{t('学习目标', 'Study goal')}
+              <input maxLength={160} defaultValue={localStorage.getItem('openmind:goal') ?? ''}
+                onChange={event => localStorage.setItem('openmind:goal', event.target.value)} />
+            </label>
+            <LanguageControls />
+          </div>
+          <p className="om-muted-note">{t('个人资料与语言偏好仅保存在此设备。', 'Profile and language preferences stay on this device.')}</p>
+          <details>
+            <summary>{t('同步', 'Sync')}</summary>
+            <p>{t('切换服务器会打开独立的学习空间，本机资料保留在此设备。', 'Switching servers opens separate spaces. Local materials stay on this device.')}</p>
+            <Connection open />
+          </details>
+          <details>
+            <summary>{t('记忆与技能', 'Memory and skills')}</summary>
+            <p>{space.subject} · {space.chapter}</p>
+            <p>{t('本空间的掌握记录见掌握账本。', 'See the mastery ledger for learning evidence from this space.')}</p>
+          </details>
+          <details>
+            <summary>{t('关于', 'About')}</summary>
+            <p>OpenMind · {t('基于个人资料的自适应学习工作台', 'Adaptive study workbench for your own materials')}</p>
+          </details>
+        </div>
+        <div>
+          <MiddlewareSettings space={space.id} />
+        </div>
+      </div>
+    </section>
+  )
+  return { trigger, drawer }
+}

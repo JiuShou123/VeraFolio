@@ -43,6 +43,7 @@ from .curated import (
 )
 from .learning_ledger import Replay, SprintItem, SprintOverlay
 from .materials import Heading, register_materials
+from .middleware import register_middleware
 from .practice import (
     OpenPractice,
     PracticeAction,
@@ -632,5 +633,6 @@ def create_app(
             return state
 
     register_materials(app, vault, read_space)
+    register_middleware(app, vault, spaces, llm, verify_variant)
     register_tutor(app, vault, spaces, workbench, llm, verify_variant)
     return app

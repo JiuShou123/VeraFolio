@@ -1,3 +1,4 @@
+import { useLanguage } from './language'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -7,6 +8,7 @@ import { useDocuments } from './Materials'
 import { Privacy } from './Privacy'
 
 export function Consent({ space }: { space: Workbench }) {
+  const { t } = useLanguage()
   const client = useQueryClient()
   const revoke = useMutation({
     networkMode: 'always',
@@ -16,23 +18,23 @@ export function Consent({ space }: { space: Workbench }) {
   return (
     <div className="om-panel-card">
       <div className="om-section-header">
-        <span className="om-section-title">空间级外发授权</span>
+        <span className="om-section-title">{t('空间级外发授权', 'Sharing consent for this space')}</span>
         <span
           aria-live="polite"
           className={space.outbound_consent ? 'om-badge om-badge-ok' : 'om-badge om-badge-warn'}
         >
-          {space.outbound_consent ? '本空间已授权外发' : '本空间尚未授权外发'}
+          {space.outbound_consent ? t('本空间已授权外发', 'Sharing authorized') : t('本空间尚未授权外发', 'Sharing not authorized')}
         </span>
       </div>
       <p className="om-muted-note">
-        外发授权仅对当前空间生效。未授权时，本地检索与已核验练习仍可离线使用。
+        {t('外发授权仅对当前空间生效。未授权时，本地检索与已核验练习仍可离线使用。', 'Consent applies only to this space. Local search and verified practice work offline without consent.')}
       </p>
       {space.outbound_consent && (
         <button className="self-start" disabled={revoke.isPending} onClick={() => revoke.mutate()}>
-          撤销外发授权
+          {t('撤销外发授权', 'Revoke consent')}
         </button>
       )}
-      {revoke.error && <span role="alert">未能撤销授权，请检查连接后重试。</span>}
+      {revoke.error && <span role="alert">{t('未能撤销授权，请检查连接后重试。', 'Unable to revoke consent. Check your connection and retry.')}</span>}
     </div>
   )
 }
@@ -41,14 +43,19 @@ type TutorProps = { space: Workbench; doubt?: string; topic?: string }
 
 export function Tutor(props: TutorProps) {
   const { space } = props
-  const draft = useRef('')
+  const [draft, setDraft] = useState('')
   const documents = useDocuments(space.id, false)
   if (useContext(Privacy)?.staleSources || !documents.isSuccess) return null
   const version = JSON.stringify([space.coverage, space.position, space.conflict?.active, documents.data])
-  return <TutorSession key={version} {...props} draft={draft} />
+  return <TutorSession key={version} {...props} draft={draft} setDraft={setDraft} />
 }
 
-function TutorSession({ space, doubt, topic, draft }: TutorProps & { draft: React.RefObject<string> }) {
+function TutorSession({ space, doubt, topic, draft, setDraft }: TutorProps & {
+  draft: string
+  setDraft: (text: string) => void
+}) {
+  const { t, output } = useLanguage()
+  const [role, setRole] = useState('main')
   const privacy = useContext(Privacy)
   const previewHost = privacy?.preview
   const input = useRef<HTMLInputElement>(null)
@@ -65,7 +72,7 @@ function TutorSession({ space, doubt, topic, draft }: TutorProps & { draft: Reac
     networkMode: 'always',
     gcTime: 0,
     mutationFn: (token: string) => {
-      setProgress('正在连接模型…')
+      setProgress(t('正在连接模型…', 'Connecting to model…'))
       setAnswer('')
       controller.current = new AbortController()
       return tutorStream(space.id, token, controller.current.signal, setProgress, (text) =>
@@ -85,10 +92,17 @@ function TutorSession({ space, doubt, topic, draft }: TutorProps & { draft: Reac
     onMutate: () => generate.reset(),
     mutationFn: (subject: string) => {
       privacy?.setPreviewToken()
-      return request<TutorPreview>('/' + space.id + '/tutor/preview', 'POST', topic ? { topic } : { query: subject })
+      return request<TutorPreview>('/' + space.id + '/tutor/preview', 'POST', {
+        ...(topic ? { topic } : { query: subject }),
+        model_role: role,
+        output_language: output,
+      })
     },
     onSuccess: ({ token }) => privacy?.setPreviewToken(token),
   })
+  useEffect(() => {
+    if (generate.isIdle && !preview.isIdle) preview.reset()
+  }, [output])
   const data = preview.data?.token === privacy?.previewToken || generate.isSuccess || generate.isPending
     ? preview.data
     : undefined
@@ -104,39 +118,65 @@ function TutorSession({ space, doubt, topic, draft }: TutorProps & { draft: Reac
   }, [data])
   const passages = data && generate.isIdle && (
     <>
-      <p>服务提供方 · {data.provider}</p>
-      <p>模型 · {data.model}</p>
-      <p className="whitespace-pre-wrap">{topic ? '生成变式' : '问题'} · {preview.variables}</p>
+      <p>{t('服务提供方 ·', 'Provider ·')} {data.provider}</p>
+      <p>{t('模型 ·', 'Model ·')} {data.model}</p>
+      <p className="whitespace-pre-wrap">{topic ? t('生成变式', 'Generate variant') : t('问题', 'Question')} · {preview.variables}</p>
       {data.passages.map((source, index) => (
         <div key={index}>
-          <h3>{source.document} · 第 {source.page} 页</h3>
+          <h3>{source.document} · {t(`第 ${source.page} 页`, `Page ${source.page}`)}</h3>
           <blockquote className="whitespace-pre-wrap">{source.passage}</blockquote>
         </div>
       ))}
     </>
   )
   return (
-    <section className="tutor" aria-label={topic ? 'AI 出题' : 'AI 辅导'}>
+    <section className="tutor" aria-label={topic ? t('AI 出题', 'AI questions') : t('AI 辅导', 'AI tutor')}>
+      {!topic && (
+        <div className="flex flex-wrap items-end gap-2">
+          <label>
+            {t('使用模型', 'Use model')}
+            <select className="min-h-11 rounded-lg border px-2" disabled={pending} value={role}
+              onChange={event => {
+                setRole(event.target.value)
+                preview.reset()
+              }}>
+              <option value="main">{t('主模型', 'Main model')}</option>
+              <option value="task">{t('任务模型', 'Task model')}</option>
+            </select>
+          </label>
+          {!doubt && role === 'task' && [
+            t('为本页拟标题', 'Name this page'),
+            t('整理成闪卡', 'Format a flashcard'),
+            t('修正排版', 'Fix formatting'),
+          ].map(task => (
+            <button type="button" key={task} disabled={pending} onClick={() => {
+              setDraft(task)
+              input.current!.focus()
+              preview.reset()
+            }}>{task}</button>
+          ))}
+        </div>
+      )}
       <form
         className={!doubt && !topic ? 'follow-up' : undefined}
         onSubmit={(event) => {
           event.preventDefault()
-          preview.mutate(topic ?? doubt ?? input.current!.value.trim())
+          preview.mutate(topic ?? doubt ?? draft.trim())
         }}
       >
         {!doubt && !topic && (
           <label>
-            向 AI 追问
+            {t('向 AI 追问', 'Ask the tutor')}
             <input
               ref={input}
               required
               maxLength={500}
               pattern=".*\S.*"
-              placeholder="输入问题"
+              placeholder={t('输入问题', 'Enter a question')}
               readOnly={pending}
-              defaultValue={draft.current}
+              value={draft}
               onChange={(event) => {
-                draft.current = event.target.value
+                setDraft(event.target.value)
                 preview.reset()
               }}
             />
@@ -144,26 +184,26 @@ function TutorSession({ space, doubt, topic, draft }: TutorProps & { draft: Reac
         )}
         <button disabled={pending} ref={trigger}>
           {topic
-            ? space.material_space && space.cards.length ? '生成本页变式' : '生成新变式 · ' + topic
-            : doubt ? '预览追问' : '预览外发'}
+            ? space.material_space && space.cards.length ? t('生成本页变式', 'Generate a variant for this page') : t('生成新变式 · ', 'Generate a new variant · ') + topic
+            : doubt ? t('预览追问', 'Preview follow-up') : t('预览外发', 'Preview request')}
         </button>
       </form>
       {preview.error && (
-        <p role="alert">{preview.error instanceof TypeError ? '连接失败，请重新预览。' : preview.error.message}</p>
+        <p role="alert">{preview.error instanceof TypeError ? t('连接失败，请重新预览。', 'Connection failed. Preview again.') : preview.error.message}</p>
       )}
       {passages && previewHost && createPortal(
-        <section className="om-panel-card" aria-label="待外发片段">
-          <h2>待外发片段</h2>
+        <section className="om-panel-card" aria-label={t('待外发片段', 'Passages to share')}>
+          <h2>{t('待外发片段', 'Passages to share')}</h2>
           {passages}
-          <p className="om-muted-note">请回到学习主区确认或取消外发。</p>
+          <p className="om-muted-note">{t('请回到学习主区确认或取消外发。', 'Return to Study to confirm or cancel.')}</p>
         </section>,
         previewHost,
       )}
       {data && passages && (
-        <section className="detail" aria-label="外发预览" ref={review} tabIndex={-1}>
-          <h2>外发预览</h2>
+        <section className="detail" aria-label={t('外发预览', 'Request preview')} ref={review} tabIndex={-1}>
+          <h2>{t('外发预览', 'Request preview')}</h2>
           {passages}
-          <p>确认后将发送以上{topic ? '出题要求' : '问题'}和原文片段。撤销授权可阻止后续外发，已发送的内容无法收回。</p>
+          <p>{t('确认后将发送以上', 'Confirm to send this ')}{topic ? t('出题要求', 'question request') : t('问题', 'Question')}{t('和原文片段。撤销授权可阻止后续外发，已发送的内容无法收回。', ' and the passages above. Revoking consent blocks future requests. Sent content cannot be recalled.')}</p>
           <div className="flex flex-wrap gap-x-2">
             <button
               onClick={() => {
@@ -172,20 +212,20 @@ function TutorSession({ space, doubt, topic, draft }: TutorProps & { draft: Reac
                 refocus()
               }}
             >
-              取消外发
+              {t('取消外发', 'Cancel request')}
             </button>
             <button className="primary" onClick={() => generate.mutate(data.token)}>
-              {data.granted ? '确认发送' : '授权并发送'}
+              {data.granted ? t('确认发送', 'Send') : t('授权并发送', 'Allow and send')}
             </button>
           </div>
         </section>
       )}
       {data && generate.isError && controller.current?.signal.aborted ? (
-        <p role="status">已取消生成。{!topic && '问题已保留。'}</p>
+        <p role="status">{t('已取消生成。', 'Generation cancelled. ')}{!topic && t('问题已保留。', 'Your question is saved.')}</p>
       ) : data && !generate.isIdle && (
-        <section className="detail" aria-label={topic ? '变式生成' : 'AI 回答'} ref={reply} tabIndex={-1}>
+        <section className="detail" aria-label={topic ? t('变式生成', 'Variant generation') : t('AI 回答', 'AI answer')} ref={reply} tabIndex={-1}>
           {!generate.error && (
-            <p role="status">{generate.isPending ? progress : topic ? '生成完成，正在打开练习…' : '回答完成'}</p>
+            <p role="status">{generate.isPending ? progress : topic ? t('生成完成，正在打开练习…', 'Ready. Opening practice…') : t('回答完成', 'Answer complete')}</p>
           )}
           {generate.isPending && (
             <button
@@ -195,24 +235,24 @@ function TutorSession({ space, doubt, topic, draft }: TutorProps & { draft: Reac
                 refocus()
               }}
             >
-              取消生成
+              {t('取消生成', 'Cancel generation')}
             </button>
           )}
           {generate.error ? (
             <>
               <p role="alert">
                 {generate.error instanceof TypeError || generate.error instanceof SyntaxError
-                  ? '连接中断，请重试。'
+                  ? t('连接中断，请重试。', 'Connection interrupted. Retry.')
                   : generate.error.message}
               </p>
-              <button onClick={() => generate.mutate(data.token)}>重试生成</button>
+              <button onClick={() => generate.mutate(data.token)}>{t('重试生成', 'Retry generation')}</button>
             </>
           ) : !topic && (
             <>
               <p className="whitespace-pre-wrap">{answer}</p>
               {generate.data?.citations.map((source, index) => (
                 <div key={index}>
-                  <h3>{source.document} · 第 {source.page} 页</h3>
+                  <h3>{source.document} · {t(`第 ${source.page} 页`, `Page ${source.page}`)}</h3>
                   <Reading citation={source} />
                 </div>
               ))}
