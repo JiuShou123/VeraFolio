@@ -66,3 +66,15 @@
   .om-topbar-row:has(.om-sync-badge) { grid-template-columns: minmax(0, 1fr) auto auto auto; }
   .om-topbar-row .om-sync-badge { grid-column: 4; }
 }
+@media (max-width: 520px) {
+  .om-topbar-row:has(.om-sync-badge) .om-scope-trigger {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 4px;
+    padding: 4px 6px;
+    & .om-scope-label, & .om-scope-value { grid-area: 1 / 1; }
+    & .om-scope-count { grid-area: 2 / 1; }
+    & svg { grid-area: 1 / 2 / 3; }
+    & .om-badge { display: none; }
+  }
+}
