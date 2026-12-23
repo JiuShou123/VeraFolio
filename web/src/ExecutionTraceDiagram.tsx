@@ -91,6 +91,17 @@ function Playback({ source, frames }: { source: string, frames: Frame[] }) {
 
 export function ExecutionTraceDiagram({ space }: { space: string }) {
   const { t } = useLanguage()
+  const [started, setStarted] = useState(false)
+  return <details className="om-panel-card om-trace" onToggle={event => {
+    if (event.currentTarget.open) setStarted(true)
+  }}>
+    <summary>{t('代码执行轨迹图', 'Execution trace')}</summary>
+    {started && <TraceEditor space={space} />}
+  </details>
+}
+
+function TraceEditor({ space }: { space: string }) {
+  const { t } = useLanguage()
   const [language, setLanguage] = useState('local')
   const [example, setExample] = useState<Example>('list')
   const [source, setSource] = useState(examples.list)
@@ -112,8 +123,7 @@ export function ExecutionTraceDiagram({ space }: { space: string }) {
     },
     onSuccess: select,
   })
-  return <details className="om-panel-card om-trace">
-    <summary>{t('代码执行轨迹图', 'Execution trace')}</summary>
+  return <>
     <fieldset disabled={run.isPending}>
       <label>{t('示例程序', 'Example')}
         <select value={example} onChange={e => {
@@ -161,5 +171,5 @@ export function ExecutionTraceDiagram({ space }: { space: string }) {
     {run.isError && <p role="alert">{language === 'local' ? run.error.message
       : t(run.error.message, 'Trace failed. Check the code, input and Docker status. Limit of 128 steps and 8 seconds.')}</p>}
     {selected.length > 0 && <Playback key={example} frames={selected} source={source} />}
-  </details>
+  </>
 }
