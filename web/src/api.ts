@@ -49,7 +49,7 @@ export type Card = {
   comparison?: string[][]
   citation?: Citation
 }
-export type Question = { id: string; prompt: string; options: string[] }
+export type Question = { verification_status?: Attempt["verification_status"]; id: string; prompt: string; options: string[] }
 export function choiceKeys(options: string[]) {
   return options.length === 2 ? '√×' : 'ABCD'
 }
@@ -118,7 +118,9 @@ export type BatchResult = {
   }
   diagram: QueueDiagram | null
 }
+export type QuizScope = { chapters: string[]; topics: string[]; count: number; output_language: 'zh-CN' | 'en-US' }
 export type Action =
+  | { generate_quiz: QuizScope }
   | { coverage: Workbench['coverage'] }
   | { batch_token: string; question_id: string; doubt: string }
   | { batch_token: string; question_id: string; confirm_aid: true }

@@ -34,6 +34,7 @@ import { VisualPractice } from './VisualPractice'
 import { Materials, QuestionEntry, Remove } from './Materials'
 import { CitedPage, Figures, locator, Reading, SourceReview } from './Reading'
 import { Selectable } from './Selection'
+import { Generate } from './Generate'
 import { Summary } from './StudySummary'
 import { Quiz } from './Quiz'
 import { masteryBadgeClass, masteryLabel, PersonalHistory, ResultsLedger, ResultsReview } from './Results'
@@ -1170,6 +1171,9 @@ function Chapter({
               setShowSummary(true)
               jumpToCenter('study-summary')
             }}>{t('资料信息汇总', 'Study summary')}</button>}
+          {showSources && !sourceRefresh && !space.quiz_pending && space.material_space &&
+            <Generate space={space} pending={isPending} start={generate_quiz =>
+              mutate({ generate_quiz }, { onSuccess: () => jumpToCenter() })} />}
           {showSources && card && (
             <section className="om-pane-section">
               <div className="om-section-header">

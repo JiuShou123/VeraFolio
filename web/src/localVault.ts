@@ -11,6 +11,7 @@ import { forgetFolder, planFolder, type FolderEntry, type FolderLink } from './f
 import { tables, start } from './syncEngine'
 import { digest, editSpace, installSync, snapshot, mergeArchive, fastApiSync, type Hub, type Archive } from './syncVault'
 import { parseDocument } from './parseDocument'
+import { generateQuiz } from './generated'
 import { selection, studySummary, type Heading, type StudyRecords, type SelectionRequest } from './study'
 
 type Document = Omit<SourceDocument, 'unit_labels' | 'figure_hashes' | 'figure_count' | 'indexed_chunks'> & {source_hash?: string; source_mime?: string}
@@ -141,7 +142,7 @@ function pool(space: Workspace) {
   const originals = sample ? sample.questions : space.questions.filter(({ id, citation }) => {
     const source = active.get(citation.document_id + ':' + citation.page)
     if (!source) return false
-    return !id.endsWith(':visual') || (source.page_text === citation.page_text &&
+    return (!id.endsWith(':visual') && !id.startsWith('generated-')) || (source.page_text === citation.page_text &&
       JSON.stringify(source.figure_hashes) === JSON.stringify(citation.figure_hashes))
   })
   const versions = new Map(space.disputes.map(d => [d.id, d]))
@@ -191,7 +192,7 @@ function view(space: Workspace): Workbench {
     const q = bank.get(a.question_id)!
     const dispute = disputes.get(q.id)
     const disputed = contested(a)
-    return { answer: q.answer, correct: a.choice === null || disputed ? null : a.choice === q.answer,
+    return { answer: q.answer, correct: a.choice === null || disputed || a.verification_status === 'unverified' ? null : a.choice === q.answer,
       disputed, corrections: dispute ? dispute.corrections : [],
       citation: q.citation, diagram_type: q.diagram_type ?? null, explanation: q.explanation }
   }
@@ -215,7 +216,7 @@ function view(space: Workspace): Workbench {
     id, subject, chapter, position, coverage, study_mode, conflict, sprint, sprint_started_at, sprint_done,
     available_chapters: [chapter], material_space: !sample, reading_only: !questions.length,
     outbound_consent: consentActive(id), tutor_available: !!localSettings().models, candidate_topics: [],
-    cards: showing || practice ? [] : cards, diagram, questions: showing ? selected.map(visible) : [],
+    cards: showing || practice ? [] : cards, diagram, questions: showing ? selected.map(q => ({ ...visible(q), verification_status: q.verification_status })) : [],
     draft: showing && batch && !batch.submitted
       ? { batch_token: round, sheet: batch.sheet, revision: batch.revision } : null,
     quiz_pending: !!batch && !batch.submitted, paused_quiz: null,
@@ -249,7 +250,7 @@ function previewSprint(space: Workspace, request: SprintRequest) {
   return planSprint(estimates, state.personal_summary!, request)
 }
 
-function study(space: Workspace, action: Action) {
+async function study(space: Workspace, action: Action) {
   const { session, attempts, id } = space
   const { batch, practice } = session
   const { bank, questions, conflict, suspended, cards } = pool(space)
@@ -275,12 +276,15 @@ function study(space: Workspace, action: Action) {
     session.sprint = null
     session.sprint_started_at = null
     session.sprint_done = []
-  } else if ('study_mode' in action || 'confirm_walkthrough' in action || 'restart_batch' in action || 'quiz_document' in action) {
+  } else if ('generate_quiz' in action || 'study_mode' in action || 'confirm_walkthrough' in action || 'restart_batch' in action || 'quiz_document' in action) {
     const document = 'quiz_document' in action ? action.quiz_document : undefined
-    if (document && batch && !batch.submitted) throw new Error('请先完成进行中的测验。')
+    if ((document || 'generate_quiz' in action) && batch && !batch.submitted) throw new Error('请先完成进行中的测验。')
     session.study_mode = 'study_mode' in action ? action.study_mode : 'direct_test'
-    if (session.study_mode === 'direct_test' && (!batch || document || 'restart_batch' in action)) {
-      const ids = questions.filter(q => !q.variant && !q.id.endsWith(':visual') && (!document || q.citation.document_id === document)).map(q => q.id)
+    if (session.study_mode === 'direct_test' && (!batch || document || 'restart_batch' in action || 'generate_quiz' in action)) {
+      const ids = 'generate_quiz' in action ? await generateQuiz(space, cards, action.generate_quiz)
+        : batch && 'restart_batch' in action ? batch.ids
+        : questions.filter(q => !q.variant && !q.id.endsWith(':visual') && !q.id.startsWith('generated-') &&
+          (!document || q.citation.document_id === document)).map(q => q.id)
       if (!ids.length) throw new Error('请先导入资料或录入试题。')
       session.batch = { batch_token: crypto.randomUUID(), ids, sheet: '', revision: 0, submitted: false, doubts: {}, aids: [] }
     }
@@ -431,7 +435,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
   }
   if (!resource && method === 'GET') return view(space)
   if (!resource && method === 'PATCH') {
-    study(space, body as Action)
+    await study(space, body as Action)
     const updated = view(space)
     await commit()
     return updated
