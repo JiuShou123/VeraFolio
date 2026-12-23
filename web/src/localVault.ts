@@ -8,7 +8,7 @@ import { inventory, purgeDocument, purgeSlots, configure, indexDocument, search,
 import { openSQLite, type LocalVaultPort } from './sqlite'
 import { visualQuestion, checkedImage, type VisualAnswer } from './vision'
 import { forgetFolder, planFolder, type FolderEntry, type FolderLink } from './folders'
-import { tables, start } from './syncEngine'
+import { tables, start, validStroke, type InkTarget, type Stroke } from './syncEngine'
 import { digest, editSpace, installSync, snapshot, mergeArchive, fastApiSync, type Hub, type Archive } from './syncVault'
 import { parseDocument } from './parseDocument'
 
@@ -37,7 +37,7 @@ type Session = Pick<Workbench, 'coverage' | 'position' | 'study_mode' | 'sprint'
 type Dispute = { id: string; batches: string[]; corrections: string[] }
 export type Workspace = Space & {
   session: Session; documents: Document[]; units: Unit[]; questions: LocalQuestion[]
-  attempts: (Attempt & { id: string })[]; disputes: Dispute[]
+  attempts: (Attempt & { id: string })[]; disputes: Dispute[]; strokes: Stroke[]
 }
 const demoId = '00000000-0000-4000-8000-000000000408'
 
@@ -384,7 +384,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     if (!subject.trim() || !chapter.trim()) throw new Error('请填写学科与章节')
     const id = crypto.randomUUID()
     const session = start({ [subject]: [chapter] })
-    const space: Workspace = { id, subject, chapter, session, documents: [], units: [], questions: [], attempts: [], disputes: [] }
+    const space: Workspace = { id, subject, chapter, session, documents: [], units: [], questions: [], attempts: [], disputes: [], strokes: [] }
     await editSpace(db, space, true).commit()
     return view(space)
   }
@@ -396,6 +396,34 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     await commit({}, undefined, true)
     revoke(id)
     return
+  }
+  if (resource === 'ink' && method === 'POST') {
+    const {target, add, remove} = body as {target:InkTarget; add:Stroke[]; remove:string[]}
+    const {question_id} = target
+    const question = question_id === null ? null : pool(space).bank.get(question_id)
+    if (question === undefined) throw new Error('题目已不可用。')
+    const document_id = question ? question.citation.document_id ?? id : target.document_id
+    const unit_index = question ? question.citation.page : target.unit_index
+    const doc = space.documents.find(d => d.id === document_id)
+    if ((!doc && !(id === demoId && document_id === id)) ||
+        doc && (doc.excluded_pages.includes(unit_index) || doc.page_count < unit_index) ||
+        !question && space.session.batch && !space.session.batch.submitted)
+      throw new Error('原文已不可用。')
+    const matches = (s: Stroke) => s.document_id === document_id && s.unit_index === unit_index && s.question_id === question_id
+    if (key === 'read') return space.strokes.filter(matches)
+    if (key === 'edit') {
+      const deleted = new Set(remove)
+      space.strokes = space.strokes.filter(s => !(matches(s) && deleted.has(s.id)))
+      const ids = new Set(space.strokes.map(s => s.id))
+      for (const item of add) {
+        const stroke = {...item, document_id, unit_index, question_id}
+        if (!validStroke(stroke) || ids.has(stroke.id)) throw new Error('笔迹数据无效。')
+        ids.add(stroke.id)
+        space.strokes.push(stroke)
+      }
+      await commit()
+      return
+    }
   }
   if (resource === 'tutor') {
     if (method === 'DELETE' && key === 'consent') return revoke(id)
@@ -620,6 +648,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     } else if (method === 'DELETE') {
       await purgeDocument(space, key)
       space.documents = space.documents.filter(d => d.id !== key)
+      space.strokes = space.strokes.filter(s => s.document_id !== key)
       for (const unit of space.units) if (unit.document_id === key)
         for (const hash of unit.figure_hashes) removed[hash] = null
       space.units = space.units.filter(u => u.document_id !== key)

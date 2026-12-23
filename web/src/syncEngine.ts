@@ -1,6 +1,21 @@
 import type { Workspace } from './localVault'
 
-export const tables = ['documents', 'units', 'questions', 'attempts', 'disputes'] as const
+export type InkTarget = {document_id:string; unit_index:number; question_id:string | null}
+export type Point = [x:number, y:number, pressure:number]
+export type Stroke = InkTarget & {
+  id:string; tool:'pen' | 'highlighter'; width:number; color:string; points:Point[]
+}
+
+export function validStroke(p: Record<string, unknown>): p is Stroke {
+  return typeof p.id === 'string' && uuid.test(p.id) && typeof p.document_id === 'string' &&
+    !!p.document_id && Number.isSafeInteger(p.unit_index) && Number(p.unit_index) > 0 &&
+    (p.question_id === null || typeof p.question_id === 'string' && !!p.question_id) &&
+    (p.tool === 'pen' || p.tool === 'highlighter') && typeof p.color === 'string' && /^#[\da-f]{6}$/i.test(p.color) &&
+    typeof p.width === 'number' && p.width > 0 && p.width <= 40 && Array.isArray(p.points) && p.points.length > 0 &&
+    p.points.every(pt => Array.isArray(pt) && pt.length === 3 && pt.every(n => Number.isFinite(n) && n >= 0 && n <= 1))
+}
+
+export const tables = ['documents', 'units', 'questions', 'attempts', 'disputes', 'strokes'] as const
 type Session = Workspace['session']
 type HLC = [number, number]
 export type SyncEnvelope = {
@@ -48,6 +63,7 @@ function valid(e: SyncEnvelope) {
     case 'units': return p.id === id && id === p.document_id + ':' + p.page && typeof p.text === 'string' &&
       !('point' in p) && JSON.stringify(p.figure_hashes) === JSON.stringify(hashes)
     case 'questions': return p.id === id && !!p.citation && Array.isArray(p.options) && typeof p.prompt === 'string'
+    case 'strokes': return id === p.id && !hashes.length && validStroke(p)
     case 'attempts': return p.id === id && typeof p.question_id === 'string' && typeof p.batch_token === 'string'
     default: return p.id === id
   }
