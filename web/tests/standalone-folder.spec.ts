@@ -30,8 +30,12 @@ test('LocalVault refreshes visible linked files by hash and keeps document ident
     const changed = await refresh({ 'a/lecture.md': 'Ocean', 'c.md': 'Wind' })
     const read = (doc: string) => localRequest<import('../src/api').Citation>(docs + '/' + doc + '/pages/1', 'GET')
     const text = (await read(first.docs[0].id)).page_text
+    const archive = await localRequest<import('../src/syncVault').Archive>('/sync', 'GET')
+    const changes = archive.events.filter(e => e.entity_kind === 'documents' && e.entity_id === first.docs[0].id)
+    const originals = changes.map(e => atob(archive.blobs[e.blob_hashes[0]]))
+    const pathsLeaked = JSON.stringify(archive.events).includes('/lecture.md')
     const restored = await refresh(initial)
-    return { first, unchanged, changed, restored, text,
+    return { first, unchanged, changed, restored, text, originals, pathsLeaked,
       stale: await read(first.docs[1].id).then(() => true, () => false) }
   })
   expect(result.first.changes).toBe(2)
@@ -39,6 +43,8 @@ test('LocalVault refreshes visible linked files by hash and keeps document ident
   expect(result.changed).toMatchObject({ changes: 2, removed: 1 })
   expect(result.changed.docs).toHaveLength(2)
   expect(result.text).toBe('Ocean')
+  expect(result.originals).toEqual(['Tide', 'Ocean'])
+  expect(result.pathsLeaked).toBe(false)
   expect(result.restored.docs[1].id).not.toBe(result.first.docs[1].id)
   expect(result.stale).toBe(false)
 })

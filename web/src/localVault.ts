@@ -7,11 +7,12 @@ import {
 import { inventory, purgeDocument, purgeSlots, configure, indexDocument, search, retrieval, type IndexState, type Unit, type Selection, type Approval } from './retrieval'
 import { openSQLite, type LocalVaultPort } from './sqlite'
 import { visualQuestion, checkedImage, type VisualAnswer } from './vision'
-import { invoke } from '@tauri-apps/api/core'
-import { windowsDesktop, planFolder, type FolderEntry, type FolderLink } from './folders'
-import { parseDocument, sha256 } from './parseDocument'
+import { forgetFolder, planFolder, type FolderEntry, type FolderLink } from './folders'
+import { tables, start } from './syncEngine'
+import { digest, editSpace, installSync, snapshot, mergeArchive, fastApiSync, type Hub, type Archive } from './syncVault'
+import { parseDocument } from './parseDocument'
 
-type Document = Omit<SourceDocument, 'unit_labels' | 'figure_hashes' | 'figure_count' | 'indexed_chunks'> & { source_hash?: string }
+type Document = Omit<SourceDocument, 'unit_labels' | 'figure_hashes' | 'figure_count' | 'indexed_chunks'> & {source_hash?: string; source_mime?: string}
 type Upload = Approval & { link?: FolderLink; file: File; stage: (name: IngestionStage) => Promise<void> }
 
 function describe(doc: Document, { units, session }: Workspace): SourceDocument {
@@ -21,7 +22,7 @@ function describe(doc: Document, { units, session }: Workspace): SourceDocument 
     unit_labels: pages.map(u => pending ? u.label.split(' ')[0] + ' ' + u.page : u.label),
     figure_hashes: pages.map(u => pending || doc.excluded_pages.includes(u.page) ? [] : u.figure_hashes),
     figure_count: pages.reduce((count, u) => count + u.figure_hashes.length, 0),
-    indexed_chunks: pages.filter(u => u.point).length }
+    indexed_chunks: pages.filter(u => u.point && !doc.excluded_pages.includes(u.page)).length }
 }
 
 type Batch = DraftSubmission & { ids: string[]; submitted: boolean; doubts: Workbench['doubts']; aids: string[] }
@@ -34,22 +35,16 @@ type Session = Pick<Workbench, 'coverage' | 'position' | 'study_mode' | 'sprint'
   paused: Practice[]
 }
 type Dispute = { id: string; batches: string[]; corrections: string[] }
-type Workspace = Space & {
+export type Workspace = Space & {
   session: Session; documents: Document[]; units: Unit[]; questions: LocalQuestion[]
   attempts: (Attempt & { id: string })[]; disputes: Dispute[]
 }
-const tables = ['documents', 'units', 'questions', 'attempts', 'disputes'] as const
 const demoId = '00000000-0000-4000-8000-000000000408'
-
-function start(coverage: Session['coverage']): Session {
-  return { coverage, position: 0, study_mode: 'learn_then_test', active: null, batch: null,
-    practice: null, paused: [], sprint: null, sprint_started_at: null, sprint_done: [] }
-}
 
 async function openVault() {
   const db = await openSQLite()
   await db.execute(`CREATE TABLE IF NOT EXISTS spaces(
-    id TEXT PRIMARY KEY, subject TEXT NOT NULL, chapter TEXT NOT NULL, session TEXT NOT NULL, writes TEXT)`)
+    id TEXT PRIMARY KEY, subject TEXT NOT NULL, chapter TEXT NOT NULL, session TEXT NOT NULL)`)
   await db.execute(`CREATE TABLE IF NOT EXISTS qdrant_slots(
     space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE, version TEXT NOT NULL,
     endpoint TEXT NOT NULL, PRIMARY KEY(space_id,version))`)
@@ -63,17 +58,7 @@ async function openVault() {
       id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(space_id,id))`)
   }
   const [schema] = await db.select<{ user_version: number }>('PRAGMA user_version')
-  if (schema.user_version < 2) await db.execute('DROP TRIGGER IF EXISTS apply_writes')
-  // SQLx may route separate calls to different connections. One SQLite statement commits the full edit.
-  await db.execute(`CREATE TRIGGER IF NOT EXISTS apply_writes AFTER UPDATE OF writes ON spaces BEGIN
-    ${stored.map(table => `
-      DELETE FROM ${table} WHERE space_id = NEW.id AND id IN
-        (SELECT key FROM json_each(NEW.writes, '$.${table}') WHERE value IS NULL);
-      INSERT INTO ${table} (space_id,id,body)
-        SELECT NEW.id, key, value FROM json_each(NEW.writes, '$.${table}') WHERE value IS NOT NULL
-        ON CONFLICT(space_id,id) DO UPDATE SET body=excluded.body;`).join('')}
-    UPDATE spaces SET writes=NULL WHERE id=NEW.id AND NEW.writes IS NOT NULL;
-  END`)
+  await installSync(db)
   if (!schema.user_version) {
     await db.execute('INSERT OR IGNORE INTO spaces(id,subject,chapter,session) VALUES (?,?,?,?)',
       [demoId, demo.subject, demo.chapter, JSON.stringify(start(demo.coverage))])
@@ -84,6 +69,15 @@ async function openVault() {
       '$.figure_hashes',json_array()) WHERE json_type(body,'$.label') IS NULL`)
     await db.execute('PRAGMA user_version=2')
   }
+  if (schema.user_version < 3) {
+    const legacy = await db.select<{id:string}>('SELECT id FROM spaces WHERE id NOT IN (SELECT space_id FROM sync_envelopes)')
+    for (const {id} of legacy) {
+      const {space} = await load(db, id)
+      const figures = await db.select<{id:string;body:string}>('SELECT id,body FROM figures WHERE space_id=?', [id])
+      await editSpace(db, space, true).commit(Object.fromEntries(figures.map(row => [row.id,row.body])))
+    }
+    await db.execute('PRAGMA user_version=3')
+  }
   return db
 }
 
@@ -92,31 +86,12 @@ async function load(db: LocalVaultPort, id: string) {
     'SELECT id,subject,chapter,session FROM spaces WHERE id=?', [id])
   if (!row) throw new Error('学习空间不存在')
   const space = { ...row, session: JSON.parse(row.session) } as Workspace
-  const prior = new Map<string, Map<string, string>>()
   for (const table of tables) {
     const rows = await db.select<{ id: string; body: string }>(
       `SELECT id,body FROM ${table} WHERE space_id=? ORDER BY rowid`, [id])
-    prior.set(table, new Map(rows.map(r => [r.id, r.body])))
     space[table] = rows.map(r => JSON.parse(r.body))
   }
-  async function commit(figures?: Record<string, string | null>) {
-    const writes: Record<string, Record<string, string | null>> = {}
-    if (figures) writes.figures = figures
-    for (const table of tables) {
-      const changes: Record<string, string | null> = {}
-      const before = prior.get(table)!
-      for (const row of space[table]) {
-        const value = JSON.stringify(row)
-        if (value !== before.get(row.id)) changes[row.id] = value
-        before.delete(row.id)
-      }
-      for (const key of before.keys()) changes[key] = null
-      if (Object.keys(changes).length) writes[table] = changes
-    }
-    await db.execute('UPDATE spaces SET session=?, writes=? WHERE id=?',
-      [JSON.stringify(space.session), JSON.stringify(writes), id])
-  }
-  return { space, commit }
+  return editSpace(db, space)
 }
 
 function cardsFor(space: Workspace): Card[] {
@@ -259,7 +234,7 @@ function view(space: Workspace): Workbench {
 }
 
 function record(space: Workspace, attempts: Attempt[]) {
-  for (const a of attempts) space.attempts.push({ ...a, id: a.batch_token + ':' + a.question_id })
+  for (const a of attempts) space.attempts.push({ ...a, id: crypto.randomUUID() })
 }
 
 function previewSprint(space: Workspace, request: SprintRequest) {
@@ -369,7 +344,35 @@ function study(space: Workspace, action: Action) {
   } else if (!('pause_practice' in action)) throw new Error('无效的学习操作。')
 }
 
+function repair(space: Workspace, revision: string = crypto.randomUUID()) {
+  const { session } = space
+  const { bank, conflict } = pool(space)
+  if (!conflict) session.active = null
+  if (session.position >= cardsFor(space).length && space.id !== demoId) session.position = 0
+  session.paused = session.paused.filter(p => bank.has(p.question_id))
+  if (session.practice && !bank.has(session.practice.question_id)) session.practice = null
+  const { batch } = session
+  if (batch && batch.ids.some(id => !bank.has(id))) {
+    const tokens = batch.sheet.split(/\r\n|[,，\r\n]/)
+    batch.sheet = tokens.filter((_, i) => bank.has(batch.ids[i])).join(',')
+    batch.ids = batch.ids.filter(id => bank.has(id))
+    batch.aids = batch.aids.filter(id => bank.has(id))
+    batch.doubts = Object.fromEntries(Object.entries(batch.doubts).filter(([id]) => bank.has(id)))
+    if (!batch.submitted) {
+      batch.batch_token = revision
+      batch.revision = 0
+    }
+    if (!batch.ids.length) {
+      session.batch = null
+      session.study_mode = 'learn_then_test'
+    }
+  }
+}
+
 async function request(db: LocalVaultPort, path: string, method: string, body?: object) {
+  if (path === '/sync' && method === 'POST') return fastApiSync(db, body as Hub, repair)
+  if (path === '/sync' && method === 'GET') return snapshot(db)
+  if (path === '/sync' && method === 'PUT') return mergeArchive(db, body as Archive, repair)
   if (!path) {
     if (method === 'GET') return db.select<Space>('SELECT id,subject,chapter FROM spaces ORDER BY rowid')
     if (method !== 'POST') throw new Error('无效的空间操作')
@@ -377,16 +380,16 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     if (!subject.trim() || !chapter.trim()) throw new Error('请填写学科与章节')
     const id = crypto.randomUUID()
     const session = start({ [subject]: [chapter] })
-    await db.execute('INSERT INTO spaces(id,subject,chapter,session) VALUES (?,?,?,?)',
-      [id, subject, chapter, JSON.stringify(session)])
-    return view({ id, subject, chapter, session, documents: [], units: [], questions: [], attempts: [], disputes: [] })
+    const space: Workspace = { id, subject, chapter, session, documents: [], units: [], questions: [], attempts: [], disputes: [] }
+    await editSpace(db, space, true).commit()
+    return view(space)
   }
   const [, id, resource, key, pages, number, figures, hash] = path.split('/')
   const { space, commit } = await load(db, id)
   if (!resource && method === 'DELETE') {
     await purgeSlots(db, id, true)
-    if (windowsDesktop) await invoke('folder_link', { space: id, action: 'forget' })
-    await db.execute('DELETE FROM spaces WHERE id=?', [id])
+    await forgetFolder(id)
+    await commit({}, undefined, true)
     revoke(id)
     return
   }
@@ -503,7 +506,8 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
       if (link) {
         const records = await db.select('SELECT 1 FROM folder_sources WHERE space_id=? AND path=? AND id=?',
           [id, link.path, link.id])
-        if (!records.length || !upload || link.hash !== await sha256(new Uint8Array(await upload.file.arrayBuffer())))
+        if (!records.length || !upload || upload.file.name !== link.path.split('/').at(-1) ||
+            link.hash !== await digest(await upload.file.arrayBuffer()))
           throw new Error('文件已变化，请重新扫描。')
         if (space.session.batch && !space.session.batch.submitted)
           throw new Error('请先完成进行中的测验。')
@@ -517,7 +521,6 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
       const doc: Document = { id: link ? link.id : crypto.randomUUID(), name, chapter: old ? old.chapter : space.chapter,
         topics: old ? old.topics : topics.length ? topics : [space.chapter], page_count: units.length,
         scan_pages: [], excluded_pages: old ? old.excluded_pages.filter(n => n <= units.length) : [] }
-      if (link) doc.source_hash = link.hash
       if (old) space.documents[space.documents.indexOf(old)] = doc
       else space.documents.push(doc)
       for (const [i, { text, label, figures }] of units.entries()) {
@@ -528,11 +531,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
       }
       if (old) {
         space.questions = space.questions.filter(q => q.citation.document_id !== doc.id)
-        space.session.position = 0
-        space.session.batch = null
-        space.session.practice = null
-        space.session.study_mode = 'learn_then_test'
-        space.session.paused = space.session.paused.filter(p => space.questions.some(q => p.question_id === q.id))
+        repair(space)
       }
       if (id !== demoId) {
         for (const card of cardsFor(space)) {
@@ -545,7 +544,8 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
       await upload?.stage('indexing')
       await indexDocument(db, space, body as Approval, doc.id)
       if (old) await purgeDocument({ ...space, units: previous }, old.id)
-      await commit({ ...removed, ...Object.fromEntries(units.flatMap(u => u.figures.map(f => [f.hash, f.data_url]))) })
+      const figures = Object.fromEntries(units.flatMap(u => u.figures.map(f => [f.hash, f.data_url])))
+      await commit({ ...removed, ...figures }, upload && { documentId: doc.id, file: upload.file })
       return describe(doc, space)
     }
     const doc = space.documents.find(doc => doc.id === key)
@@ -579,7 +579,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
         const response = body as VisualAnswer | undefined
         const item = await visualQuestion(card.citation!, image, response)
         if (item.mode !== 'independent' || id === demoId) return item
-        const revision = await sha256(new TextEncoder().encode(JSON.stringify(item.anchor)))
+        const revision = await digest(new TextEncoder().encode(JSON.stringify(item.anchor)))
         const questionId = unit.id + ':' + revision + ':visual'
         if (space.attempts.some(a => a.question_id === questionId))
           return { ...item, mode: 'guided', revealed: true }
@@ -622,28 +622,8 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
       for (const unit of space.units) for (const hash of unit.figure_hashes) delete removed[hash]
       space.questions = space.questions.filter(q => q.citation.document_id !== key)
     } else throw new Error('无效的资料操作')
-    const { session } = space
-    const { bank, conflict } = pool(space)
-    if (!conflict) session.active = null
-    session.position = 0
-    session.paused = session.paused.filter(p => bank.has(p.question_id))
-    if (session.practice && !bank.has(session.practice.question_id)) session.practice = null
-    const { batch } = session
-    if (batch && batch.ids.some(id => !bank.has(id))) {
-      const tokens = batch.sheet.split(/\r\n|[,，\r\n]/)
-      batch.sheet = tokens.filter((_, i) => bank.has(batch.ids[i])).join(',')
-      batch.ids = batch.ids.filter(id => bank.has(id))
-      batch.aids = batch.aids.filter(id => bank.has(id))
-      batch.doubts = Object.fromEntries(Object.entries(batch.doubts).filter(([id]) => bank.has(id)))
-      if (!batch.submitted) {
-        batch.batch_token = crypto.randomUUID()
-        batch.revision = 0
-      }
-      if (!batch.ids.length) {
-        session.batch = null
-        session.study_mode = 'learn_then_test'
-      }
-    }
+    space.session.position = 0
+    repair(space)
     await commit(removed)
     return
   }

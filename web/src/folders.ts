@@ -3,6 +3,10 @@ import type { LocalVaultPort } from './sqlite'
 
 export const windowsDesktop = isTauri() && navigator.userAgent.includes('Windows')
 
+export async function forgetFolder(space: string) {
+  if (windowsDesktop) await invoke('folder_link', { space, action: 'forget' })
+}
+
 export async function readLinkedFile(space: string, link: FolderLink) {
   const data = await invoke<ArrayBuffer>('folder_file', { space, path: link.path }).catch(() => {
     throw new Error('文件不可用，请刷新目录。')

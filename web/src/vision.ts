@@ -1,11 +1,11 @@
 import OCR from './ocr.worker.js?worker'
 import type { Citation } from './api'
-import { sha256 } from './parseDocument'
+import { digest } from './syncVault'
 import { visualPractice, type VisualCard } from './ledger'
 
 export async function checkedImage(hash: string, image: string) {
   if (!/^data:image\/(png|jpeg|webp|gif|bmp);base64,/.test(image) ||
-    await sha256(Uint8Array.from(atob(image.split(',')[1]), c => c.charCodeAt(0))) !== hash)
+    await digest(Uint8Array.from(atob(image.split(',')[1]), c => c.charCodeAt(0))) !== hash)
     throw new Error('插图校验失败，请重新导入。')
   return image
 }
