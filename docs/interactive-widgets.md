@@ -4,7 +4,7 @@
 
 ## 面积变化
 
-```openmind-html
+```verafolio-html
 <label>边长<input type="range" id="a" min="1" max="12" value="3"></label>
 <label>两个正方形<input type="checkbox" id="b"></label>
 <output data-formula="a^2*(1+b)"></output>
@@ -16,7 +16,7 @@
 
 ## 坐标与切线
 
-```openmind-geogebra
+```verafolio-geogebra
 {"x_min":-4,"x_max":4,"y_min":-4,"y_max":4,"commands":["A=(1,0)","B=(0,1)","Circle(A,B)","f(x)=x^2","Tangent(1,f)"]}
 ```
 
@@ -24,20 +24,20 @@
 
 ## 主题图形、关系和数据
 
-```openmind-svg
+```verafolio-svg
 <svg viewBox="0 0 120 50"><title>正方形</title><desc>边长 40</desc><rect class="accent" x="40" y="5" width="40" height="40"/></svg>
 ```
 
 使用 ink、muted、accent 或 shade 类名指定颜色。图形必须包含 viewBox、title 和 desc。
 
-```openmind-mermaid
+```verafolio-mermaid
 flowchart LR
   A[边长] --> B[面积]
 ```
 
 也可使用 graph 或 mindmap。禁止链接、脚本和自定义样式。
 
-```openmind-chart
+```verafolio-chart
 {"type":"bar","data":{"labels":["a=1","a=2","a=3"],"datasets":[{"label":"面积","data":[1,4,9]}]}}
 ```
 

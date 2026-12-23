@@ -81,11 +81,11 @@ def blocks(body):
         ("definition", r"定义|是指|称为|definition|defined as|\bis\b"),
     ]
     found = set()
-    pattern = r"```openmind-\w+.*?^```[ \t]*$|\S[^\n]*?(?:[。！？!?]|\.(?=\s)|$)"
+    pattern = r"^(```(?:verafolio|openmind)-)\w+.*?^```[ \t]*$|\S[^\n]*?(?:[。！？!?]|\.(?=\s)|$)"
     for match in re.finditer(pattern, body, re.M | re.S):
         line = match.group()
         kind = next((k for k, rule in rules if re.search(rule, line, re.I)), "excerpt")
-        if line.startswith("```openmind-"):
+        if match[1]:
             kind = "widget"
         if kind not in found:
             found.add(kind)

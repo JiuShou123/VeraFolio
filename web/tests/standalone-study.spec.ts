@@ -143,9 +143,10 @@ test('only a confirmed micro question and its quote leave the device', async ({ 
   expect(sent).toHaveLength(1)
 })
 
-test('a widget preserves the following selection offset and renders in the approved summary', async ({ page }) => {
+for (const prefix of ['verafolio', 'openmind'])
+test(prefix + ' widget preserves the following selection offset and renders in the approved summary', async ({ page }) => {
   const widget = '<label>速度<input type="range"></label><button type="reset">重置</button>'
-  const button = await reading(page, '🛰️ 位移\n```openmind-html\n' + widget + '\n```\n公式 v=s/t。')
+  const button = await reading(page, '🛰️ 位移\n```' + prefix + '-html\n' + widget + '\n```\n公式 v=s/t。')
   await selectFormula(page.getByRole('article').getByText('公式 v=s/t。'))
   await button('转闪卡').click()
   await expect(button('已转闪卡')).toBeVisible()
