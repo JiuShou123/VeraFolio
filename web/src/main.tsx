@@ -331,6 +331,8 @@ function Chapter({
       const refreshed = client.getQueryData<Workbench>(['space', space.id])
       if (quiz && refreshed)
         await retainQuestions(space.id, quiz.batch_token, refreshed.paused_quiz).catch(() => {})
+      if (change === 'materials' && studyError?.message === '请先导入资料或录入试题。' &&
+          refreshed?.cards.length) resetStudy()
       setSourceRefresh(undefined)
     } catch {
       setSourceRefresh(change)
@@ -481,7 +483,7 @@ function Chapter({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [isDesktop, settingsOpen])
 
-  const { mutate, isPending, error: studyError, variables } = useMutation({
+  const { mutate, isPending, error: studyError, variables, reset: resetStudy } = useMutation({
     mutationKey: ['study', space.id],
     networkMode: 'always',
     onMutate: async (action: Action) => {

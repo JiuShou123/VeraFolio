@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { openPane } from './nav'
+import { chooseStudyMode, openPane } from './nav'
 
 test.use({ hasTouch: true, reducedMotion: 'reduce' })
 
@@ -84,4 +84,28 @@ for (const en of [false, true]) test('import and inspect a public chapter ' + (e
   await page.getByText(t('从本页录入试题', 'Add a question from this page')).tap()
   await page.getByRole('form', { name: t('录入试题', 'Add a question') }).scrollIntoViewIfNeeded()
   await capture('question')
+})
+
+test('importing a lesson clears the empty chapter error from direct test', async ({page}) => {
+  const click = (name:string) => page.getByRole('button',{name,exact:true}).click()
+  await page.goto('/')
+  await click('新建空间')
+  await page.getByLabel('学科名称').fill('408')
+  await page.getByLabel('当前章节').fill('队列')
+  await click('创建并进入')
+  await chooseStudyMode(page,'直接测')
+  const error = page.getByText('请先导入资料或录入试题。')
+  await expect(error).toBeVisible()
+  if (page.viewportSize()!.width < 1100) await click('更多学习操作')
+  await openPane(page, '资料与目录')
+  await click('导入资料')
+  await click('粘贴文字')
+  await page.getByLabel('资料名称').fill('打印队列')
+  await page.getByLabel('资料正文').fill('队列遵循先进先出的原则。打印任务按提交顺序处理。')
+  await click('导入文字')
+  await expect(page.getByText('已导入，请核对学习范围。')).toBeVisible()
+  await expect(error).toHaveCount(0)
+  await chooseStudyMode(page,'直接测')
+  await openPane(page,'学习主区')
+  await expect(page.getByRole('heading',{name:'章节测验'})).toBeVisible()
 })
