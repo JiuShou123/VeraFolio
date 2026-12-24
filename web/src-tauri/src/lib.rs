@@ -9,6 +9,7 @@ use tauri_plugin_sql::{DbInstances, DbPool};
 pub mod blobs;
 #[cfg(windows)]
 mod folders;
+mod updates;
 
 #[derive(Debug)]
 pub enum VaultError {
@@ -103,12 +104,17 @@ async fn read_blob(app: AppHandle, hash: String) -> Result<String, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
+        .manage(updates::Updater::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_sql::Builder::default().build());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(updates::android::plugin());
     builder
         .invoke_handler(tauri::generate_handler![
+            updates::check_update,
+            updates::install_update,
             connect_vault,
             commit_vault,
             read_blob,

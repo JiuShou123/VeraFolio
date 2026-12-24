@@ -14,6 +14,7 @@ import { LanguageControls, useLanguage } from './language'
 import { MiddlewareSettings } from './Middleware'
 import { providerPresets, setupGuide } from './providerPresets'
 import { version } from '../package.json'
+import { UpdateControls } from './Updates'
 import './settings.css'
 
 function Appearance() {
@@ -99,7 +100,7 @@ function Settings({study, catalog, close, name, setName, initial}: {
           label: t('同步', 'Sync'), icon: RefreshCw, title: t('同步与连接', 'Sync and connections') },
         { id: 'data', terms: '危险操作 清空学习记录 清除此空间记忆 清除全部记忆 删除当前空间 delete space clear history clear space memory clear all memory danger',
           label: t('数据管理', 'Manage data'), icon: Database, title: t('数据管理', 'Data management') },
-        { id: 'about', terms: 'VeraFolio 知隅 版本号 version GitHub ' + version,
+        { id: 'about', terms: 'VeraFolio 知隅 版本号 检查更新 下载并安装 version check for updates GitHub ' + version,
           label: t('关于', 'About'), icon: Info, title: t('关于知隅', 'About VeraFolio') },
       ],
     },
@@ -232,6 +233,7 @@ function Settings({study, catalog, close, name, setName, initial}: {
         <img src="/brand/dark-full.svg" alt="VeraFolio · 知隅" width="334" height="77" />
         <figcaption>{t('举一隅而以三隅反', 'Adaptive study with your own materials')}</figcaption>
         <p>{t('版本', 'Version')} {version}</p>
+        <UpdateControls about />
         <a className="om-setup-guide" href={setupGuide} target="_blank" rel="noreferrer">
           {t('在 GitHub 查看设置指南', 'Setup guide on GitHub')}
         </a>

@@ -12,6 +12,10 @@ self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(Object.keys(files).map(asset))))
 })
 
+self.addEventListener('message', event => {
+  if (event.data?.activateVersion === appVersion) event.waitUntil(self.skipWaiting())
+})
+
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     for (const name of await caches.keys()) {

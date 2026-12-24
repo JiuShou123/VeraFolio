@@ -4,8 +4,10 @@ import { gunzipSync } from 'node:zlib'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import pkg from './package.json' with { type: 'json' }
 import { jianguoyunRelay } from './jianguoyunRelay.ts'
 
+const appVersion = pkg.version
 const server = {
   host: '127.0.0.1',
   port: Number(process.env.VERAFOLIO_WEB_PORT ?? 5173),
@@ -60,11 +62,12 @@ export default defineConfig({
           if (/\.(woff2|svg)$/.test(file) || file === 'apple-touch-icon.png')
             include(dir + '/' + file, readFileSync('public/' + dir + '/' + file))
         }
+        this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version: appVersion }) })
         const manifest = JSON.stringify(files)
         const version = createHash('sha256').update(manifest).digest('hex')
         this.emitFile({
           type: 'asset', fileName: 'offline.js',
-          source: `const files = ${manifest}\nconst version = "${version}"\n` + readFileSync('offline.worker.js', 'utf8'),
+          source: `const files = ${manifest}\nconst version = "${version}"\nconst appVersion = "${appVersion}"\n` + readFileSync('offline.worker.js', 'utf8'),
         })
       },
     },

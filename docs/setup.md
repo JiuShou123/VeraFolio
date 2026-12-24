@@ -48,7 +48,7 @@
 
 复习时想核对考纲，可以在首页对话或学习空间的 AI 辅导里点亮「联网」，问一句“今年国考申论大纲和去年有什么不同？请附上官方原文链接。”发出这条消息后，开关就会恢复默认设置。
 
-**v0.3.0 安装包还没有这个开关。** 可以下载 [main 分支源码](https://github.com/Koala-No/VeraFolio/archive/refs/heads/main.zip)，解压后[在本机运行 Web 版](../README.md#web)。
+如果你用的是 v0.3.0，请先[升级到 v0.3.1](releases/v0.3.1.md)，就能在输入框旁看到「联网」。
 
 联网搜索默认关闭。经常查新资料，可以在「设置 → 模型与检索」勾选「默认允许联网搜索」，点「检查并保存」。发送前再点「联网」，就能单独为这次提问开启或关闭搜索。
 
@@ -57,7 +57,7 @@
 <details>
 <summary>Using web search with an API key</summary>
 
-The v0.3.0 installers predate web search. Download the [main branch](https://github.com/Koala-No/VeraFolio/archive/refs/heads/main.zip) and [run the web app locally](../README.md#web).
+Web search is available from [v0.3.1](https://github.com/Koala-No/VeraFolio/releases/tag/v0.3.1). If you have v0.3.0, install the new package once to get the Web toggle.
 
 In **Settings → Models and retrieval**, connect a supported model such as `qwen-plus`. In chat or AI tutor, toggle **Web** before sending a question. The next message returns to your saved preference. Search is off by default. To change it, select **Allow web search by default** and click **Check and save**.
 

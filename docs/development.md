@@ -62,7 +62,7 @@ docker build -t verafolio-verifier:2 verifier
 
 ```powershell
 # Windows x64
-pnpm --dir web tauri build --bundles msi,nsis
+pnpm --dir web tauri build
 
 # Linux amd64
 pnpm --dir web tauri build --bundles deb
@@ -70,6 +70,31 @@ pnpm --dir web tauri build --bundles deb
 # Android arm64
 pnpm --dir web tauri android build --apk --target aarch64
 ```
+
+<a id="release"></a>
+## 发布能被应用识别的更新
+
+知隅联网时会在最近 30 条 GitHub Releases 里找版本更高、带有本平台安装包的正式版。标签使用 `v主版本.次版本.补丁号`。题库、草稿和预发布版不触发更新。原生客户端先验证更新清单的签名，点击下载后再核对文件内容。网页端优先启用同源站点上通过离线资源校验的新版本。
+
+先将 `web/package.json`、`web/src-tauri/tauri.conf.json`、`web/src-tauri/Cargo.toml` 和 `pyproject.toml` 的版本号对齐，更新对应锁文件。沿用 Android 的包名和签名证书，核对版本码比上次大。Windows 保留原来的 MSI 升级标识和安装目录注册表项。
+
+<details>
+<summary>整理附件、签名与发布</summary>
+
+将通过增量验收的文件放进仓库外的空目录。Windows 和 Linux 保留 Tauri 生成的原文件名，免安装版使用 `verafolio.exe`。APK 命名为 `VeraFolio_版本号_android-arm64.apk`。网页版将 `pnpm --dir web build` 生成的 `web/dist/` 内容打成 ZIP，让 `index.html` 直接位于压缩包根目录。
+
+下面的 PowerShell 示例假定 `$out` 指向发布目录，`$key` 指向与 [update.pub](../web/src-tauri/update.pub) 匹配的 Ed25519 私钥文件。本机需要 OpenSSL 3。私钥与 Android 签名库分别备份，放在仓库和发布目录之外。旧客户端只接受这把更新公钥签出的清单。
+
+```powershell
+$version = (Get-Content -Raw web/package.json | ConvertFrom-Json).version
+Compress-Archive -Path ./web/dist/* -DestinationPath "$out/VeraFolio_${version}_web.zip"
+uv run --no-project --python 3.12 scripts/release.py $out --sign $key
+uv run --no-project --python 3.12 scripts/release.py $out
+```
+
+脚本根据目录内的实际附件生成 `VeraFolio-update.json` 和 `SHA256SUMS.txt`。任何文件重打包后都需要重新签名。验收通过后推送 main 和对应标签，再创建 GitHub Release 草稿。用 `docs/releases/` 下的对应版本说明作为正文，上传已验收的附件和两份清单。核对草稿中文件名、大小和 SHA-256 后发布正式版，将它标为 Latest。
+
+</details>
 
 <a id="tests"></a>
 ## 按变更运行隔离测试

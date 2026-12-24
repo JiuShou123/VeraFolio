@@ -75,6 +75,7 @@ import './StudyTasks.css'
 import { LanguageProvider, useLanguage } from './language'
 import { MemoryEditor, Brief } from './LearnerMemory'
 import { useSettings } from './Settings'
+import { Updates } from './Updates'
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, networkMode: 'always' } } })
 const root = createRootRoute()
@@ -1537,7 +1538,7 @@ function App() {
           {t(`本次临时连接 ${server}，请在离开前确认作答已保存。`, `Temporary connection to ${server}. Check that your work is saved before leaving.`)}
         </p>
       )}
-      <Workspace />
+      <Updates><Workspace /></Updates>
     </>
   )
 }

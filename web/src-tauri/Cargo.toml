@@ -1,6 +1,6 @@
 [package]
 name = "verafolio"
-version = "0.3.0"
+version = "0.3.1"
 description = "VeraFolio · 知隅"
 edition = "2024"
 rust-version = "1.94"
@@ -22,7 +22,12 @@ tauri-plugin-fs = "2"
 tauri-plugin-http = { version = "2.10", default-features = false, features = ["rustls-tls"] }
 base64 = "0.22"
 sha2 = "0.11"
+uuid = { version = "1", features = ["v4"] }
+ring = "0.17"
+semver = "1"
+serde = { version = "1", features = ["derive"] }
 
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.17", default-features = false }
-uuid = { version = "1", features = ["v4"] }
+winreg = "0.56"
+windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation"] }

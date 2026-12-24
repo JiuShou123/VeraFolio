@@ -1,8 +1,19 @@
 # 知隅的版本与下载
 
-**第一次使用，推荐 [Windows x64 安装版](https://github.com/Koala-No/VeraFolio/releases/download/v0.3.0/VeraFolio_0.3.0_x64-setup.exe)。** Windows 文件未签名，请先[核对 SHA-256](https://github.com/Koala-No/VeraFolio/releases/download/v0.3.0/SHA256SUMS.txt)。已有资料请先[备份再升级](../migration.md)。
+**第一次使用，推荐 [Windows x64 安装版](https://github.com/Koala-No/VeraFolio/releases/download/v0.3.1/VeraFolio_0.3.1_x64-setup.exe)。** Windows 文件未做系统代码签名，请先[核对 SHA-256](https://github.com/Koala-No/VeraFolio/releases/download/v0.3.1/SHA256SUMS.txt)。已有资料请先[备份再升级](../migration.md)。
 
 [项目首页](../../README.md) · [上手教程](../../README.md#lesson) · [GitHub 发布记录](https://github.com/Koala-No/VeraFolio/releases)
+
+## v0.3.1　把题拍下来问，想查新资料时再联网
+
+把手写步骤和问题一起发给模型，回答时可以先选下一条用哪个模型。旧版用户先手动升级一次，以后可以在知隅里看到更新提醒。
+
+- **Windows x64**　[安装版](https://github.com/Koala-No/VeraFolio/releases/download/v0.3.1/VeraFolio_0.3.1_x64-setup.exe) · [MSI](https://github.com/Koala-No/VeraFolio/releases/download/v0.3.1/VeraFolio_0.3.1_x64_en-US.msi) · [免安装版](https://github.com/Koala-No/VeraFolio/releases/download/v0.3.1/verafolio.exe)
+- **Linux amd64**　[Ubuntu 26.04 的 .deb](https://github.com/Koala-No/VeraFolio/releases/download/v0.3.1/VeraFolio_0.3.1_amd64.deb)
+- **Android**　[arm64-v8a 签名 APK](https://github.com/Koala-No/VeraFolio/releases/download/v0.3.1/VeraFolio_0.3.1_android-arm64.apk)
+- **Web**　[静态部署包](https://github.com/Koala-No/VeraFolio/releases/download/v0.3.1/VeraFolio_0.3.1_web.zip) · [部署与本地启动](../../README.md#web)
+
+[本版变化](v0.3.1.md) · [全部附件](https://github.com/Koala-No/VeraFolio/releases/tag/v0.3.1) · [模型和联网设置](../setup.md#models)
 
 ## v0.3.0　用自己的讲义离线学习
 
