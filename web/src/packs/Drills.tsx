@@ -14,11 +14,6 @@ import type { Drill, View } from './domain'
 
 export function Bank({space, view, coverage}: {space:Workbench; view:View; coverage:ReactNode}) {
   const { t } = useLanguage()
-  // shortcut: bank files stay open only for this session, persist handles when all clients support reauthorization.
-  const [progress, update] = useState('')
-  const opened = useMutation({networkMode:'always', gcTime:0, mutationFn:async (files:Map<string,File>) => ({
-    files, ...await importBank(files,(count,total) => update(count + ' / ' + total)),
-  })})
   const [picking, setPicking] = useState(false)
   const [pickError, setPickError] = useState(false)
   async function selectFolder() {
@@ -34,6 +29,11 @@ export function Bank({space, view, coverage}: {space:Workbench; view:View; cover
       setPicking(false)
     }
   }
+  // shortcut: bank files stay open only for this session, persist handles when all clients support reauthorization.
+  const [progress, update] = useState('')
+  const opened = useMutation({networkMode:'always', gcTime:0, mutationFn:async (files:Map<string,File>) => ({
+    files, ...await importBank(files,(count,total) => update(count + ' / ' + total)),
+  })})
   const bank = opened.data
   return <>
     {coverage && (bank ? <details className="vf-bank">
