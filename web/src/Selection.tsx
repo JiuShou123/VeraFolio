@@ -1,3 +1,4 @@
+import { AnswerMarkdown } from './AnswerMarkdown'
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Layers, MessageCircle, Square, Volume2, X } from 'lucide-react'
 import { useMutation } from '@tanstack/react-query'
@@ -6,6 +7,15 @@ import { fingerprint, type Anchor, type SelectionPreview, type SelectionRequest,
 import { Privacy } from './Privacy'
 import { useLanguage } from './language'
 import { server } from './storage'
+
+export async function selectionRequest(path: string, payload: SelectionRequest, direct = false) {
+  // Direct sends and the optional preview share the same single-use grant for this passage.
+  if (direct) {
+    const { preview } = await request<{ preview: SelectionPreview }>(path, 'POST', { ...payload, preview: true })
+    return request<Thread>(path, 'POST', { ...payload, consent: preview })
+  }
+  return request<Thread | { preview: SelectionPreview }>(path, 'POST', payload)
+}
 
 export function Selectable({ children, citation, offset = 0, field = 'source' }: {
   children: ReactNode; citation?: Citation; offset?: number; field?: 'source' | 'body' | 'formula'
@@ -133,10 +143,10 @@ function AnnotationPopover({ anchor, citation, range, dismiss }: {
   useEffect(() => setPreview(undefined), [output, tutorAvailable])
   const thread = useMutation({
     networkMode: 'always', gcTime: 0,
-    mutationFn: async (action: Omit<SelectionRequest, 'anchor' | 'output_language'>) =>
-      request<Thread | { preview: SelectionPreview }>('/' + space + '/study/selection', 'POST', {
+    mutationFn: async ({ direct, ...action }: Omit<SelectionRequest, 'anchor' | 'output_language'> & { direct?: boolean }) =>
+      selectionRequest('/' + space + '/study/selection', {
         ...action, output_language: output, anchor: { ...anchor, fingerprint: await fingerprint(citation) },
-      }),
+      }, direct),
     onMutate: () => setPreview(undefined),
     onSuccess: (result, action) => {
       if ('preview' in result) return setPreview(result.preview)
@@ -208,15 +218,15 @@ function AnnotationPopover({ anchor, citation, range, dismiss }: {
     {error && <p role="alert">{t('朗读不可用，请检查系统是否已安装该语言的本地语音。', 'Read aloud needs an on-device voice for this language. Check your system voices.')}</p>}
     {thread.error && <p role="alert">{thread.error.message === '请先核对教材约定。'
       ? t('请先核对教材约定。', 'Check the textbook convention first.')
-      : thread.variables.consent || thread.variables.preview
-        ? t('请检查模型连接，重新预览选段后再发送。', 'Check the model connection and preview the selection again.')
+      : thread.variables.direct || thread.variables.consent || thread.variables.preview
+        ? t('请检查模型连接和选段后重试。', 'Check the model connection and selection, then retry.')
         : t('请刷新原文，重新选择后重试。', 'Refresh the source and select the passage again.')}</p>}
     {open && <section className="annotation-thread tutor" aria-label={t('划词微追问', 'Selection thread')}>
       <blockquote className="om-cite-quote">{quote}</blockquote>
       {history?.turns.map(turn => <div key={turn.id} className="annotation-turn">
         <strong>{turn.query}</strong>
         <span className="om-muted-note">{turn.model ? t('模型回答', 'Model response') : t('本页摘录', 'Page excerpt')}</span>
-        <p className="whitespace-pre-wrap">{turn.answer}</p>
+        {turn.model ? <AnswerMarkdown text={turn.answer}/> : <p className="whitespace-pre-wrap">{turn.answer}</p>}
       </div>)}
       <form className="follow-up" onSubmit={event => {
         event.preventDefault()
@@ -235,10 +245,13 @@ function AnnotationPopover({ anchor, citation, range, dismiss }: {
         : t('查本页不外发。需要 AI 追问，可在「设置」的「模型与检索」中连接模型。', 'Page search stays on this device. For AI answers, open Models and retrieval in Settings.')}</p>}
       {tutorAvailable && (preview && preview.output_language === output ? <SelectionConsent
         preview={preview} cancel={() => setPreview(undefined)}
-        send={() => thread.mutate({ query: query.trim(), consent: preview })} /> : <button disabled={!query.trim() || thread.isPending}
-        onClick={() => thread.mutate({ query: query.trim(), preview: true })}>
-        {t('预览选段外发', 'Preview sharing')}
-      </button>)}
+        send={() => thread.mutate({ query: query.trim(), consent: preview })} /> : <div className="flex flex-wrap gap-2">
+        <button disabled={!query.trim() || thread.isPending} onClick={() => thread.mutate({ query: query.trim(), preview: true })}>
+          {t('预览选段外发', 'Preview sharing')}
+        </button>
+        <button className="primary" disabled={!query.trim() || thread.isPending}
+          onClick={() => thread.mutate({ query: query.trim(), direct: true })}>{t('发送给 AI', 'Send to AI')}</button>
+      </div>)}
     </section>}
   </div>
 }

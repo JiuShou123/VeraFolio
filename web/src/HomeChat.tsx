@@ -1,31 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowUp, ChevronDown, CircleDashed, ClipboardList, FileSearch, Lightbulb,
-  Map, Plug, Plus, Radical, Shapes, UserRound, Users, WandSparkles, Zap,
+  Eye, ImagePlus, ListPlus, Map, Plug, Plus, Radical, Square, UserRound, WandSparkles,
 } from 'lucide-react'
 import { useLanguage } from './language'
 import { Clarifications, ModelConsent, QueuedMessages, TurnNavigator, useFollowups, useReply, type ClarificationAnswers } from './Conversation'
-import { previewChat, type ChatMessage } from './providers'
+import { modeInstruction, previewChat, type ChatMessage } from './providers'
+import { AnswerMarkdown } from './AnswerMarkdown'
+import { ChatImages, useChatAttachments } from './ChatAttachments'
+import { ReplyLabel, useChatControls, useModelPrompt } from './ChatControls'
 import { storageUnavailable, transaction } from './storage'
 import './HomeChat.css'
 
 type Session = { id: string; updated: number; title: string; messages: ChatMessage[] }
 type Preview = NonNullable<ReturnType<typeof previewChat>>
 const historyKey = 'home-conversation'
-
-function Reply({ text }: { text: string }) {
-  const inline = (line: string) => line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) =>
-    i % 2 === 0 ? part : part.startsWith('`') ? <code key={i}>{part.slice(1,-1)}</code> :
-      <strong key={i}>{part.slice(2,-2)}</strong>)
-  return text.split(/\r?\n\s*\n/).map((block, i) => {
-    const lines = block.split(/\r?\n/)
-    if (lines.every(line => /^[-*] /.test(line)))
-      return <ul key={i}>{lines.map((line, j) => <li key={j}>{inline(line.slice(2))}</li>)}</ul>
-    if (/^#{1,3} /.test(block)) return <h2 key={i}>{inline(block.replace(/^#+ /, ''))}</h2>
-    return <p key={i}>{inline(block)}</p>
-  })
-}
 
 export function useHomeChat({ configure }: { configure: () => void }) {
   const { t, output } = useLanguage()
@@ -39,8 +29,12 @@ export function useHomeChat({ configure }: { configure: () => void }) {
     [Lightbulb, '解释', 'Explain'], [Radical, '解题', 'Solve'], [ClipboardList, '练习', 'Practice'],
     [Map, '规划', 'Plan'], [FileSearch, '研究', 'Research'],
   ] as const
-  const [mode, setMode] = useState('')
-  const [task, setTask] = useState(false)
+  const controls = useChatControls()
+  const { mode, setMode, webSearch } = controls
+  const images = useChatAttachments()
+  const imageFile = useRef<HTMLInputElement>(null)
+  const client = useQueryClient()
+  const [drag, setDrag] = useState(false)
   const [style, setStyle] = useState('')
   const [steps, setSteps] = useState(false)
   const file = useRef<HTMLInputElement>(null)
@@ -53,7 +47,9 @@ export function useHomeChat({ configure }: { configure: () => void }) {
   })
   const request = useRef<AbortController | null>(null)
   const latest = useRef<HTMLDivElement>(null)
+  const stick = useRef(true)
   const input = useRef<HTMLTextAreaElement>(null)
+  const connect = useModelPrompt(() => input.current?.focus(), configure)
   const history = useQuery({
     queryKey: [historyKey], gcTime: 0, enabled: !storageUnavailable,
     queryFn: async () => (await transaction<Session[]>('settings', 'readonly', store =>
@@ -63,20 +59,22 @@ export function useHomeChat({ configure }: { configure: () => void }) {
   const current = sessions.find(s => s.id === active)
   const send = useMutation({
     gcTime: 0, networkMode: 'always',
-    mutationFn: async ({ review, signal }: { review: Preview; signal: AbortSignal }) => {
-      const stream = live.start(signal)
-      await review.confirm(signal, backups, stream)
-      const {text,cards} = stream.result()
-      const messages: ChatMessage[] = [...review.previous, {role:'user',content:review.messages.at(-1)!.content},
-        { role: 'assistant', content:text, cards }]
+    mutationFn: async ({ review, signal, approved }: { review: Preview; signal: AbortSignal; approved: number[] }) => {
+      const stream = live.start(signal, review.model)
+      await review.confirm(signal, approved, stream)
+      const {text, cards, model} = stream.result()
+      const info = { model, mode: review.mode, webSearch: review.webSearch }
+      const messages: ChatMessage[] = [...review.previous, { role: 'user', content: review.query, attachments: review.attachments },
+        { role: 'assistant', content: text, cards, info }]
       let id = current?.id ?? crypto.randomUUID()
+      signal.throwIfAborted()
       const updated = Date.now()
       let title = current?.title ?? Array.from(messages[0].content).slice(0, 45).join('')
       await transaction('settings', 'readwrite', store => {
         const previous = store.get([historyKey, id])
         previous.onsuccess = () => {
-          // Keep both branches if another tab appended a turn after this preview.
-          if (current && previous.result.messages.length !== messages.length - 2) {
+          // Another tab may have added a turn while the model was answering.
+          if (current && previous.result?.messages.length !== messages.length - 2) {
             id = crypto.randomUUID()
             title += ' · ' + Array.from(messages.at(-2)!.content).slice(0, 20).join('')
           }
@@ -88,18 +86,46 @@ export function useHomeChat({ configure }: { configure: () => void }) {
     },
     onSuccess: (id, { signal }) => {
       if (signal.aborted) return
-      setDraft('')
       setActive(id)
     },
-    onSettled: (_, __, { signal }) => { if (!signal.aborted) setPreview(null) },
+    onError: (error, { review, signal }) => {
+      if (error.message === 'Provider changed') void client.invalidateQueries({ queryKey: ['middleware'] })
+      if (!signal.aborted) restore(review)
+    },
   })
   useEffect(() => () => request.current?.abort(), [])
+  const inFlight = send.isPending ? send.variables.review : undefined
   useEffect(() => {
-    latest.current?.scrollIntoView({ block: 'end' })
-  }, [active, preview, current?.updated, send.isPending])
+    const pane = latest.current?.closest('.vf-history')
+    if (!pane) return
+    function onScroll() {
+      stick.current = pane!.scrollHeight - pane!.scrollTop - pane!.clientHeight < 60
+    }
+    pane.addEventListener('scroll', onScroll)
+    return () => pane.removeEventListener('scroll', onScroll)
+  }, [active, !!inFlight, !!preview])
+  useEffect(() => {
+    const pane = latest.current?.closest('.vf-history')
+    if (pane && stick.current) pane.scrollTop = pane.scrollHeight
+  }, [active, preview, current?.updated, inFlight, live.text, followups.queued])
+  useEffect(() => { setPreview(null) }, [output, mode, controls.model, controls.provider, webSearch])
+  useEffect(() => {
+    if (preview && preview.attachments.some(item => !images.attachments.includes(item))) setPreview(null)
+  }, [images.attachments])
+  function restore(review: Preview) {
+    if (draft || images.attachments.length || images.pending) {
+      followups.add(review.query, undefined, review.attachments)
+    } else {
+      setDraft(review.query)
+      images.restore(review.attachments)
+    }
+  }
   function select(id: string | null) {
     request.current?.abort()
     upload.reset()
+    images.clear()
+    stick.current = true
+    controls.resetSearch()
     followups.clear()
     setPreview(null)
     setDraft('')
@@ -107,11 +133,27 @@ export function useHomeChat({ configure }: { configure: () => void }) {
     setMode('')
     send.reset()
   }
-  function review(value = draft, choice?: ClarificationAnswers) {
+  function dispatch(review: Preview, approved: number[]) {
+    request.current = new AbortController()
+    stick.current = true
+    setDraft('')
+    images.clear()
+    setPreview(null)
+    controls.resetSearch()
+    send.mutate({ review, approved, signal: request.current.signal })
+    input.current?.focus()
+  }
+  function submit(inspect = false, value = draft, choice?: ClarificationAnswers, attachments = images.attachments) {
+    if (!inspect && preview && !choice && value === draft) return dispatch(preview, backups)
+    if (send.isPending) {
+      followups.add(value.trim(), choice, attachments)
+      setDraft('')
+      images.clear()
+      return
+    }
     const language = output === 'en-US' ? 'Respond in English.' : '请用中文回答。'
-    const selected = modes.find(([, , name]) => name === mode)
-    const instructions = [language]
-    if (selected) instructions.push(output === 'en-US' ? selected[2] + '.' : '模式为' + selected[1] + '。')
+    const instructions = [language, modeInstruction(mode, output)]
+    if (webSearch) instructions.push(output === 'en-US' ? 'Link to sources used in your answer.' : '请附上参考网页链接。')
     if (steps) instructions.push(output === 'en-US' ? 'Explain each step.' : '分步说明。')
     if (style === 'brief') instructions.push(output === 'en-US' ? 'Be concise.' : '请简洁回答。')
     if (style === 'detail') instructions.push(output === 'en-US' ? 'Give details.' : '请详细回答。')
@@ -123,66 +165,100 @@ export function useHomeChat({ configure }: { configure: () => void }) {
       previous[turn] = { ...message, cards: message.cards!.map(card=>
         card.call_id === callId ? { ...card, answers:values } : card) }
     }
-    const next = previewChat(task ? 'task' : 'main', instructions.join(' '), previous, value.trim())
+    const query = value.trim() || t('请解释这张图片。', 'Explain this image.')
+    const next = previewChat(controls.role, instructions.filter(Boolean).join(' '), previous, query, mode, webSearch, attachments)
+    if (!next) {
+      connect.open()
+      return
+    }
+    if (!inspect) return dispatch(next, [])
+    stick.current = true
     setDraft(value)
     setBackups([])
-    if (!next) return configure()
     send.reset()
     setPreview(next)
   }
-  const done = <div className="vf-complete"><CircleDashed aria-hidden/>{t('完成', 'Done')}</div>
-  const conversation = current || preview || followups.queued.length || followups.draft ? <div className="vf-messages">
+  const conversation = current || preview || inFlight || followups.queued.length ? <div className="vf-messages">
     {current && <TurnNavigator key={current.id} questions={current.messages.filter(m=>m.role==='user').map(m=>m.content)}>
-      {current.messages.map(({role,content,cards},i) => role === 'user' ?
-        <p data-question tabIndex={-1} className="vf-question" key={i}>{content}</p> :
-        <article key={i}>{done}{content && <Reply text={content}/>}
+      {current.messages.map(({role,content,cards,info,attachments},i) => role === 'user' ?
+        <div data-question tabIndex={-1} className="vf-question" key={i}>
+          {attachments?.length ? <ChatImages attachments={attachments}/> : null}{content}
+        </div> :
+        <article key={i}>
+          <div className="vf-complete"><CircleDashed aria-hidden/>{info ? <ReplyLabel info={info}/> : t('完成','Done')}</div>
+          {content && <AnswerMarkdown text={content}/>}
           {cards && <Clarifications cards={cards} turn={i} draft={false} submit={followups.add}/>}
         </article>)}
     </TurnNavigator>}
-    {preview && (send.isPending ? <>
-      <p className="vf-question">{draft}</p>
-      <p role="status">{live.progress}</p>
-      {live.text && <article><Reply text={live.text}/></article>}
+    {inFlight && <>
+      <div className="vf-question"><ChatImages attachments={inFlight.attachments}/>{inFlight.query}</div>
+      <p role="status"><ReplyLabel info={{ ...inFlight, model: live.model || inFlight.model }}/> · {live.progress}</p>
+      {live.text && <article><AnswerMarkdown text={live.text}/></article>}
       <Clarifications cards={live.cards} draft submit={followups.add}/>
-      <button onClick={() => { request.current!.abort(); send.reset(); setPreview(null) }}>{t('停止', 'Stop')}</button>
-    </> : <section className="vf-review" aria-label={t('外发预览','Request preview')}>
+    </>}
+    {preview && <section className="vf-review" aria-label={t('外发预览','Request preview')}>
       <h2>{t('外发预览','Request preview')}</h2>
-      <p>{preview.endpoint} · {preview.model}</p>
+      <p>{preview.endpoint} · <ReplyLabel info={preview}/></p>
       <ol>{preview.messages.map((message,i) =>
         <li key={i} aria-label={message.role === 'system' ? t('指令','Instructions') :
           message.role === 'user' ? t('提问','Question') : t('回答','Answer')}>{message.content}</li>)}</ol>
+      <ChatImages attachments={preview.attachments}/>
       <ModelConsent data={preview} selected={backups} change={setBackups}/>
-      <p>{t('确认后将发送以上内容，可能产生费用。', 'Sending this content may incur charges.')}</p>
       <button onClick={() => setPreview(null)}>{t('取消', 'Cancel')}</button>
-      <button className="primary" onClick={() => {
-        request.current = new AbortController()
-        send.mutate({ review: preview, signal: request.current.signal })
-      }}>{t('仅发送这一次', 'Send once')}</button>
-    </section>)}
-    <QueuedMessages busy={send.isPending} followups={followups} reviewing={!!preview} review={(value,choice)=>{
-      if (draft.trim() && draft !== value) followups.add(draft)
-      review(value,choice)
+      <button className="primary" onClick={() => dispatch(preview, backups)}>{t('仅发送这一次', 'Send once')}</button>
+    </section>}
+    <QueuedMessages busy={send.isPending || !!preview} followups={followups} submit={(value, inspect, choice, attachments = []) => {
+      if (draft.trim() || images.attachments.length) followups.add(draft, undefined, images.attachments)
+      images.clear()
+      if (inspect || !controls.model) {
+        setDraft(value)
+        images.restore(attachments)
+      }
+      submit(inspect, value, choice, attachments)
     }}/>
     <div ref={latest}/>
   </div> : null
-  const busy = send.isPending || upload.isPending
-  const canReview = !busy && !preview && !!draft.trim() && history.isSuccess
+  const canSend = !upload.isPending && !images.pending && (!!draft.trim() || !!images.attachments.length) && history.isSuccess
   const attach = t('添加文本文件', 'Add a text file')
   const stepLabel = t('分步说明', 'Explain each step')
-  const switchModel = t('切换主模型与任务模型', 'Switch main and task models')
+  const addImage = t('添加图片','Add images')
+  const inspect = t('预览外发','Preview request')
+  const action = inFlight ? t('加入队列','Queue') : t('发送','Send')
   const composer = <div className="vf-compose" data-compact={!!conversation}>
     {(storageUnavailable || history.isError) && <p role="alert">{t('无法读取本机对话。', 'Cannot access local conversations.')}</p>}
     {upload.isError && <p role="alert">{t('请选择不超过 64 KB 的 UTF-8 文本或 Markdown 文件。', 'Choose a UTF-8 .txt or .md file up to 64 KB.')}</p>}
-    {send.isError && <p role="alert">{t('无法完成对话，请检查模型设置和本机存储后重新预览。', 'Check model settings and device storage, then preview again.')}</p>}
-    <fieldset disabled={busy}>
-    <div className="vf-compose-box">
-      <textarea ref={input} rows={1} aria-label={t('输入问题', 'Message')} value={draft} readOnly={send.isPending}
+    {send.isError && <p role="alert">{t('发送失败，已保留问题。请检查模型、图片支持和连接。', 'Message retained. Check the model, image support and connection.')}</p>}
+    {connect.prompt}
+    <div className="vf-compose-box" data-drag={drag}
+      onClick={event => {
+        if (event.target instanceof HTMLDivElement) input.current!.focus()
+      }}
+      onDragOver={event => {
+        if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDrag(true) }
+      }}
+      onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDrag(false) }}
+      onDrop={event => {
+        event.preventDefault()
+        setDrag(false)
+        setPreview(null)
+        images.add(Array.from(event.dataTransfer.files))
+      }}>
+      {images.preview}
+      <textarea ref={input} rows={1} aria-label={t('输入问题', 'Message')} value={draft}
         onChange={e => { setPreview(null); setDraft(e.target.value) }}
-        placeholder={t('今天想了解什么？', 'How can I help you today?')}
-        onKeyDown={event => {
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+        onPaste={event => {
+          const files = Array.from(event.clipboardData.files)
+          if (files.length) {
             event.preventDefault()
-            if (canReview) review()
+            setPreview(null)
+            images.add(files)
+          }
+        }}
+        placeholder={inFlight ? t('继续写下一条追问…','Write a follow-up…') : t('今天想了解什么？', 'How can I help you today?')}
+        onKeyDown={event => {
+          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+            event.preventDefault()
+            if (canSend && !event.repeat) submit()
           }
         }} />
       <div className="vf-compose-actions">
@@ -197,26 +273,35 @@ export function useHomeChat({ configure }: { configure: () => void }) {
             event.target.value = ''
           }
         }}/>
-        <button title={attach} aria-label={attach} onClick={() => file.current!.click()}><Plus aria-hidden/></button>
-        <button title={switchModel} aria-label={switchModel} aria-pressed={task}
-          onClick={() => { setPreview(null); setTask(!task) }}><Zap aria-hidden fill="currentColor"/></button>
-        <button aria-label={t('预览外发','Preview request')} onClick={()=>review()} disabled={!canReview} className="vf-submit"><ArrowUp aria-hidden/></button>
+        <input type="file" hidden multiple ref={imageFile} accept="image/png,image/jpeg,image/webp"
+          onChange={e => {
+            setPreview(null)
+            images.add(Array.from(e.target.files!))
+            e.target.value = ''
+            input.current?.focus()
+          }}/>
+        <button title={attach} aria-label={attach} disabled={upload.isPending} onClick={() => file.current!.click()}><Plus aria-hidden/></button>
+        <button title={addImage} aria-label={addImage} onClick={() => imageFile.current!.click()}><ImagePlus aria-hidden/></button>
+        {controls.searchToggle}
+        {!inFlight && <button title={inspect} aria-label={inspect} disabled={!canSend || !!preview}
+          onClick={()=>submit(true)}><Eye aria-hidden/></button>}
+        {inFlight && <button title={t('停止','Stop')} aria-label={t('停止','Stop')} onClick={() => {
+          request.current!.abort()
+          restore(inFlight)
+          send.reset()
+          input.current?.focus()
+        }}><Square aria-hidden fill="currentColor"/></button>}
+        <button aria-label={action} title={action} onClick={()=>submit()} disabled={!canSend} className="vf-submit">
+          {inFlight ? <ListPlus aria-hidden/> : <ArrowUp aria-hidden/>}
+        </button>
       </div>
     </div>
     <div className="vf-tray" onChange={() => setPreview(null)}>
-      <label><Shapes aria-hidden/>
-        <select aria-label={t('回答模式','Answer mode')} value={mode} onChange={e => setMode(e.target.value)}>
-          <option value="">{t('模式','Mode')}</option>
-          {modes.map(([, zh, en]) => <option key={en} value={en}>{t(zh, en)}</option>)}
-        </select><ChevronDown aria-hidden/></label>
+      {controls.modePicker}
       <button aria-label={stepLabel} title={stepLabel} aria-pressed={steps}
         onClick={() => { setPreview(null); setSteps(!steps) }}><WandSparkles aria-hidden/></button>
       <button aria-label={t('配置服务','Configure provider')} title={t('配置服务','Configure provider')} onClick={configure}><Plug aria-hidden/></button>
-      <label><Users aria-hidden/>
-        <select aria-label={t('对话模型','Chat model')} value={task ? 'task' : 'main'} onChange={e => setTask(e.target.value === 'task')}>
-          <option value="main">{t('主模型','Main model')}</option>
-          <option value="task">{t('任务模型','Task model')}</option>
-        </select><ChevronDown aria-hidden/></label>
+      {controls.modelPicker}
       <label><UserRound aria-hidden/><span>{t('偏好','Preferences')}</span>
         <select aria-label={t('回答偏好','Response preference')} value={style} onChange={e => setStyle(e.target.value)}>
           <option value="">{t('默认','Default')}</option>
@@ -230,7 +315,6 @@ export function useHomeChat({ configure }: { configure: () => void }) {
         <Icon aria-hidden/>{t(zh, en)}
       </button>)}
     </div>}
-    </fieldset>
   </div>
   return { active, sessions, select, conversation, composer }
 }

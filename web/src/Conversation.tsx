@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Eye } from 'lucide-react'
 import type { AskUser, TutorBudget, TutorPreview } from './api'
 import { visibleText } from './modelRuntime'
+import type { Attachment } from './ChatAttachments'
 import type { ChatCard } from './providers'
 import { useLanguage } from './language'
 import './conversation.css'
@@ -90,44 +92,41 @@ export function TurnNavigator({ questions, children }: { questions: string[]; ch
 }
 
 export type ClarificationAnswers = { turn:number; callId:string; values:string[] }
-type Followup = { text:string; choice?:ClarificationAnswers }
+type Followup = { text:string; choice?:ClarificationAnswers; attachments?: Attachment[] }
 
 export function useFollowups() {
   const [queued,setQueued] = useState<Followup[]>([])
-  const [draft,setDraft] = useState('')
   return {
-    queued, draft, setDraft,
-    add: (text:string, choice?:ClarificationAnswers)=>setQueued(previous=>[...previous,{text,choice}]),
+    queued,
+    add: (text:string, choice?:ClarificationAnswers, attachments?: Attachment[])=>setQueued(previous=>[...previous,{text,choice,attachments}]),
     remove: (index:number)=>setQueued(previous=>previous.filter((_,i)=>i!==index)),
-    clear: ()=>{ setQueued([]); setDraft('') },
+    clear: ()=>setQueued([]),
   }
 }
 
-export function QueuedMessages({ busy, followups, review, reviewing }: {
-  busy: boolean; followups: ReturnType<typeof useFollowups>; review: (value:string, choice?:ClarificationAnswers)=>void; reviewing:boolean
+export function QueuedMessages({ busy, followups, submit }: {
+  busy: boolean; followups: ReturnType<typeof useFollowups>
+  submit: (value: string, review: boolean, choice?: ClarificationAnswers, attachments?: Attachment[]) => void
 }) {
   const { t } = useLanguage()
-  const { queued,add,remove,draft,setDraft } = followups
-  if (!busy && !queued.length && !draft) return null
+  const { queued, remove } = followups
+  if (!queued.length) return null
   return <section className="vf-queue" aria-label={t('追问队列','Queued questions')}>
-    {queued.map(({text,choice},i)=><div key={i}>
-      <p>{text}</p>
-      <span role="status">{busy ? t('等待回答完成','Waiting for reply to finish') : t('等待确认','Ready to review')}</span>
+    {queued.map(({text,choice,attachments},i) => <div key={i}>
+      <p>{text}{attachments?.length ? ' · ' + attachments.map(item => item.name).join(', ') : ''}</p>
+      <span role="status">{busy ? t('等待回答完成','Waiting for reply to finish') : t('待发送','Ready to send')}</span>
       <div>
         <button onClick={()=>remove(i)}>{t('撤回','Withdraw')}</button>
-        <button disabled={busy || reviewing} onClick={()=>{review(text,choice); remove(i)}}>{t('预览追问','Review question')}</button>
+        <button disabled={busy} aria-label={t('预览追问','Review question')} onClick={() => {
+          submit(text, true, choice, attachments)
+          remove(i)
+        }}><Eye aria-hidden/></button>
+        <button disabled={busy} onClick={() => {
+          submit(text, false, choice, attachments)
+          remove(i)
+        }}>{t('发送追问','Send question')}</button>
       </div>
     </div>)}
-    {(busy || draft) && <form onSubmit={e=>{
-      e.preventDefault()
-      add(draft.trim())
-      setDraft('')
-    }}>
-      <label>{t('下一条追问','Next question')}
-        <input maxLength={500} required pattern=".*\S.*" value={draft} onChange={e=>setDraft(e.target.value)}/>
-      </label>
-      <button disabled={!draft.trim()}>{t('加入队列','Queue')}</button>
-    </form>}
   </section>
 }
 
@@ -183,7 +182,10 @@ export function useReply() {
   const [text,setText] = useState('')
   const [cards,setCards] = useState<AskUser[]>([])
   const [progress,setProgress] = useState('')
-  function start(signal:AbortSignal) {
+  const [model, setModel] = useState('')
+  function start(signal:AbortSignal, initialModel: string) {
+    let actualModel = initialModel
+    setModel(initialModel)
     setText('')
     setCards([])
     setProgress(t('正在生成回答…','Generating reply…'))
@@ -200,11 +202,16 @@ export function useReply() {
         if (draft) setCards(previous=>[...previous.filter(c=>c.call_id!==card.call_id),card])
         else verified.push(card)
       },
+      onModel(name: string) {
+        signal.throwIfAborted()
+        actualModel = name
+        setModel(name)
+      },
       progress: setProgress,
-      result: ()=>({ text: visibleText(body).trim(), cards: verified }),
+      result: ()=>({ model: actualModel, text: visibleText(body).trim(), cards: verified }),
     }
   }
-  return { text, cards, progress, start }
+  return { text, cards, progress, model, start }
 }
 
 export function Clarifications({ cards, draft, submit, turn }: {

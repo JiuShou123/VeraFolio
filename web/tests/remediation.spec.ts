@@ -636,6 +636,8 @@ test('T06 keeps unsaved edits in the open tab when storage is denied during a sp
   })
   await page.goto('/')
   await expect(page.getByRole('alert')).toContainText('无法读取本机连接设置')
+  await expect(page.getByLabel('服务器地址')).toBeHidden()
+  await page.getByText('连接设置', { exact: true }).click()
   await button(page, '使用本站地址').click()
   await button(page, '检查并连接').click()
   await expect(page.getByText(/本次临时连接/)).toBeVisible()

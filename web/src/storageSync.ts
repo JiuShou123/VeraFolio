@@ -12,6 +12,8 @@ type Saved = Target & {credential:Credential;revision:string}
 
 export class JianguoyunListLimitError extends Error {}
 
+export const nextcloudFolder = /^(https:\/\/[^/?#@]+(?:\/[^/?#]+)*\/remote\.php\/dav\/files\/[^/?#]+)\/VeraFolio$/
+
 const directories = ['segments/', 'blobs/', 'checkpoints/']
 const utf8 = new TextEncoder()
 
@@ -145,7 +147,7 @@ export async function configure(input:Access|null) {
   target.endpoint = endpointURL(input.endpoint)
   const {send,list} = store(input)
   if (target.kind === 'WebDAV') {
-    if (target.endpoint === jianguoyunEndpoint) await send('MKCOL','')
+    if (target.endpoint === jianguoyunEndpoint || nextcloudFolder.test(target.endpoint)) await send('MKCOL','')
     for (const path of directories) await send('MKCOL',path)
   }
   const nonce = crypto.randomUUID()

@@ -1,0 +1,37 @@
+.vf-chat-files {
+  display: grid;
+  flex: 1 0 100%;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 4px 8px;
+  font: 13px/1.5 var(--font-body);
+  color: var(--ink-muted);
+}
+.vf-chat-images {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  white-space: normal;
+}
+.vf-chat-images > div {
+  display: flex;
+  align-items: center;
+  background: var(--bg-hover);
+  border-radius: var(--radius-ctrl);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.vf-chat-images .vf-image-open {
+  padding: 0;
+  width: 60px;
+  height: 60px;
+  cursor: zoom-in;
+}
+.vf-image-open img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+.vf-chat-images .vf-image-remove {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  color: var(--ink-muted);
+}
+.vf-chat-images .vf-image-remove:hover { background: var(--selected); color: var(--ink-primary); }

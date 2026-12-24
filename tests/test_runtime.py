@@ -1,10 +1,14 @@
+import base64
+import hashlib
 import json
 import sqlite3
 from contextlib import asynccontextmanager
+from io import BytesIO
 from time import monotonic
 
 from conftest import events, workbench_client
 from httpx import AsyncClient, MockTransport, Response
+from PIL import Image
 
 from verafolio.tutor import OpenAICompatibleLLM
 
@@ -339,3 +343,90 @@ async def test_cooldown_escalates_and_resets_after_success(database_url):
             now += 1
             if delay == 900 or attempt == 3:
                 assert (await send(client, space, data))[-1][0] == "done"
+
+
+async def test_catalog_and_multimodal_chat_bind_selection_and_search_to_one_turn(database_url):
+    calls = []
+
+    async def handler(request):
+        assert request.url.host == "dashscope.aliyuncs.com"
+        if request.method == "GET":
+            assert request.url.path.endswith("/models")
+            return Response(200, json={"data": [{"id": "qwen-plus"}, {"id": "qwen3.5-plus"}, {"id": "qwen-plus"}]})
+        body = json.loads(request.content)
+        if not body.get("stream"):
+            return Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+        calls.append(body)
+        return chunks({"delta": {"content": "Answer"}, "finish_reason": "stop"})
+
+    buffer = BytesIO()
+    Image.new("RGB", (2, 2)).save(buffer, format="PNG")
+    image = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+    hashed = hashlib.sha256(json.dumps(image).encode()).hexdigest()
+    async with (
+        AsyncClient(base_url="https://dashscope.aliyuncs.com/compatible-mode/v1/", transport=MockTransport(handler)) as upstream,
+        workbench_client(database_url, llm=OpenAICompatibleLLM(upstream, "qwen-plus")) as client,
+    ):
+        space = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        path = space + "/middleware"
+        settings = {"main": "qwen-plus", "task": "custom", "web_search": True}
+        assert (await client.put(path, json=settings)).status_code == 200
+        listed = await client.get(path + "/models")
+        assert listed.json() == ["qwen-plus", "qwen3.5-plus"]
+        assert (await client.get(path + "?models_only=true")).json()["models"]["available"] == listed.json()
+        ask = {"query": "循环队列", "web_search": True, "mode": "Solve", "image_hashes": [hashed]}
+        preview_url = space + "/tutor/preview"
+        assert (await client.post(preview_url, json={**ask, "model_role": "task"})).status_code == 422
+        assert (await client.post(preview_url, json={**ask, "model_role": SECOND})).status_code == 422
+        selected = {"provider": str(upstream.base_url), "model": "qwen3.5-plus"}
+        review = await preview(client, space, **ask, model_role=selected)
+        assert review["model"] == selected["model"] and not calls
+        send_url = space + "/tutor/stream"
+        body = {"token": review["token"], "confirm": True}
+        assert (await client.post(send_url, json=body)).status_code == 409
+        assert not calls
+        frames = events(await client.post(send_url, json={**body, "images": [image]}))
+        assert frames[-1][0] == "done"
+        assert calls[0]["model"] == selected["model"] and calls[0]["enable_search"] is True
+        assert "解题" in calls[0]["messages"][0]["content"]
+        assert calls[0]["messages"][-1]["content"][1] == {"type": "image_url", "image_url": {"url": image}}
+        follow = await preview(client, space, context=frames[-1][1]["context"], web_search=False)
+        assert (await send(client, space, follow))[-1][0] == "done"
+        assert not calls[1]["enable_search"] and calls[1]["model"] == "qwen-plus"
+        assert image not in json.dumps(calls[1]) and "Answer" in json.dumps(calls[1])
+
+
+async def test_provider_specific_search_and_recovery_after_bad_input(database_url):
+    calls = []
+
+    async def provider(request):
+        body = json.loads(request.content)
+        if "stream" not in body:
+            assert "web_search_options" not in body and "tools" not in body
+            return Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+        calls.append((request.url.host, body))
+        if len(calls) == 1:
+            return Response(400)
+        return chunks({"delta": {"content": "Answer"}, "finish_reason": "stop"})
+
+    async with (
+        AsyncClient(base_url="https://api.deepseek.com", transport=MockTransport(provider)) as first,
+        AsyncClient(base_url="https://ark.cn-beijing.volces.com/api/v3", transport=MockTransport(provider)) as backup,
+        workbench_client(database_url, llm=OpenAICompatibleLLM(first, "deepseek-flash", backups=[backup])) as client,
+    ):
+        space = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        selected = {"provider": str(backup.base_url), "model": "doubao-seed-2-2-turbo-261215"}
+        settings = {"main": "deepseek-flash", "task": "deepseek-flash", "backups": [selected]}
+        assert (await client.put(space + "/middleware", json=settings)).status_code == 200
+        assert (await send(client, space, await preview(client, space, web_search=True)))[-1][0] == "error"
+        assert (await send(client, space, await preview(client, space)))[-1][0] == "done"
+        assert calls[0][1]["tools"][-1] == {"type": "deepseek_web_search"}
+        assert calls[1][1]["tools"] == calls[0][1]["tools"][:-1]
+        for search in (True, False):
+            review = await preview(client, space, model_role=selected, web_search=search)
+            assert (await send(client, space, review))[-1][0] == "done"
+            host, body = calls[-1]
+            assert host == "ark.cn-beijing.volces.com"
+            assert ("web_search_options" in body) == search
+            assert body["max_completion_tokens"] == 4096 and "max_tokens" not in body
+        assert all("prompt_cache_key" not in body for _, body in calls)

@@ -39,7 +39,11 @@ test('line revisions wait for acceptance through discussion and preserve source 
     const messages = route.request().postDataJSON().messages
     if (messages[0].content !== 'Reply OK') sent.push(JSON.parse(messages[1].content).quote)
     if (messages[0].content !== 'Reply OK') notes.push(JSON.parse(messages[1].content).note)
-    if (sent.length === 5) return route.fulfill({json:{choices:[{message:{content:'截断的改写'},finish_reason:'length'}]}})
+    // A revision that still ends early after both automatic continuations must never become a proposal.
+    if (sent.length >= 5 && sent.length <= 7) {
+      if (sent.length > 5) expect(messages.at(-1).content).toBe('Continue without repeating.')
+      return route.fulfill({json:{choices:[{message:{content:'截断的改写'},finish_reason:'length'}]}})
+    }
     const content = sent.length === 2 ? '这样能突出变化率。' : [3,4].includes(sent.length) ? expanded : changed
     return route.fulfill({ json: { choices: [{ message: { content: '<think>private</think>' + content + '<think>hidden' } }] } })
   })
@@ -87,8 +91,7 @@ test('line revisions wait for acceptance through discussion and preserve source 
   await editElsewhere(1,'约定：正东方向为正。')
   await expect(review).toBeVisible()
   await expect(summary.getByLabel('段落追问')).toHaveValue('请解释这项改写的理由。')
-  await button('预览选段外发').click()
-  await button('仅发送本次').click()
+  await button('发送给 AI').click()
   await expect(summary).toContainText('这样能突出变化率。')
   await expect(apply).toBeVisible()
   await button('拒绝修改').click()
@@ -110,10 +113,10 @@ test('line revisions wait for acceptance through discussion and preserve source 
   expect(notes).toEqual([undefined, changed, undefined, expanded])
   await button('预览改写请求').click()
   await button('仅发送本次').click()
-  await expect(summary.getByRole('alert')).toContainText('重新预览')
+  await expect(summary.getByRole('alert')).toContainText('重试')
   await expect(review).toHaveCount(0)
   await expect(summary).not.toContainText('截断的改写')
-  expect(sent).toHaveLength(5)
+  expect(sent).toHaveLength(7)
   await summary.getByRole('button', { name: '回到原文' }).first().click()
   await expect(summary.locator('mark')).toHaveText(original)
   await button('预览改写请求').click()
@@ -210,7 +213,7 @@ test('summary compiles only approved units, then withdraws a stale section witho
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
 })
 
-test('only a confirmed micro question and its quote leave the device', async ({ page }) => {
+test('a micro question sends only the selected quote and latest query in one click', async ({ page }) => {
   const sent: string[] = []
   await page.route('https://micro.example/**', route => {
     const messages = route.request().postDataJSON().messages
@@ -238,9 +241,11 @@ test('only a confirmed micro question and its quote leave the device', async ({ 
   await expect(thread).toContainText('large')
   await thread.getByLabel('选段疑问').fill('Can t be zero?')
   await expect(button('仅发送本次')).toHaveCount(0)
-  await button('预览选段外发').click()
+  await button('查本页').click()
+  await expect(thread.getByText('本页摘录')).toBeVisible()
   expect(sent).toEqual([])
-  await button('仅发送本次').click()
+  await thread.getByLabel('选段疑问').fill('Can t be zero?')
+  await button('发送给 AI').click()
   await expect(thread).toContainText('Time cannot be zero.')
   expect(sent.map(body => JSON.parse(body))).toEqual([{ query: 'Can t be zero?', quote: 'v=s/t' }])
   await page.reload()

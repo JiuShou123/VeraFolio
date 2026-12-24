@@ -520,7 +520,7 @@ function Chapter({
   const error = quizError ? null : studyError
   const sources = cards.map(({ citation }) => [citation?.document_id, citation?.page])
   const prefill = useRef<(text: string) => void>(null)
-  const showTutor = showReading && !space.quiz_pending && space.tutor_available
+  const showTutor = showReading && !space.quiz_pending
   const coverageEntries = Object.entries(space.coverage)
   const coveredUnits = coverageEntries.filter(
     ([, chapters]) => chapters.length > 0 && chapters.every((c) => space.available_chapters?.includes(c)),
@@ -1053,7 +1053,7 @@ function Chapter({
         )}
         {showTutor && (
           <div className="om-card">
-            <Tutor space={space} prefill={prefill} />
+            <Tutor space={space} prefill={prefill} configure={settings.configure} />
           </div>
         )}
         </div>
@@ -1527,7 +1527,7 @@ function App() {
             'Cannot read connection settings. Back up both profiles and their drafts. Confirm which profile to keep before retrying.')
           : t('无法读取本机连接设置。可以使用本机资料库，或临时连接服务器。', 'Cannot read connection settings. Use local storage or connect temporarily.')}</p>
         <button type="button" onClick={() => setReady(true)}>{t('打开本地独立模式', 'Use standalone mode')}</button>
-        <Connection open onReady={() => setReady(true)} />
+        <Connection onReady={() => setReady(true)} />
       </main>
     )
   return (

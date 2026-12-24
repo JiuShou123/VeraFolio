@@ -58,3 +58,11 @@
 .tutor-preview summary { color: var(--ink-primary); font-weight: 500; }
 .tutor .detail { border: 0; padding-inline-start: 0; }
 .tutor .detail > p[role=status] { font-size: 13px; color: var(--ink-muted); }
+
+.tutor-compose .vf-model-picker { max-width: 100%; flex: 1 1 140px; }
+.tutor-compose .vf-mode-picker, .tutor-compose .vf-model-picker { display: flex; align-items: center; }
+.tutor-compose :is(.vf-model-picker, .vf-mode-picker) > svg { display: none; }
+.tutor-compose .vf-model-picker select { width: 100%; text-overflow: ellipsis; }
+.tutor-compose button svg { width: 16px; height: 16px; }
+.tutor .vf-question { white-space: pre-wrap; margin-bottom: 12px; }
+.tutor .vf-answer { margin-top: 8px; }

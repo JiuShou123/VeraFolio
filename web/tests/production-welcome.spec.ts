@@ -59,7 +59,7 @@ test('first launch offers chat and keeps device preferences and restore in Setti
   await expect(page.getByLabel('存储地址')).toHaveValue('')
   await button('模型与检索').click()
   await expect(page.getByLabel('服务地址')).toHaveValue('')
-  await expect(page.locator('[placeholder*="://"]')).toHaveCount(0)
+  await expect(page.getByLabel('服务厂商')).toHaveValue('')
   await button('外观').click()
   await button('深色').click()
   await button('通用').click()

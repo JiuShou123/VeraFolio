@@ -77,6 +77,16 @@
   text-align: center;
 }
 .om-about img { max-width: 100%; height: auto; margin: 0 auto 12px; }
+.om-about p { margin-top: 8px; font-variant-numeric: tabular-nums; }
+.om-setup-guide {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 :root[data-theme=dark] .om-about img:first-child,
 :root:not([data-theme=dark]) .om-about img:nth-child(2) { display: none; }
 
@@ -92,7 +102,7 @@
 .om-setting-rows textarea { resize: vertical; min-height: 44px; line-height: 1.45; }
 .om-preferences { display: grid; gap: 18px; margin-block: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .om-preferences label { display: grid; align-content: end; gap: 6px; min-width: 0; }
-:is(.om-preferences, .om-setting-rows) :is(select, input, textarea) {
+:is(.om-preferences, .om-setting-rows, .om-preset) :is(select, input, textarea) {
   min-width: 0;
   max-width: 100%;
   font-weight: 400;
@@ -112,11 +122,27 @@
 .om-readiness-link span { margin-left: auto; }
 .om-readiness li { border-top: 1px solid var(--border); padding-block: 14px; }
 .om-readiness li p { margin-top: 2px; }
+.om-service-actions, .om-preset { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.om-service-actions { margin-top: 6px; }
+.om-service-actions button { background: var(--selected); }
 
 .om-manage-data .remove { padding-block: 8px; border-top: 1px solid var(--border); }
 .om-manage-data .remove > .danger { font-size: 14px; }
 
 .om-models fieldset { min-width: 0; }
+.om-models > .om-section-header { flex-wrap: wrap; }
+.om-preset { justify-content: space-between; }
+.om-preset label, .om-default-search label { display: flex; align-items: center; gap: 10px; }
+.om-preset label { flex: 1 1 auto; min-width: 0; }
+.om-preset select { flex: 1; max-width: 280px; }
+.om-model-discovery { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+.om-model-discovery p { flex: 1; }
+.om-model-discovery button { background: var(--selected); }
+.om-model-discovery + .om-model-names { margin-top: 6px; }
+.om-default-search { border-top: 1px solid var(--border); padding-block: 6px 14px; }
+.om-default-search label { width: fit-content; cursor: pointer; }
+.om-default-search input { width: 18px; height: 18px; }
+.om-default-search label:has(:disabled) { color: var(--ink-muted); cursor: default; }
 .om-model-names { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .vf-backups { margin-bottom: 18px; }
 .vf-backups > fieldset { margin-top: 12px; padding: 8px 14px 4px; border-radius: var(--radius-card); background: var(--bg-sidebar); }

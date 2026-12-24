@@ -37,7 +37,7 @@ The definition chosen by the student within a **Space** to resolve a **Conventio
 _Avoid_: Default rule, preference
 
 **OutboundConsent**（外发授权）:
-A revocable, **Space**-scoped permission granted after previewing the external model provider and exact **SourceDocument** passages to be transmitted. Without it, local study and verified-question practice still operate offline.
+A revocable, **Space**-scoped permission bound to the chosen model, the request, and the exact **SourceDocument** passages. Sending a question grants permission for that request. The optional preview lists the data and lets the learner approve specific backup providers. Local study and verified practice work offline.
 _Avoid_: Privacy toggle, API permission
 
 ## Questions & Verification

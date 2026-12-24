@@ -47,7 +47,7 @@ export default defineConfig({
           const bodies = path.endsWith('.gz') ? [data, gunzipSync(data)] : [data]
           files['/' + path] = bodies.map(body => 'sha256-' + createHash('sha256').update(body).digest('base64')).join(' ')
         }
-        const app = /^assets\/[\w.-]+\.(?:css|m?js|wasm|traineddata-[\w-]+\.gz)$/
+        const app = /^assets\/[\w.-]+\.(?:css|m?js|wasm|woff2|traineddata-[\w-]+\.gz)$/
         const pdf = /^pdfjs\/(?:cmaps|standard_fonts|wasm)\/[\w.-]+\.(?:bcmap|ttf|pfb|wasm|js)$/
         for (const name of Object.keys(bundle).sort()) {
           if (name !== 'index.html' && !app.test(name) && !pdf.test(name)) continue

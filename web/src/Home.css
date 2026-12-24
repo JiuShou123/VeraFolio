@@ -53,7 +53,9 @@
 .vf-home-links p { padding: 4px 10px; }
 .vf-entry-title { min-width: 0; overflow-wrap: anywhere; line-height: 1.5; }
 .vf-home-links time { margin-left: auto; white-space: nowrap; }
-.vf-home-links input { border-bottom: 1px solid var(--border-strong); width: calc(100% - 20px); margin: 4px 10px; }
+.vf-sidebar-search { display: flex; align-items: center; gap: 4px; margin: 5px 4px; }
+.vf-sidebar-search input { min-width: 0; flex: 1; font-size: 15px; padding-inline: 10px; }
+.vf-sidebar-search + .vf-home-links h2 { margin-top: 0; }
 #home-sidebar footer { display: flex; align-items: center; padding-bottom: 12px; gap: 8px; }
 #home-sidebar .om-avatar { padding: 8px; font-size: 0; gap: 0; }
 #home-sidebar .om-avatar svg { width: 24px; height: 24px; }
@@ -78,7 +80,7 @@
 .vf-chat-header span:nth-child(2) { margin-right: auto; }
 .vf-chat-header span:nth-child(2)::before { content: '/'; margin-right: 7px; color: var(--border-strong); }
 .vf-chat-area { display: flex; flex: 1; flex-direction: column; padding: 0 24px 24px; }
-.vf-chat-area h1 {
+.vf-chat-area > h1 {
   display: flex;
   align-items: flex-end;
   flex: 1;
@@ -88,8 +90,8 @@
   font: 500 40px/1.1 var(--font-reading);
   letter-spacing: -.015em;
 }
-:root[data-theme=dark] .vf-chat-area h1 img { filter: invert(1); }
-.vf-chat-area:has(h1:first-child)::after { content: ''; flex: 1.85; }
+:root[data-theme=dark] .vf-chat-area > h1 img { filter: invert(1); }
+.vf-chat-area:has(> h1:first-child)::after { content: ''; flex: 1.85; }
 .vf-history, .vf-composer { width: min(100%, 910px); margin-inline: auto; }
 .vf-chat-area:has(.vf-history) { min-height: 0; }
 .vf-history { flex: 1; overflow-y: auto; }
@@ -113,8 +115,8 @@
   .vf-home-bar { padding-inline: 6px; }
   .vf-chat-header { padding-inline: 10px; height: 44px; gap: 4px; }
   .vf-chat-area { padding: 0 16px 16px; }
-  .vf-chat-area h1 { font-size: 28px; gap: 10px; padding-bottom: 36px; }
-  .vf-chat-area h1 img { width: 32px; }
+  .vf-chat-area > h1 { font-size: 28px; gap: 10px; padding-bottom: 36px; }
+  .vf-chat-area > h1 img { width: 32px; }
   .vf-home-links button { font-size: 15px; }
 }
 .vf-catalog-header { justify-content: space-between; }

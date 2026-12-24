@@ -1,16 +1,21 @@
 import type { AskUser, TutorHistory } from './api'
 import type { Models, Destination } from './providers'
 import { digest } from './study'
+import { searchApi, searchPayload } from './webSearch'
+import { omitPromptCacheKey } from '../../verafolio/chat.json'
+import { ModelRequestError } from './modelHttp'
 import { AskBatch, askUser } from './askUser'
 
-export type Confirmation = Output & { token: string; confirm: true; signal: AbortSignal; backups: number[] }
+export type Confirmation = Output & { token: string; confirm: true; signal: AbortSignal; backups: number[]; images?: string[] }
 export type Output = {
   progress: (text: string) => void; answer: (text: string) => void
   onAsk?: (card: AskUser, draft: boolean) => void
+  onModel?: (model: string) => void
 }
 
 type Message = { role: string; content: string; reasoning_content?: string }
 type Target = Destination & { send: (body: object) => Promise<Response> }
+const omitCacheKey = new RegExp('^' + omitPromptCacheKey + '$')
 const failures = new Map<string, { count: number; until: number }>()
 
 export function runtimeText(zh: string, en: string) {
@@ -24,8 +29,12 @@ export function estimate(value: unknown) {
 function streamText(response: string, partial: boolean) {
   if (!response.includes('<')) return response
   // A reasoning tag can span multiple stream frames.
-  if (partial && response.lastIndexOf('<') > response.lastIndexOf('>'))
-    response = response.slice(0,response.lastIndexOf('<'))
+  if (partial) {
+    const last = response.lastIndexOf('<')
+    const tail = response.slice(last).replace(/\s/g, '').toLowerCase()
+    if ('<thinking>'.startsWith(tail) || '</thinking>'.startsWith(tail) || /^<\/?think(?:ing)?\b[^>]*$/.test(tail))
+      response = response.slice(0, last)
+  }
   return response.replace(/<\s*think(?:ing)?\b[^>]*>.*?(?:<\/\s*think(?:ing)?\s*>|$)/gis, '')
 }
 
@@ -80,20 +89,29 @@ function metrics(usage: any, first: number, duration: number) {
 }
 
 export async function generate(targets: Target[], messages: Message[], recovery: Models['recovery'],
-  confirmation: Partial<Output> & { signal: AbortSignal }, check: () => Promise<void>) {
-  const { progress, answer, signal, onAsk } = confirmation
+  confirmation: Partial<Output> & { signal: AbortSignal; webSearch?: boolean; images?: string[] }, check: () => Promise<void>) {
+  const { progress, answer, signal, onAsk, images } = confirmation
+  const outbound = messages.map((message, index) => {
+    if (!images?.length || index !== messages.length - 1) return message
+    return { role: message.role, content: [
+      { type: 'text', text: message.content },
+      ...images.map(url => ({ type: 'image_url', image_url: { url } })),
+    ] }
+  })
   const tools = onAsk ? [askUser] : undefined
   const prompt_cache_key = await digest([messages[0], tools])
   for (const { provider, model, send } of targets) {
     const id = JSON.stringify([provider, model])
     const prior = failures.get(id)
     if (prior && prior.until > Date.now()) continue
+    confirmation.onModel?.(model)
     const cache_control = { type: 'ephemeral' }
     const cache = model.startsWith('anthropic/') ? {
       messages: [{ role: 'system', content: [{ type: 'text', text: messages[0].content, cache_control }] },
-        ...messages.slice(1)],
+        ...outbound.slice(1)],
       tools: tools?.map(tool => ({ ...tool, cache_control })),
-    } : { messages: messages.slice(), tools, prompt_cache_key }
+    } : { messages: outbound.slice(), tools, ...(!omitCacheKey.test(new URL(provider).hostname) && { prompt_cache_key }) }
+    const search = searchPayload(provider, model, cache.tools ?? [], !!confirmation.webSearch)
     let started = false, corrected = false, recovered = false, max_tokens = 4096, result = '', length = 0
     for (let attempt = 0; attempt < 3; attempt++) {
       await check()
@@ -110,7 +128,10 @@ export async function generate(targets: Target[], messages: Message[], recovery:
         visible = next
       }
       try {
-        const response = await send({ model, ...cache, stream: true, max_tokens,
+        const limit = searchApi(provider, model) === 'ark' ||
+          provider === 'https://api.openai.com/v1' && /^(?:gpt-5|o[1-9])/.test(model)
+          ? { max_completion_tokens: max_tokens } : { max_tokens }
+        const response = await send({ model, ...cache, ...search, stream: true, ...limit,
           stream_options: { include_usage: true } })
         for await (const frame of frames(response)) {
           signal.throwIfAborted()
@@ -149,6 +170,8 @@ export async function generate(targets: Target[], messages: Message[], recovery:
       } catch (error) {
         signal.throwIfAborted()
         if (started || !(error instanceof TypeError || error instanceof SyntaxError)) throw error
+        // A rejected image or incompatible option does not make the provider unavailable.
+        if (error instanceof ModelRequestError && [400, 413, 415, 422].includes(error.status)) break
         const count = prior?.count ?? 0
         failures.set(id, { count: count + 1, until: Date.now() + [60, 300, 900][Math.min(2, count)] * 1000 })
         break

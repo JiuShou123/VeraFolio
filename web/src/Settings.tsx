@@ -12,6 +12,8 @@ import { Connection } from './Connection'
 import { lessonText } from './lessonText'
 import { LanguageControls, useLanguage } from './language'
 import { MiddlewareSettings } from './Middleware'
+import { providerPresets, setupGuide } from './providerPresets'
+import { version } from '../package.json'
 import './settings.css'
 
 function Appearance() {
@@ -82,7 +84,7 @@ function Settings({study, catalog, close, name, setName, initial}: {
     {
       title: t('模型与服务', 'Models and services'),
       items: [
-        { id: 'models', terms: '中间件 middleware 备用模型 重试 推理耗尽额度时 本机用量 backup model recovery reasoning device usage tokens 服务地址 API 密钥 主模型 任务模型 嵌入模型 向量数据库 向量提供方 检索索引 provider URL API key main model task model embedding model search index vector database qdrant',
+        { id: 'models', terms: '中间件 middleware 备用模型 重试 推理耗尽额度时 本机用量 backup model recovery reasoning device usage tokens 服务地址 服务厂商 联网搜索 百炼 API 密钥 主模型 任务模型 嵌入模型 向量数据库 向量提供方 检索索引 provider URL API key main model task model embedding model search index vector database qdrant web search ' + providerPresets.flatMap(p => [p.zh, p.en, p.url, p.model]).join(' '),
           label: t('模型与检索', 'Models and retrieval'), icon: KeyRound, title: t('模型设置', 'Model settings') },
         { id: 'readiness', terms: '能力就绪矩阵 阅读与解析 AI 辅导 图像提取 沙箱核验 编译 复习播客 同步状态 readiness capability sandbox vision OCR docker podcast FFmpeg',
           label: t('就绪度', 'Readiness'), icon: ListChecks, title: t('服务状态', 'Service status') },
@@ -93,11 +95,11 @@ function Settings({study, catalog, close, name, setName, initial}: {
       items: [
         { id: 'memory', terms: '学科包 督学简报 学习档案 记忆图谱 domain pack study briefs learner profile memory graph learnerprofile.md skill.md',
           label: t('记忆与技能', 'Memory and skills'), icon: Brain, title: t('学习记忆与技能', 'Learning memory and skills') },
-        { id: 'sync', terms: '导出所选空间 导入归档 离线归档 连接设置 服务器地址 同步中心地址 备份 访问令牌 同步令牌 存储地址 存储类型 用户名 应用密码 offline archive import archive export selected spaces connection settings server url sync hub url sync token access token webdav / s3 storage url username password fastapi',
+        { id: 'sync', terms: '导出所选空间 导入归档 离线归档 连接设置 服务器地址 同步中心地址 备份 访问令牌 同步令牌 存储地址 存储类型 用户名 应用密码 坚果云 Jianguoyun Nextcloud R2 Cloudflare WebDAV / S3 offline archive import archive export selected spaces connection settings server url sync hub url sync token access token storage url username password fastapi',
           label: t('同步', 'Sync'), icon: RefreshCw, title: t('同步与连接', 'Sync and connections') },
         { id: 'data', terms: '危险操作 清空学习记录 清除此空间记忆 清除全部记忆 删除当前空间 delete space clear history clear space memory clear all memory danger',
           label: t('数据管理', 'Manage data'), icon: Database, title: t('数据管理', 'Data management') },
-        { id: 'about', terms: 'VeraFolio 知隅',
+        { id: 'about', terms: 'VeraFolio 知隅 版本号 version GitHub ' + version,
           label: t('关于', 'About'), icon: Info, title: t('关于知隅', 'About VeraFolio') },
       ],
     },
@@ -123,15 +125,15 @@ function Settings({study, catalog, close, name, setName, initial}: {
     return () => container.removeEventListener('toggle', reveal, true)
   }, [])
   const active = groups.flatMap(group => group.items).find(item => item.id === current)!
-  function select(id: string) {
+  function select(id: string, field = term) {
     flushSync(() => {
       setSearch('')
       setCurrent(id)
     })
     const body = heading.current!.parentElement!
     body.scrollTop = 0
-    const match = term && Array.from(body.querySelectorAll<HTMLElement>('label, summary, button')).find(field =>
-      !field.closest('[hidden]') && field.textContent.toLowerCase().includes(term))
+    const match = field && Array.from(body.querySelectorAll<HTMLElement>('label, summary, button')).find(item =>
+      !item.closest('[hidden]') && item.textContent.toLowerCase().includes(field.toLowerCase()))
     if (match) {
       const section = match.closest('details')
       if (section) section.open = true
@@ -195,11 +197,15 @@ function Settings({study, catalog, close, name, setName, initial}: {
       </div>
       {current === 'appearance' && <Appearance />}
       <div hidden={!['general', 'models', 'readiness'].includes(current)}>
-        <MiddlewareSettings space={space?.id} page={current} openReadiness={() => select('readiness')} />
+        <MiddlewareSettings space={space?.id} page={current} openSettings={select} />
       </div>
       <div ref={sync} className="om-sync" hidden={current !== 'sync'}>
         <HubSync catalog={catalog} />
         <Connection open={!!server} sync />
+        <a className="om-setup-guide" target="_blank" rel="noreferrer"
+          href="https://github.com/Koala-No/VeraFolio/blob/main/docs/sync-setup.md">
+          {t('查看同步配置指南', 'Sync setup guide')}
+        </a>
       </div>
       {space && <div hidden={current !== 'memory'}>
         <p>{space.subject} · {lessonText(space.id, ui)(space.chapter)}</p>
@@ -225,6 +231,10 @@ function Settings({study, catalog, close, name, setName, initial}: {
         <img src="/brand/color-full.svg" alt="VeraFolio · 知隅" width="334" height="77" />
         <img src="/brand/dark-full.svg" alt="VeraFolio · 知隅" width="334" height="77" />
         <figcaption>{t('举一隅而以三隅反', 'Adaptive study with your own materials')}</figcaption>
+        <p>{t('版本', 'Version')} {version}</p>
+        <a className="om-setup-guide" href={setupGuide} target="_blank" rel="noreferrer">
+          {t('在 GitHub 查看设置指南', 'Setup guide on GitHub')}
+        </a>
       </figure>}
     </div>
   </section>

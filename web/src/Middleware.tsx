@@ -1,15 +1,20 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type UseMutationResult } from '@tanstack/react-query'
 import type { Retrieval } from './retrieval'
 import { RetrievalSettings } from './RetrievalSettings'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState, type Ref } from 'react'
 import { flushSync } from 'react-dom'
-import { ArrowUp, ArrowDown, ChartNoAxesColumn, ChevronRight, Plus, Trash2 } from 'lucide-react'
+import { ArrowUp, ArrowDown, ChartNoAxesColumn, ChevronRight, ExternalLink, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { request } from './api'
 import { useLanguage } from './language'
-import { audioRequirement, localSettings, saveProvider, removeProvider, type Middleware, type Models } from './providers'
+import { audioRequirement, discoverModels, localSettings, saveProvider, removeProvider, type Middleware, type Models } from './providers'
+import { presetFor, providerPresets, setupGuide } from './providerPresets'
 import { server } from './storage'
+import { webSearchAvailable } from './webSearch'
 
-function ReadinessMatrix({ readiness, audio_languages }: Pick<Middleware, 'readiness' | 'audio_languages'>) {
+type OpenSettings = (page: 'readiness' | 'models' | 'sync', field?: string) => void
+
+function ReadinessMatrix({ readiness, audio_languages, editable, remote, hasIndex, openSettings }:
+  Pick<Middleware, 'readiness' | 'audio_languages' | 'editable'> & { remote: boolean; hasIndex: boolean; openSettings: OpenSettings }) {
   const { t, output } = useLanguage()
   const audio = audioRequirement(t, output, audio_languages)
   const labels = {
@@ -17,24 +22,41 @@ function ReadinessMatrix({ readiness, audio_languages }: Pick<Middleware, 'readi
     local_fallback: ['warn', t('本地替代', 'Local fallback')],
     blocked: ['err', t('未就绪', 'Blocked')],
   }
+  const guide = (anchor: string, label: string) =>
+    <a className="om-setup-guide" href={setupGuide + '#' + anchor} target="_blank" rel="noreferrer">{label}<ExternalLink aria-hidden /></a>
+  const configureModel = editable
+    ? <button onClick={() => openSettings('models', remote ? t('主模型', 'Main model') : t('服务厂商', 'Provider preset'))}>
+      {t('设置模型', 'Set up models')}<ChevronRight aria-hidden /></button>
+    : remote ? guide('hub', t('配置服务器模型', 'Set up hub models')) : guide('device', t('恢复本机存储', 'Restore local storage'))
+  const connect = !server && <button onClick={() => openSettings('sync', t('服务器地址', 'Server URL'))}>
+    {t('连接服务器', 'Connect a hub')}<ChevronRight aria-hidden /></button>
+  const sandbox = <>{connect}{guide('sandbox', t('安装核验镜像', 'Install the verifier'))}</>
   const rows = {
-    reading: [t('阅读与解析', 'Reading and parsing'), t('在「资料」中导入。', 'Import from Sources.')],
-    vector: [t('向量检索', 'Vector search'), t('使用本地检索，或配置嵌入服务。', 'Search locally or configure embeddings.')],
-    tutor: [t('AI 辅导', 'AI tutoring'), server ? t('在服务器配置模型服务。', 'Configure the provider on the hub.') :
-      t('在「模型与检索」中检查并保存模型。', 'Check and save a provider in Models and retrieval.')],
-    vision: [t('图像提取', 'Vision extraction'), t('本机可识别中英文。外发需支持图像的主模型。', 'Local OCR supports Chinese and English. External OCR needs a vision model.')],
-    sandbox: [t('沙箱核验', 'Sandbox verification'), t('连接已安装核验镜像的服务器。', 'Connect a hub with the verifier image.')],
-    native: [t('C/C++ 编译', 'C/C++ compilation'), t('需连接装有 Docker 核验镜像的服务器。离线可运行 Python 子集。', 'Requires a hub with the Docker verifier. A Python subset runs offline.')],
-    audio: [t('复习播客', 'Review podcast'), audio],
-    sync: [t('跨设备同步', 'Cross-device sync'), t('在同步中配置通道。', 'Configure an endpoint in Sync.')],
-  }
+    reading: [t('阅读与解析', 'Reading and parsing'), t('在「资料」中导入。', 'Import from Sources.'), guide('device', t('查看指南', 'View guide'))],
+    vector: [t('向量检索', 'Vector search'), t('本地检索已可用，也可以启用嵌入模型。', 'Local search is available. You can also use an embedding model.'),
+      hasIndex || editable ? <button onClick={() => openSettings('models', hasIndex ? t('向量提供方', 'Embedding provider') : t('嵌入模型', 'Embedding model'))}>
+        {t('设置检索', 'Set up search')}<ChevronRight aria-hidden /></button> : configureModel],
+    tutor: [t('AI 辅导', 'AI tutoring'), remote ? t('此空间使用服务器提供的模型。', 'This space uses the model configured on the hub.') :
+      t('在这台设备上连接模型服务。', 'Connect a model provider on this device.'), configureModel],
+    vision: [t('图像提取', 'Vision extraction'), t('本机可识别中英文。识别复杂图像可选用支持图片的主模型。', 'Local OCR reads Chinese and English. Choose a vision model for complex images.'), configureModel],
+    sandbox: [t('沙箱核验', 'Sandbox verification'), t('核验程序需要服务器上的 Docker 镜像。', 'Verification runs in a Docker image on the hub.'), sandbox],
+    native: [t('C/C++ 编译', 'C/C++ compilation'), t('需要服务器上的 Docker 核验镜像。离线可运行 Python 子集。', 'Requires the Docker verifier on the hub. A Python subset runs offline.'), sandbox],
+    audio: [t('复习播客', 'Review podcast'), audio, <>{connect}{guide('audio', t('配置语音', 'Set up audio'))}</>],
+    sync: [t('跨设备同步', 'Cross-device sync'), server
+      ? t('其他设备连接同一服务器即可打开这些空间。独立模式可同步本机资料。', 'Connect other devices to the same hub for these spaces. Standalone mode syncs local materials.')
+      : t('可使用同步中心、WebDAV 或 S3。', 'Use a sync hub, WebDAV or S3.'),
+      <button onClick={() => openSettings('sync')}>{server ? t('查看连接', 'View connection') : t('设置同步', 'Set up sync')}<ChevronRight aria-hidden /></button>],
+  } as const
   return <ul aria-label={t('能力就绪矩阵', 'Capability readiness')} className="om-readiness">
     {(Object.keys(rows) as (keyof typeof rows)[]).map(id => {
       const state = id === 'audio' && audio ? 'local_fallback' : readiness[id]
       const [tone, label] = labels[state]
       return <li key={id}>
         <div className="om-section-header">{rows[id][0]}<span className={'om-badge om-badge-' + tone}>{label}</span></div>
-        {state !== 'ready' && <p>{rows[id][1]}</p>}
+        {state !== 'ready' && <>
+          <p>{rows[id][1]}</p>
+          <div className="om-service-actions">{rows[id][2]}</div>
+        </>}
       </li>
     })}
   </ul>
@@ -73,6 +95,168 @@ function DeviceUsage() {
   </details>
 }
 
+function Preset({ address, backup, choose }: { address: string; backup?: boolean; choose: (url: string, model: string) => void }) {
+  const { t } = useLanguage()
+  const current = presetFor(address)
+  return <div className="om-preset">
+    <label>{backup ? t('备用厂商', 'Backup provider') : t('服务厂商', 'Provider preset')}
+      <select value={current?.url ?? ''} onChange={event => {
+        const url = event.currentTarget.value
+        choose(url, url ? presetFor(url)!.model : '')
+      }}>
+        <option value="">{t('自定义', 'Custom')}</option>
+        {providerPresets.map(p => <option key={p.url} value={p.url}>{t(p.zh, p.en)}</option>)}
+      </select>
+    </label>
+    <a className="om-setup-guide" target="_blank" rel="noreferrer" href={current?.docs ?? setupGuide + '#models'}>
+      {current ? t('厂商文档', 'Provider docs') : t('配置指南', 'Setup guide')}<ExternalLink aria-hidden />
+    </a>
+  </div>
+}
+
+function ModelForm({ settings: { provider, models, providers }, hubPath, active, ref, save }: {
+  settings: Middleware; hubPath?: string; active: boolean; ref: Ref<HTMLFormElement>
+  save: UseMutationResult<void, Error, string[] | null>
+}) {
+  const { t } = useLanguage()
+  const [address, setAddress] = useState(provider ?? '')
+  const [main, setMain] = useState(models?.main ?? '')
+  const [task, setTask] = useState(models?.task ?? '')
+  const [embedding, setEmbedding] = useState(models?.embedding ?? '')
+  const [search, setSearch] = useState(models?.web_search ?? false)
+  const secret = useRef<HTMLInputElement>(null)
+  const [available, setAvailable] = useState(models?.available ?? [])
+  const [lookup, setLookup] = useState<'idle' | 'pending' | 'failure' | 'empty'>('idle')
+  const [refresh, setRefresh] = useState<{ delay: number } | null>(hubPath && !available.length ? { delay: 0 } : null)
+  const preset = presetFor(address)
+  const canSearch = webSearchAvailable(address, main) || webSearchAvailable(address, task)
+  useEffect(() => {
+    if (!active || !refresh) return
+    const controller = new AbortController()
+    const { signal } = controller
+    setLookup('pending')
+    const timer = window.setTimeout(() => {
+      const result = hubPath ? request<string[]>(hubPath + '/models', 'GET', undefined, signal)
+        : discoverModels(address.trim(), secret.current!.value.trim(), signal)
+      result.then(ids => {
+        if (signal.aborted) return
+        setAvailable(ids)
+        setLookup(ids.length ? 'idle' : 'empty')
+        setRefresh(null)
+      }, () => {
+        if (signal.aborted) return
+        setLookup('failure')
+        setRefresh(null)
+      })
+    }, refresh.delay)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [refresh, active, address, hubPath])
+
+  function resetCatalog(automatic: boolean) {
+    setAvailable([])
+    setLookup('idle')
+    setRefresh(automatic ? { delay: 650 } : null)
+  }
+  function changeAddress(url: string) {
+    setAddress(url)
+    setSearch(false)
+    resetCatalog(false)
+  }
+  function choose(url: string, model: string) {
+    changeAddress(url)
+    setMain(model)
+    setTask(model)
+    setEmbedding('')
+    if (url.startsWith('http://localhost:')) resetCatalog(true)
+  }
+  return <form ref={ref} autoComplete="off" onChange={() => save.reset()}
+    onSubmit={event => { event.preventDefault(); if (!refresh) save.mutate(available) }}>
+  <fieldset disabled={save.isPending} aria-label={t('模型服务', 'Model provider')}>
+    {!hubPath && <>
+      <Preset address={address} choose={choose} />
+      <div className="om-preferences">
+        <label>{t('服务地址', 'Provider URL')}
+          <input name="address" type="url" required value={address} placeholder="https://…/v1"
+            onChange={event => changeAddress(event.currentTarget.value)} />
+        </label>
+        <label>{t('API 密钥', 'API key')}
+          <input key={address} ref={secret} name="secret" type="password" autoComplete="new-password"
+            onChange={event => resetCatalog(!!preset && !!event.currentTarget.value.trim())}
+            placeholder={address && provider === address ? t('地址不变时留空复用', 'Leave blank to reuse at same URL') : t('可选', 'Optional')} />
+        </label>
+      </div>
+      <p>{t('密钥保存在此设备，同一地址的模型共用。网页版需服务允许跨域访问。', 'Models at the same URL share a key stored on this device. The web version requires CORS.')}</p>
+    </>}
+    <div className="om-model-discovery">
+      <p aria-live="polite">{lookup === 'pending' ? t('正在获取模型列表…', 'Loading models…')
+        : lookup === 'failure' ? t('无法读取模型列表，可手动填写模型名。', 'Could not load models. Enter model IDs manually.')
+        : lookup === 'empty' ? t('服务未列出模型，可手动填写。', 'No models listed. Enter model IDs manually.')
+        : available.length ? t(`已获取 ${available.length} 个模型，可选择或输入名称。`, `${available.length} models listed. Select or type an ID.`)
+        : preset ? t('填写密钥后自动获取模型列表。', 'Enter a key to load models automatically.')
+        : t('可手动填写模型名，或从服务获取列表。', 'Enter model IDs or load them from the provider.')}</p>
+      <button type="button" disabled={!address.trim()} onClick={() => {
+        if (refresh) { setRefresh(null); setLookup('idle') }
+        else setRefresh({ delay: 0 })
+      }}><RefreshCw aria-hidden />{refresh ? t('停止获取', 'Stop loading') : t('刷新模型列表', 'Refresh models')}</button>
+    </div>
+    {preset?.url === 'https://ark.cn-beijing.volces.com/api/v3' &&
+      <p>{t('火山方舟可填写已开通的模型 ID，或以 ep- 开头的接入点 ID。', 'Use an enabled Ark model ID or an endpoint ID beginning with ep-.')}</p>}
+    <datalist id="om-model-list">{available.map(id => <option key={id} value={id} />)}</datalist>
+    <div className="om-preferences om-model-names">
+      <label>{t('主模型', 'Main model')}<input required pattern="\S+" name="main" list="om-model-list" maxLength={200} value={main}
+        onChange={event => setMain(event.currentTarget.value)} /></label>
+      <label>{t('任务模型', 'Task model')}<input required pattern="\S+" name="task" list="om-model-list" maxLength={200} value={task}
+        onChange={event => setTask(event.currentTarget.value)} /></label>
+      <label>{t('嵌入模型', 'Embedding model')}<input pattern="\S+" name="embedding" maxLength={200} value={embedding}
+        onChange={event => setEmbedding(event.currentTarget.value)} placeholder={t('可选', 'Optional')} /></label>
+    </div>
+    <div className="om-default-search">
+      <label><input type="checkbox" name="web_search" disabled={!canSearch} checked={canSearch && search}
+        aria-describedby="om-search-support" onChange={event => setSearch(event.currentTarget.checked)} />
+        {t('默认允许联网搜索', 'Allow web search by default')}
+      </label>
+      <p id="om-search-support">{canSearch
+        ? t('适用于首页对话和 AI 辅导中的可用模型，每次发送前可调整。', 'Applies to supported models in home chat and AI tutoring. You can change it before sending.')
+        : t('部分通义千问、智谱、豆包、DeepSeek 和 OpenRouter 模型支持联网搜索。', 'Choose a supported Qwen, Zhipu, Doubao, DeepSeek or OpenRouter model to enable web search.')}</p>
+    </div>
+    <Backups models={models} providers={providers} changed={save.reset} />
+    <p>{t('检查只向所填服务发送测试文本，可能产生费用。', 'Checks send only test text to the listed providers and may incur charges.')}</p>
+    <div className="flex gap-2 flex-wrap my-2">
+      <button className="om-settings-submit" disabled={!!refresh}>{save.isPending ? t('正在检查…', 'Checking…') : t('检查并保存', 'Check and save')}</button>
+      {!hubPath && provider && <button type="button" onClick={() => save.mutate(null)}>{t('移除服务', 'Remove provider')}</button>}
+    </div>
+  </fieldset>
+  {save.isError && <p role="alert">{t('未保存。请检查本机存储、HTTPS 地址、密钥和模型名称。', 'Not saved. Check device storage, HTTPS address, key and model names.')}</p>}
+  {save.isSuccess && <p role="status">{save.variables === null ? t('已移除服务。', 'Provider removed.') : t('连接成功，已保存。', 'Connected and saved.')}</p>}
+  </form>
+}
+
+function BackupFields({ provider, model, providers }: { provider: string; model: string; providers?: string[] }) {
+  const { t } = useLanguage()
+  const [url, setURL] = useState(provider)
+  const [name, setName] = useState(model)
+  return <>
+    {!providers && <Preset backup address={url} choose={(address, id) => { setURL(address); setName(id) }} />}
+    <div className="om-preferences">
+      <label>{t('备用地址', 'Backup URL')}
+        {providers ? <select autoFocus={!provider} required name="backupURL" defaultValue={provider}>
+          <option value="">{t('选择服务', 'Select provider')}</option>
+          {providers.map(endpoint => <option key={endpoint}>{endpoint}</option>)}
+        </select> : <input type="url" name="backupURL" autoFocus={!provider} required value={url}
+          onChange={event => setURL(event.currentTarget.value)} />}
+      </label>
+      <label>{t('模型名称', 'Model name')}<input name="backupModel" pattern="\S+" required maxLength={200}
+        value={name} onChange={event => setName(event.currentTarget.value)} /></label>
+      {!providers && <label>{t('备用密钥', 'Backup key')}
+        <input key={url} name="backupKey" type="password" autoComplete="new-password" placeholder={t('可选', 'Optional')} />
+      </label>}
+    </div>
+  </>
+}
+
 function Backups({ models, providers, changed }: Pick<Middleware, 'models' | 'providers'> & { changed: () => void }) {
   const { t } = useLanguage()
   const [rows, setRows] = useState(() => (models?.backups ?? []).map(b => ({ ...b, id: crypto.randomUUID() })))
@@ -104,7 +288,7 @@ function Backups({ models, providers, changed }: Pick<Middleware, 'models' | 'pr
         changed()
       }}><Plus aria-hidden/>{t('添加备用模型', 'Add backup model')}</button>
     </div>
-    <p>{t('仅在主模型输出前按顺序尝试本次授权的备用模型。', 'Try approved backups in order only before the first response token.')}</p>
+    <p>{t('发送前可在预览里勾选备用模型。主模型尚未输出就失败时，按列表顺序重试。', 'Choose backups in the request preview. If the main model fails before answering, selected backups are tried in list order.')}</p>
     {rows.map(({ id, model, provider }, i) => <fieldset key={id}>
       <div className="om-section-header">
         <strong>{t('备用模型 ', 'Backup ')}{i + 1}</strong>
@@ -118,32 +302,19 @@ function Backups({ models, providers, changed }: Pick<Middleware, 'models' | 'pr
             </button>)}
         </div>
       </div>
-      <div className="om-preferences">
-        <label>{t('备用地址', 'Backup URL')}
-          {providers ? <select autoFocus={!provider} required name="backupURL" defaultValue={provider}>
-            <option value="">{t('选择服务', 'Select provider')}</option>
-            {providers.map(url => <option key={url}>{url}</option>)}
-          </select> : <input type="url" name="backupURL" autoFocus={!provider} required defaultValue={provider}
-            onChange={event => { event.currentTarget.closest('fieldset')!.querySelector<HTMLInputElement>('input[type=password]')!.value = '' }} />}
-        </label>
-        <label>{t('模型名称', 'Model name')}<input name="backupModel" pattern="\S+" required maxLength={200} defaultValue={model} /></label>
-        {!providers && <label>{t('备用密钥', 'Backup key')}
-          <input name="backupKey" type="password" autoComplete="new-password" placeholder={t('可选', 'Optional')} />
-        </label>}
-      </div>
+      <BackupFields provider={provider} model={model} providers={providers} />
     </fieldset>)}
   </section>
 }
 
-export function MiddlewareSettings({ space, page, openReadiness }: {
-  space?: string; page: string; openReadiness: () => void
+export function MiddlewareSettings({ space, page, openSettings }: {
+  space?: string; page: string; openSettings: OpenSettings
 }) {
   const { t } = useLanguage()
-  const remote = server && space
+  const remote = !!(server && space)
   const path = '/' + space + '/middleware'
   const cache = useQueryClient()
   const form = useRef<HTMLFormElement>(null)
-  const secret = useRef<HTMLInputElement>(null)
   const query = useQuery<Middleware>({
     queryKey: ['middleware', space],
     queryFn: () => remote ? request<Middleware>(path) : localSettings(),
@@ -154,13 +325,15 @@ export function MiddlewareSettings({ space, page, openReadiness }: {
   const save = useMutation({
     networkMode: 'always',
     gcTime: 0,
-    mutationFn: async (remove: boolean) => {
-      if (remove) return removeProvider()
+    mutationFn: async (available: string[] | null) => {
+      if (available === null) return removeProvider()
       const data = new FormData(form.current!)
       const field = (id: string) => String(data.get(id)).trim()
       const urls = data.getAll('backupURL')
       const models = {
         main: field('main'), task: field('task'), embedding: field('embedding') || null,
+        ...(!remote && available.length && { available }),
+        web_search: data.has('web_search'),
         recovery: field('recovery') as Models['recovery'],
         backups: data.getAll('backupModel').map((model, i) => ({ provider: String(urls[i]), model: String(model) })),
       } satisfies Models
@@ -169,7 +342,7 @@ export function MiddlewareSettings({ space, page, openReadiness }: {
     },
     onSuccess: async () => {
       form.current?.querySelectorAll<HTMLInputElement>('input[type=password]').forEach(input => { input.value = '' })
-      await query.refetch()
+      await cache.invalidateQueries({ queryKey: ['middleware'] })
       await cache.invalidateQueries({ queryKey: ['retrieval'] })
       await cache.invalidateQueries({ queryKey: ['space'] })
     },
@@ -183,7 +356,7 @@ export function MiddlewareSettings({ space, page, openReadiness }: {
   const blocked = Object.values(readiness).filter(item => item === 'blocked').length
   return (
     <>
-      {page === 'general' && <button className="om-readiness-link" onClick={openReadiness}>
+      {page === 'general' && <button className="om-readiness-link" onClick={() => openSettings('readiness')}>
         {t('服务状态', 'Service status')}
         <span className={'om-badge om-badge-' + (blocked ? 'warn' : 'ok')}>
           {blocked ? t(`${blocked} 项未就绪`, `${blocked} blocked`) : t('可用', 'Available')}
@@ -191,45 +364,24 @@ export function MiddlewareSettings({ space, page, openReadiness }: {
         <ChevronRight aria-hidden/>
       </button>}
       <div className="om-models" hidden={page !== 'models'}>
-        {remote && <p>{t('服务器管理密钥', 'Hub-managed credentials')} · {provider || t('尚未配置', 'Not configured')}</p>}
+        {remote && <div className="om-section-header">
+          <p>{t('服务器管理密钥', 'Hub-managed credentials')} · {provider || t('尚未配置', 'Not configured')}</p>
+          <a className="om-setup-guide" href={setupGuide + '#hub'} target="_blank" rel="noreferrer">
+            {t('服务器指南', 'Hub guide')}<ExternalLink aria-hidden />
+          </a>
+        </div>}
+        {!remote && !editable && <a className="om-setup-guide" href={setupGuide + '#device'} target="_blank" rel="noreferrer">
+          {t('恢复本机存储后即可保存模型', 'Restore local storage to save models')}<ExternalLink aria-hidden />
+        </a>}
         {!editable && models && <p>{models.main} / {models.task}</p>}
-        {editable && (
-          <form key={JSON.stringify([space, provider, models])} ref={form} autoComplete="off" onChange={() => save.reset()}
-            onSubmit={event => { event.preventDefault(); save.mutate(false) }}>
-            <fieldset disabled={save.isPending} aria-label={t('模型服务', 'Model provider')}>
-              {!remote && <>
-                <div className="om-preferences">
-                  <label>{t('服务地址', 'Provider URL')}
-                    <input name="address" type="url" required onChange={() => { secret.current!.value = '' }} defaultValue={provider ?? ''} />
-                  </label>
-                  <label>{t('API 密钥', 'API key')}
-                    <input ref={secret} name="secret" type="password" autoComplete="new-password"
-                      placeholder={provider ? t('地址不变时留空复用', 'Leave blank to reuse at same URL') : t('可选', 'Optional')} />
-                  </label>
-                </div>
-                <p>{t('密钥仅保存在此设备，同一服务的模型共用。请使用支持跨域访问的可信服务。', 'The key stays on this device and is shared by models at this URL. Use a trusted provider with CORS enabled.')}</p>
-              </>}
-              <div className="om-preferences om-model-names">
-                <label>{t('主模型', 'Main model')}<input required pattern="\S+" name="main" maxLength={200} defaultValue={models?.main} /></label>
-                <label>{t('任务模型', 'Task model')}<input required pattern="\S+" name="task" maxLength={200} defaultValue={models?.task} /></label>
-                <label>{t('嵌入模型', 'Embedding model')}<input pattern="\S+" name="embedding" maxLength={200} defaultValue={models?.embedding ?? ''} placeholder={t('可选', 'Optional')} /></label>
-              </div>
-              <Backups models={models} providers={query.data.providers} changed={save.reset} />
-              <p>{t('检查只向所填服务发送测试文本，可能产生费用。', 'Checks send only test text to the listed providers and may incur charges.')}</p>
-              <div className="flex gap-2 flex-wrap my-2">
-                <button className="om-settings-submit">{save.isPending ? t('正在检查…', 'Checking…') : t('检查并保存', 'Check and save')}</button>
-                {!remote && provider && <button type="button" onClick={() => save.mutate(true)}>{t('移除服务', 'Remove provider')}</button>}
-              </div>
-            </fieldset>
-            {save.isError && <p role="alert">{t('未保存。请检查本机存储、HTTPS 地址、密钥和模型名称。', 'Not saved. Check device storage, HTTPS address, key and model names.')}</p>}
-            {save.isSuccess && <p role="status">{save.variables ? t('已移除服务。', 'Provider removed.') : t('连接成功，已保存。', 'Connected and saved.')}</p>}
-          </form>
-        )}
+        {editable && <ModelForm key={JSON.stringify([space, provider, models])} ref={form} settings={query.data}
+          hubPath={remote ? path : undefined} active={page === 'models'} save={save} />}
         {index.isError && <p role="alert">{t('无法读取索引。', 'Cannot read the index.')}</p>}
         {space && index.data && <RetrievalSettings key={space} space={space} data={index.data} />}
         {!server && <DeviceUsage />}
       </div>
-      {page === 'readiness' && <ReadinessMatrix readiness={readiness} audio_languages={query.data.audio_languages} />}
+      {page === 'readiness' && <ReadinessMatrix readiness={readiness} audio_languages={query.data.audio_languages}
+        editable={editable} remote={remote} hasIndex={!!index.data?.external} openSettings={openSettings} />}
     </>
   )
 }

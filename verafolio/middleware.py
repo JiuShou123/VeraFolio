@@ -1,13 +1,15 @@
 import asyncio
+import re
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import HTTPException, Response
 from httpx import HTTPError
-from pydantic import BaseModel, Field, FiniteFloat, TypeAdapter
+from pydantic import BaseModel, Field, FiniteFloat, StrictBool, TypeAdapter
 from sqlalchemy import Column, ForeignKey, Table, Text, Uuid, select
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
+from .model_catalog import CHAT, fetch_models
 from .podcast import available
 from .quiz import metadata
 from .sandbox import TraceFrame, VerificationSandbox
@@ -22,6 +24,30 @@ assignments = Table(
 )
 
 ModelName = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^\S+$")]
+
+
+def search_api(provider: str, model: str) -> str | None:
+    for rule in CHAT["search"]:
+        if re.fullmatch(rule["endpoint"], provider.rstrip("/")) and re.fullmatch(rule["model"], model, re.I):
+            return rule["api"]
+    return None
+
+
+def search_options(api: str | None, model: str, enabled: bool, tools: list) -> dict:
+    if api == "dashscope":
+        return {"enable_search": enabled}
+    if api == "zhipu":
+        return {"tools": [*tools, {"type": "web_search", "web_search": {"enable": enabled}}]}
+    if enabled and api == "deepseek":
+        return {"tools": [*tools, {"type": "deepseek_web_search"}]}
+    if enabled and api == "ark":
+        return {"web_search_options": {}}
+    if api == "openrouter":
+        options = {"model": re.sub(r":online\b", "", model)}
+        if enabled:
+            options["plugins"] = [{"id": "web"}]
+        return options
+    return {}
 
 
 class Retrieval(BaseModel, extra="forbid"):
@@ -48,6 +74,7 @@ class Models(BaseModel, extra="forbid", str_strip_whitespace=True):
     main: ModelName
     task: ModelName
     embedding: ModelName | None = None
+    web_search: StrictBool = False
     recovery: Literal["prompt", "stop", "increase_output_budget"] = "prompt"
     backups: list[Destination] = Field(default_factory=list, max_length=4)
 
@@ -70,7 +97,8 @@ async def probe(client, models):
                 "chat/completions",
                 follow_redirects=False,
                 timeout=10,
-                json={"model": model, "messages": [{"role": "user", "content": "Reply OK"}]},
+                json={"model": model, "messages": [{"role": "user", "content": "Reply OK"}],
+                      **search_options(search_api(str(client.base_url), model), model, False, [])},
             )
             response.raise_for_status()
             content = response.json()["choices"][0]["message"]["content"]
@@ -120,12 +148,30 @@ def register_middleware(app, vault, spaces, llm, verify_variant, sandbox: Verifi
             except ValueError:
                 raise HTTPException(422, "请检查代码、输入和资源限制。") from None
 
+    @app.get(path + "/models")
+    async def catalog(space_id: UUID, response: Response) -> list[str]:
+        if not llm or llm.client is None:
+            raise HTTPException(409, "请先在服务器配置模型服务。")
+        async with vault.engine.connect() as db:
+            await require_space(db, space_id)
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            llm.available = await fetch_models(llm.client)
+        except (HTTPError, ValueError, TimeoutError):
+            raise HTTPException(502, "无法读取模型列表，可手动填写模型名。") from None
+        return llm.available
+
     @app.get(path)
-    async def settings(space_id: UUID, response: Response):
+    async def settings(space_id: UUID, response: Response, models_only: bool = False):
         response.headers["Cache-Control"] = "no-store"
         async with vault.engine.connect() as db:
             await require_space(db, space_id)
             models = await managed_models(db, space_id, llm) if llm else None
+            names = models.model_dump(exclude_defaults=True) if models else None
+            if llm and llm.client and llm.available:
+                names["available"] = llm.available
+            if models_only:
+                return {"provider": llm.provider if llm else None, "models": names}
             index = await vault.manifest(space_id, connection=db)
             remote = (
                 index["active"]["provider"] == "openai" or index["active"]["backend"] == "qdrant"
@@ -144,7 +190,7 @@ def register_middleware(app, vault, spaces, llm, verify_variant, sandbox: Verifi
                     native = "blocked"
         return {
             "provider": llm.provider if llm else None,
-            "models": models.model_dump(exclude_defaults=True) if models else None,
+            "models": names,
             "providers": list(llm.clients) if llm and llm.client else [],
             "editable": llm is not None and llm.client is not None,
             "audio_languages": sorted(audio) if audio else [],
@@ -168,6 +214,8 @@ def register_middleware(app, vault, spaces, llm, verify_variant, sandbox: Verifi
             raise HTTPException(409, "请先在服务器配置模型服务。")
         async with vault.engine.connect() as db:
             await require_space(db, space_id)
+        if models.web_search and not any(search_api(llm.provider, name) for name in (models.main, models.task)):
+            raise HTTPException(422, "当前模型不支持联网搜索。")
         # Never forward the hub credential to a client-supplied endpoint.
         if len(set(models.backups)) != len(models.backups):
             raise HTTPException(422, "备用模型不能重复。")

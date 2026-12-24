@@ -1,3 +1,4 @@
+import { AnswerMarkdown } from './AnswerMarkdown'
 import { ArrowLeft, List, MessagesSquare, PencilLine } from 'lucide-react'
 import { Activity, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -9,7 +10,7 @@ import { Podcast } from './PodcastPanel'
 import { locator, Reading } from './Reading'
 import { ReaderDisplayControls } from './ReaderDisplay'
 import { Tutor, WidgetText } from './Tutor'
-import { SelectionConsent } from './Selection'
+import { SelectionConsent, selectionRequest } from './Selection'
 import type { Anchor, Heading, Revision, SelectionPreview, StudySummary, SummaryEdit, Thread } from './study'
 
 export function Summary({ space, active, close }: { space: Workbench; active: boolean; close: () => void }) {
@@ -148,10 +149,10 @@ function NoteCompanion({ path, anchor, note, saving, accept }: {
   const before = note ?? anchor.quote
   const change = useMutation({
     networkMode: 'always', gcTime: 0,
-    mutationFn: ({ query, consent }: { query: string; rewrite: boolean; consent?: SelectionPreview }) =>
-      request<Thread | { preview: SelectionPreview }>(path+'/selection','POST',{
-        anchor, query, note: proposal || note, output_language: output, preview: !consent, consent,
-      }),
+    mutationFn: ({ query, consent, direct }: { query: string; rewrite: boolean; consent?: SelectionPreview; direct?: boolean }) =>
+      selectionRequest(path + '/selection', {
+        anchor, query, note: proposal || note, output_language: output, preview: !direct && !consent, consent,
+      }, direct),
     onMutate: () => setPreview(undefined),
     onSuccess: (result, { rewrite }) => {
       if ('preview' in result) return setPreview({ consent: result.preview, rewrite })
@@ -185,7 +186,7 @@ function NoteCompanion({ path, anchor, note, saving, accept }: {
         </section>)}
       {open && <>
         {discussion.map(turn=><div key={turn.id}>
-          <blockquote>{turn.query}</blockquote><p>{turn.answer}</p>
+          <blockquote>{turn.query}</blockquote><AnswerMarkdown text={turn.answer}/>
         </div>)}
         <label>{t('段落追问','Follow-up on this paragraph')}
           <textarea value={question} maxLength={500} onChange={e=>{setPreview(undefined);setQuestion(e.target.value)}}/>
@@ -199,10 +200,12 @@ function NoteCompanion({ path, anchor, note, saving, accept }: {
             <button disabled={!question.trim()} onClick={()=>change.mutate({query:question.trim(),rewrite:false})}>
               {t('预览选段外发','Preview sharing')}
             </button>
+            <button className="primary" disabled={!question.trim()}
+              onClick={()=>change.mutate({query:question.trim(),rewrite:false,direct:true})}>{t('发送给 AI','Send to AI')}</button>
           </div>}
       </>}
       {change.isPending && <p role="status">{t('正在处理本段…','Working on this paragraph…')}</p>}
-      {change.error && <p role="alert">{t('请核对原文和模型服务，重新预览。','Check the source and model, then preview again.')}</p>}
+      {change.error && <p role="alert">{t('请核对原文和模型服务后重试。','Check the source and model, then retry.')}</p>}
     </fieldset>}
   </div>
 }

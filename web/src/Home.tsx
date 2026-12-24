@@ -28,16 +28,22 @@ export function Home({ catalog, open, form, desktop }: {
   const [page, setPage] = useState<'home' | 'learn' | 'sources'>('home')
   const [sidebar, setSidebar] = useState(desktop)
   const [filter, setFilter] = useState<string>()
+  const searchButton = useRef<HTMLButtonElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const create = () => dialog.current!.showModal()
   const session = chat.sessions.find(item => item.id === chat.active)
   const [reverse, setReverse] = useState(false)
   const search = page === 'home' ? t('搜索对话', 'Search conversations') : t('搜索空间', 'Search spaces')
-  const entries: { id: string; title: string; updated?: number }[] = page === 'home' ? chat.sessions :
+  const entries: { id: string; title: string; updated?: number; messages?: { content: string }[] }[] = page === 'home' ? chat.sessions :
     catalog.map(({ id, chapter, subject }) => ({ id, title: subject + ' · ' + chapter }))
-  const matches = entries.filter(item => !filter || item.title.toLowerCase().includes(filter.toLowerCase()))
+  const term = filter?.trim().toLowerCase()
+  const matches = entries.filter(item => !term || item.title.toLowerCase().includes(term)
+    || item.messages?.some(message => message.content.toLowerCase().includes(term)))
   if (reverse) matches.reverse()
-  const find = () => setFilter(filter === undefined ? '' : undefined)
+  function closeSearch() {
+    setFilter(undefined)
+    searchButton.current?.focus()
+  }
   const [hour] = useState(() => new Date().getHours())
   const greeting = hour < 5 || hour >= 22 ? t('夜深了。', 'It’s late today.')
     : hour < 12 ? t('早上好。', 'Good morning.')
@@ -61,7 +67,7 @@ export function Home({ catalog, open, form, desktop }: {
 
   const add = <button onClick={create} aria-haspopup="dialog"><FilePlus2 aria-hidden/>{t('新建空间', 'New space')}</button>
   const toggle = <button aria-label={sidebar ? t('折叠侧栏', 'Collapse sidebar') : t('展开侧栏', 'Expand sidebar')}
-    aria-expanded={sidebar} aria-controls="home-sidebar" onClick={() => setSidebar(!sidebar)}>
+    aria-expanded={sidebar} aria-controls="home-sidebar" onClick={() => { setFilter(undefined); setSidebar(!sidebar) }}>
     {sidebar ? <ChevronsLeft aria-hidden/> : desktop ? <ChevronsRight aria-hidden/> : <Menu aria-hidden/>}
   </button>
 
@@ -71,7 +77,8 @@ export function Home({ catalog, open, form, desktop }: {
       {sidebar && <aside id="home-sidebar" aria-label={t('工作台', 'Workspace')}>
         <div className="vf-home-bar">
           <Brand/>
-          <button aria-label={search} aria-expanded={filter !== undefined} onClick={find}><Search aria-hidden/></button>
+          <button ref={searchButton} aria-label={search} aria-expanded={filter !== undefined}
+            onClick={() => filter === undefined ? setFilter('') : closeSearch()}><Search aria-hidden/></button>
           {toggle}
         </div>
         <nav className="vf-shelves" aria-label={t('导航', 'Navigation')}>
@@ -80,8 +87,18 @@ export function Home({ catalog, open, form, desktop }: {
             <Icon aria-hidden/>{page === id && name}
           </button>)}
         </nav>
-        <div className="vf-home-links">
-          {page === 'home' ? <>
+        {filter !== undefined && <div className="vf-sidebar-search" role="search">
+          <input autoFocus type="search" value={filter} aria-label={search} placeholder={search}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return
+              if (event.key === 'Escape') { event.preventDefault(); closeSearch() }
+              if (event.key === 'Enter' && matches.length === 1)
+                page === 'home' ? select(matches[0].id) : open(matches[0].id)
+            }} onChange={event => setFilter(event.target.value)} />
+          <button aria-label={t('关闭搜索', 'Close search')} onClick={closeSearch}><X aria-hidden/></button>
+        </div>}
+        <div className="vf-home-links" key={filter === undefined ? page : 'search'}>
+          {filter === undefined && (page === 'home' ? <>
           <button aria-current="page" onClick={() => visit('home')}>
             <MessageCircle aria-hidden/>{t('对话', 'Chat')}
           </button>
@@ -94,16 +111,13 @@ export function Home({ catalog, open, form, desktop }: {
             <button aria-current="page" onClick={() => visit(page)}>
               <LayoutGrid aria-hidden/>{page === 'learn' ? t('全部学习', 'All learning') : t('全部资料', 'All sources')}
             </button>
-          </>}
+          </>)}
           <h2>
-            {page === 'home' ? t('历史对话', 'Conversations') : t('我的学习', 'Your learning')} <span>{entries.length}</span>
+            {page === 'home' ? t('历史对话', 'Conversations') : t('我的学习', 'Your learning')} <span>{matches.length}</span>
             <button className="vf-sort" aria-label={t('反向排序', 'Reverse order')} aria-pressed={reverse} onClick={() => setReverse(!reverse)}>
               {reverse ? <ArrowDownUp aria-hidden/> : <ArrowUpDown aria-hidden/>}
             </button>
-            <button className="vf-sort" aria-label={t('筛选列表', 'Filter list')} aria-expanded={filter !== undefined} onClick={find}><Search aria-hidden/></button>
           </h2>
-          {filter !== undefined && <input autoFocus type="search" value={filter} aria-label={search}
-            onKeyDown={event => { if (event.key === 'Escape') setFilter(undefined) }} onChange={event => setFilter(event.target.value)} />}
           {matches.map(item => <button key={item.id} aria-label={item.title} aria-current={page === 'home' && item.id === chat.active ? 'page' : undefined}
             onClick={() => page === 'home' ? select(item.id) : open(item.id)}>
             {page === 'home' ? <Circle aria-hidden style={{ width: 7, height: 7 }}/> : <BookOpen aria-hidden/>}

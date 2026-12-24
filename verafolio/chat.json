@@ -1,0 +1,38 @@
+{
+  "dashscopeCatalog": "https://(?:[a-z0-9-]+\\.(?:cn-beijing|ap-southeast-1|cn-hongkong|ap-northeast-1|eu-central-1)\\.maas|dashscope-us)\\.aliyuncs\\.com/compatible-mode/v1",
+  "omitPromptCacheKey": "(?:api\\.(?:anthropic\\.com|deepseek\\.com|moonshot\\.(?:cn|ai))|generativelanguage\\.googleapis\\.com|ark\\.cn-beijing\\.volces\\.com|open\\.bigmodel\\.cn|.+\\.aliyuncs\\.com)",
+  "search": [
+    {
+      "api": "dashscope",
+      "endpoint": "https://(?:dashscope(?:-intl|-us)?\\.aliyuncs\\.com|[a-z0-9-]+\\.cn-beijing\\.maas\\.aliyuncs\\.com)/compatible-mode/v1",
+      "model": "(?:qwen-(?:plus|max|flash|turbo)|qwen(?:3\\.[5-8]|4)-(?!omni)[\\w.-]+|deepseek-v4(?:\\.1)?)(?:-.*)?"
+    },
+    {
+      "api": "zhipu",
+      "endpoint": "https://open\\.bigmodel\\.cn/api/paas/v4",
+      "model": "glm-(?:4|5)(?:\\.[0-9]+)?(?:-[\\w.-]+)?"
+    },
+    {
+      "api": "deepseek",
+      "endpoint": "https://api\\.deepseek\\.com(?:/v1)?",
+      "model": "deepseek-flash"
+    },
+    {
+      "api": "ark",
+      "endpoint": "https://ark\\.cn-beijing\\.volces\\.com/api/v3",
+      "model": "doubao-seed-2-2-turbo(?:-\\d+)?"
+    },
+    {
+      "api": "openrouter",
+      "endpoint": "https://openrouter\\.ai/api/v1",
+      "model": "\\S+"
+    }
+  ],
+  "modes": {
+    "Explain": ["解释", "从问题里的关键概念讲起，给一个能看出差别的例子。", "Explain the key idea with a concrete example."],
+    "Solve": ["解题", "先列出已知条件，再给出解题思路、关键推导和结果检查。", "Identify the givens, work through the solution and check the result."],
+    "Practice": ["练习", "围绕这个知识点出一道练习，先等我作答，再给提示和反馈。", "Give me one practice question and wait for my answer before offering hints or feedback."],
+    "Plan": ["规划", "根据目标和可用时间安排学习计划，说明每一步如何自查。", "Plan study sessions around the goal and available time, with a self-check for each step."],
+    "Research": ["研究", "比较相关观点，区分事实、推断和仍需查证的问题，标明可核对的依据。", "Compare relevant views, distinguish facts from inferences and open questions, and identify supporting evidence."]
+  }
+}

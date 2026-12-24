@@ -138,6 +138,8 @@ test('a settings read failure never silently sends work to the default server', 
   })
   await page.reload()
   await expect(page.getByRole('alert')).toContainText('无法读取本机连接设置')
+  await expect(page.getByLabel('服务器地址')).toBeHidden()
+  await page.getByText('连接设置', { exact: true }).click()
   await expect(page.getByRole('banner')).toHaveCount(0)
   await page.getByLabel('服务器地址').fill(server)
   await page.getByLabel('VERAFOLIO_ACCESS_TOKEN').fill(process.env.VERAFOLIO_TEST_AUTH_TOKEN!)

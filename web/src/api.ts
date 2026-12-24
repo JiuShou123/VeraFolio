@@ -250,9 +250,9 @@ function spaces(path: string, method: string, body?: object, signal?: AbortSigna
   })
 }
 
-export async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
+export async function request<T>(path: string, method = 'GET', body?: object, signal?: AbortSignal): Promise<T> {
   if (!server) return (await import('./localVault')).localRequest<T>(path, method, body)
-  const response = await spaces(path, method, body)
+  const response = await spaces(path, method, body, signal)
   if (path.endsWith('/deck.apkg') || path.endsWith('/recording') || path.endsWith('/podcast/audio')) return new Uint8Array(await response.arrayBuffer()) as T
   if (response.status === 204) return undefined as T
   return response.json()
@@ -319,16 +319,18 @@ export async function tutorStream(
   answer: (text: string) => void,
   onAsk?: (card: AskUser, draft: boolean) => void,
   backups: number[] = [],
+  onModel?: (model: string) => void,
+  images: string[] = [],
 ): Promise<{ kind: 'answer' | 'variant'; citations: Citation[]; context?: string }> {
   const path = '/' + space + '/tutor/stream'
   if (!server) {
     const { localRequest } = await import('./localVault')
     const { reply, citations } = await localRequest<{ reply: () => Promise<string>; citations: Citation[] }>(
-      path, 'POST', { token, confirm: true, signal, backups, progress, answer, onAsk },
+      path, 'POST', { token, confirm: true, signal, backups, progress, answer, onAsk, onModel, images },
     )
     return { kind: 'answer', citations, context: await reply() }
   }
-  const response = await spaces(path, 'POST', { token, confirm: true, backups }, signal)
+  const response = await spaces(path, 'POST', { token, confirm: true, backups, ...(images.length && { images }) }, signal)
   const english: Record<string, string> = {
     '正在生成，请稍候…': 'Generating…',
     '推理已耗尽输出额度，正在重试…': 'Reasoning used all output tokens. Retrying…',
@@ -340,6 +342,10 @@ export async function tutorStream(
   for await (const { event, data } of events(response)) {
     if (event === 'done' && ['answer', 'variant'].includes(data?.kind) && Array.isArray(data.citations))
       return data
+    if (event === 'model' && typeof data?.model === 'string') {
+      onModel?.(data.model)
+      continue
+    }
     if (event === 'ask_user' || event === 'ask_user_draft') {
       const draft = event === 'ask_user_draft'
       if (!onAsk || typeof data?.call_id !== 'string' || !data.call_id.trim() || data.call_id.length > 200) break

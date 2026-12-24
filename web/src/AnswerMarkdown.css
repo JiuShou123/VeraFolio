@@ -1,0 +1,39 @@
+.vf-answer {
+  container-type: inline-size;
+  min-width: 0;
+  max-width: 100%;
+  font: 17px/1.7 var(--font-reading);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.vf-answer p { white-space: pre-line; }
+.vf-answer a { color: var(--accent); text-decoration: underline; text-underline-offset: .16em; }
+.vf-answer hr { border-color: var(--border-strong); }
+.vf-answer .task-list-item { list-style: none; }
+.vf-answer .katex-display, .vf-answer-table, .vf-answer pre {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.vf-answer .katex-display { padding-block: .35em; margin-block: 0; }
+.vf-answer .katex-display > .katex { width: max-content; min-width: 100%; }
+.vf-answer .katex { font-size: 1.1em; }
+.vf-answer :not(.katex-display) > .katex {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  vertical-align: middle;
+}
+.vf-answer table { font: 15px/1.5 var(--font-body); width: 100%; overflow-wrap: normal; }
+.vf-answer :is(th,td) { padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.vf-answer th { text-align: start; background: var(--selected); }
+.vf-answer-code { background: var(--selected); border-radius: var(--radius-ctrl); }
+.vf-answer-code button {
+  display: flex;
+  margin-inline-start: auto;
+  color: var(--ink-muted);
+  font: 13px var(--font-body);
+}
+.vf-answer-code pre { padding-top: 0; background: transparent; white-space: pre; }
+@media (max-width: 600px) {
+  .vf-answer { font-size: 16px; }
+}

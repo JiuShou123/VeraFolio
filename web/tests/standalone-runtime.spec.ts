@@ -268,7 +268,7 @@ for (const en of [false, true]) test('clarification, queue and turn navigation '
     const preview = tutor.getByRole('region',{name:t('外发预览','Request preview')})
     const send = preview.getByRole('button',{name:t('授权并发送','Allow and send')})
     await ask.fill('Explain stacks')
-    await ask.press('Enter')
+    await button(t('预览外发','Preview request')).click()
     const budget = preview.getByRole('group',{name:t('上下文用量','Context budget')})
     await budget.locator('summary').click()
     await expect(budget.locator('svg')).toHaveCSS('width','16px')
@@ -281,7 +281,8 @@ for (const en of [false, true]) test('clarification, queue and turn navigation '
     const card = tutor.getByRole('group',{name:questions[0].prompt})
     await expect(card.getByLabel('B',{exact:true})).toBeDisabled()
     await expect(tutor.getByText(questions[1].prompt)).toHaveCount(0)
-    const next = tutor.getByLabel(t('下一条追问','Next question'))
+    const next = ask
+    await expect(tutor.getByLabel(t('下一条追问','Next question'))).toHaveCount(0)
     for (const text of ['Drop me', 'Compare queues']) {
       await next.fill(text)
       await next.press('Enter')
@@ -300,7 +301,7 @@ for (const en of [false, true]) test('clarification, queue and turn navigation '
     await button(t('提交选择','Submit answers')).click()
     await expect(tutor.getByRole('radio')).toHaveCount(0)
     await expect(queue).toContainText('Short example')
-    await expect(queue).toContainText(t('等待确认','Ready to review'))
+    await expect(queue).toContainText(t('待发送','Ready to send'))
     expect(sent).toHaveLength(1)
     for (const [i,index] of [1,0].entries()) {
       await queue.getByRole('button',{name:t('预览追问','Review question')}).nth(index).click()

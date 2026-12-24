@@ -30,12 +30,11 @@ function signed(req:IncomingMessage, body:Buffer) {
     ', SignedHeaders='+headers+', Signature='+signature
 }
 
-async function service(kind:'WebDAV'|'S3'='WebDAV') {
+async function service(kind:'WebDAV'|'S3'='WebDAV', root='/vault/') {
   const objects = new Map<string,Buffer>()
   const methods:string[] = []
   const dirs = new Set<string>()
   const storage = { writable:true, readable:true }
-  const root = '/vault/'
   const server = createServer(async (req,res) => {
     const method = req.method!
     const url = new URL(req.url!,'http://localhost')
@@ -95,6 +94,65 @@ async function service(kind:'WebDAV'|'S3'='WebDAV') {
   const endpoint = 'http://127.0.0.1:'+(server.address() as AddressInfo).port+root
   return {objects,methods,storage,endpoint,close(){ server.close();server.closeAllConnections() }}
 }
+
+test('Nextcloud and Cloudflare R2 build dedicated sync targets and isolate credentials', async ({page}) => {
+  const cloud = 'https://cloud.example.invalid/school/remote.php/dav/files/student'
+  const id = '0123456789abcdef0123456789abcdef'
+  const bucket = 'https://'+id+'.r2.cloudflarestorage.com/verafolio-study'
+  const nextcloud = await service('WebDAV', new URL(cloud).pathname+'/VeraFolio/')
+  const r2 = await service('S3','/verafolio-study/')
+  try {
+    await page.route('https://**/*', async route => {
+      const req = route.request()
+      const url = new URL(req.url())
+      const storage = url.origin === new URL(cloud).origin ? nextcloud : url.origin === new URL(bucket).origin ? r2 : null
+      if (!storage) return route.abort()
+      const response = await route.fetch({url:new URL(storage.endpoint).origin + url.pathname + url.search,
+        headers:{...req.headers(),host:url.host}})
+      await route.fulfill({response})
+    })
+    await page.goto('/')
+    const settings = await openSync(page,'WebDAV / S3')
+    const address = settings.getByLabel('存储地址')
+    const save = settings.getByRole('button',{name:'检查读写并保存'})
+    await settings.getByRole('button',{name:'Nextcloud'}).click()
+    const dav = settings.getByLabel('Nextcloud WebDAV 地址')
+    await dav.fill(cloud+'/?token=private')
+    await expect(settings.getByRole('alert')).toContainText('HTTPS')
+    await expect(address).toHaveValue('')
+    await dav.fill(cloud+'/')
+    await expect(address).toHaveValue(cloud+'/VeraFolio')
+    await settings.getByLabel('WebDAV 用户名').fill(account)
+    await settings.getByLabel('应用密码').fill(secret)
+    await save.click()
+    await expect(settings).toContainText(cloud+'/VeraFolio')
+    expect(nextcloud.methods[0]).toBe('MKCOL ')
+    expect(nextcloud.objects.size).toBe(0)
+    await expect(dav).toHaveValue(cloud)
+    await settings.getByLabel('WebDAV 用户名').fill(account)
+    await settings.getByLabel('应用密码').fill(secret)
+    await settings.getByLabel('存储类型').selectOption('S3')
+    await expect(settings.getByLabel('Access Key ID')).toHaveValue('')
+    await expect(settings.getByLabel('Secret Access Key')).toHaveValue('')
+    await settings.getByRole('button',{name:'Cloudflare R2'}).click()
+    await settings.getByLabel('Cloudflare Account ID').fill(id)
+    await settings.getByLabel('存储桶名称').fill('first-bucket')
+    await settings.getByLabel('Access Key ID').fill('discard')
+    await settings.getByLabel('Secret Access Key').fill('discard')
+    await settings.getByLabel('存储桶名称').fill('verafolio-study')
+    await expect(settings.getByLabel('Access Key ID')).toHaveValue('')
+    await expect(settings.getByLabel('Secret Access Key')).toHaveValue('')
+    await expect(address).toHaveValue(bucket)
+    await expect(settings.getByLabel('区域')).not.toBeEditable()
+    await settings.getByLabel('Access Key ID').fill(account)
+    await settings.getByLabel('Secret Access Key').fill(secret)
+    await save.click()
+    await expect(settings).toContainText(bucket)
+    await expect(settings.getByLabel('存储桶名称')).toHaveValue('verafolio-study')
+    await expect(settings.getByLabel('Secret Access Key')).toHaveValue('')
+    expect(r2.objects.size).toBe(0)
+  } finally {nextcloud.close(); r2.close()}
+})
 
 test('WebDAV probe verifies a read after write and never sends study data before consent', async ({page}) => {
   const {objects,methods,storage,endpoint,close} = await service()

@@ -287,6 +287,8 @@ test('denied storage explains the failure, preserves edits and allows an explici
   })
   await page.goto('/')
   await expect(page.getByRole('alert')).toContainText('无法读取本机连接设置')
+  await expect(page.getByLabel('服务器地址')).toBeHidden()
+  await page.getByText('连接设置', { exact: true }).click()
   await page.getByRole('button', { name: '使用本站地址' }).click()
   await page.getByRole('button', { name: '检查并连接' }).click()
   await chooseStudyMode(page, '直接测')
