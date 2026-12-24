@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="416" viewBox="0 0 1200 416" role="img" aria-labelledby="title description">
+  <title id="title">11408 考研 Markdown 题库 v2，四科共 5,206 张题卡</title>
+  <desc id="description">从左到右分别为可练习和暂停练习的题卡。408 为 187 和 659，数学一为 389 和 504，英语一为 1,486 和 566，政治为 847 和 568。全部题卡未核验。</desc>
+  <defs>
+    <pattern id="paused" width="11" height="11" patternUnits="userSpaceOnUse">
+      <rect width="11" height="11" fill="#DCE8FC"/>
+      <path d="M-1 1L1 -1M0 11L11 0M10 12L12 10" stroke="#6086C4" stroke-width="2"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="416" rx="18" fill="#FAF9F5"/>
+  <g font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" fill="#1E293B" font-size="39">
+    <text x="54" y="79" font-weight="700">5,206 张题卡</text>
+    <rect x="562" y="47" width="34" height="34" rx="3" fill="#107665"/>
+    <text x="614" y="78">可练 2,909</text>
+    <rect x="884" y="47" width="34" height="34" rx="3" fill="url(#paused)"/>
+    <text x="936" y="78">暂停 2,297</text>
+    <path d="M54 112H1146" stroke="#D0D7DE" stroke-width="2"/>
+    <g text-anchor="end">
+      <text x="178" y="172">408</text>
+      <text x="178" y="239">数学一</text>
+      <text x="178" y="306">英语一</text>
+      <text x="178" y="373">政治</text>
+      <text x="1145" y="172">846</text>
+      <text x="1145" y="239">893</text>
+      <text x="1145" y="306">2,052</text>
+      <text x="1145" y="373">1,415</text>
+    </g>
+  </g>
+  <!-- Each rectangle's width is the number of cards. -->
+  <g transform="translate(221 139) scale(.38 1)" fill="#107665">
+    <rect width="187" height="36"/>
+    <rect x="187" width="659" height="36" fill="url(#paused)"/>
+    <rect y="67" width="389" height="36"/>
+    <rect x="389" y="67" width="504" height="36" fill="url(#paused)"/>
+    <rect y="134" width="1486" height="36"/>
+    <rect x="1486" y="134" width="566" height="36" fill="url(#paused)"/>
+    <rect y="201" width="847" height="36"/>
+    <rect x="847" y="201" width="568" height="36" fill="url(#paused)"/>
+  </g>
+</svg>
