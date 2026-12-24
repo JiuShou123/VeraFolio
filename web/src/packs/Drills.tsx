@@ -1,4 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { isTauri } from '@tauri-apps/api/core'
 import { ChevronDown, FolderInput, FolderOpen } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { request, type Workbench } from '../api'
@@ -18,6 +19,21 @@ export function Bank({space, view, coverage}: {space:Workbench; view:View; cover
   const opened = useMutation({networkMode:'always', gcTime:0, mutationFn:async (files:Map<string,File>) => ({
     files, ...await importBank(files,(count,total) => update(count + ' / ' + total)),
   })})
+  const [picking, setPicking] = useState(false)
+  const [pickError, setPickError] = useState(false)
+  async function selectFolder() {
+    setPicking(true)
+    setPickError(false)
+    try {
+      const { pickBank } = await import('./linuxBank')
+      const files = await pickBank(t('选择题库文件夹', 'Select question bank folder'))
+      if (files) opened.mutate(files)
+    } catch {
+      setPickError(true)
+    } finally {
+      setPicking(false)
+    }
+  }
   const bank = opened.data
   return <>
     {coverage && (bank ? <details className="vf-bank">
@@ -30,6 +46,10 @@ export function Bank({space, view, coverage}: {space:Workbench; view:View; cover
           ? t('更换本机题库', 'Change local bank') : t('打开本机题库', 'Open local bank')}<ChevronDown aria-hidden /></summary>
         {server ? <p>{t('在本地独立模式打开题库。','Open banks in standalone mode.')}</p> : <>
           <p className="om-muted-note">{t('题库仅在本机读取。选择含 _assets 的根目录可显示插图，重选原目录可恢复已提交的作答和批注。', 'Files stay local. Include _assets for figures. Reopen the same folder to restore submitted answers and notes.')}</p>
+          {isTauri() && /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) ?
+            <button className="vf-pack-file" disabled={picking || opened.isPending} onClick={selectFolder}>
+              <FolderInput aria-hidden />{picking ? t('正在读取…', 'Reading…') : t('选择题库文件夹', 'Select question bank folder')}
+            </button> :
           <label className="vf-pack-file"><FolderInput aria-hidden />Obsidian-v2 / DeepTutor-v2
             <input type="file" className="sr-only" {...{webkitdirectory:''}} disabled={opened.isPending}
               onChange={e => {
@@ -37,7 +57,8 @@ export function Bank({space, view, coverage}: {space:Workbench; view:View; cover
                 if (files.length) opened.mutate(new Map(files.map(f => [f.webkitRelativePath, f])))
                 e.target.value = ''
               }} />
-          </label>
+          </label>}
+          {pickError && <p role="alert">{t('无法读取目录，请检查读取权限或选择更小的题库。', 'Check folder permissions or select a smaller bank.')}</p>}
         </>}
       </details>
       {bank && <button onClick={opened.reset}>{t('关闭题库','Close bank')}</button>}
