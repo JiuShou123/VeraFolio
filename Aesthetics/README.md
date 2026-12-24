@@ -1,10 +1,23 @@
-# 审美笔记
+# 知隅的审美笔记
 
-把这个目录单独复制到另一个项目，图片、录屏和页间链接仍能打开。第一组素材取自 VeraFolio 知隅 v0.3.0。以后加入别的产品时，沿用问题和判断方法，保留各自的视觉语言。
+记录一个界面为什么这样做、什么时候可以借用、换个场景会在哪里失效。复制整个 `Aesthetics/` 目录即可带走这些 Markdown、截图和录屏，页间链接仍能打开。
 
-[个人偏好](Preferences.md)　[设计原则](Principles.md)　[参考界面](References/README.md)　[反例](Anti-patterns/README.md)　[交互录屏](Interactions/README.md)　[组件](Components/README.md)　[决策记录](Decisions.md)
+[个人偏好](Preferences.md) · [设计原则](Principles.md) · [参考界面](References/README.md) · [反例](Anti-patterns/README.md) · [录屏](Interactions/README.md) · [组件](Components/README.md) · [决策记录](Decisions.md)
 
-## 从一个具体问题开始
+## 侧栏挤满了，哪个入口该留下？
+
+知隅早期把汇总、组卷、闪卡和计划都放在侧栏底部。打开复习播客时，顶部的搜索按钮只露出一部分。现在四项操作都在「学习工具」的二级页里。今天有题到期时，学习页仍能直接开始复习。
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 540px)" srcset="References/tools-zh-mobile.png" />
+    <img src="References/tools-en-desktop.png" alt="资料栏只留一个学习工具入口，汇总、组卷、闪卡与复习计划在独立页面按卡片排列" />
+  </picture>
+  <br />
+  <sub><a href="References/tools-en-desktop.png">桌面两列</a> · <a href="References/tools-zh-mobile.png">手机单列</a> · <a href="Anti-patterns/README.md#source-tools">原来的截断</a> · <a href="Components/README.md#due">保留到期入口</a></sub>
+</p>
+
+## 按设计问题查找
 
 | 我正在做什么 | 先看哪里 | 看完试一次 |
 | --- | --- | --- |
@@ -19,10 +32,7 @@
 | 将桌面操作带到手机 | [复习入口](Components/README.md#due) · [手机复习](Interactions/README.md#mobile) | 做完一题，找出下次时间和刚才的记录 |
 | 判断一个细节是否值得改 | [同一侧栏里的两种截断](Anti-patterns/README.md) | 对照中英文，判断丢掉了什么信息 |
 
-<a href="References/tools-en-desktop.png"><img src="References/tools-en-desktop.png" width="74%" alt="桌面左下角只有一个学习工具入口，主区四张卡片按两列排列"></a>
-<a href="References/tools-zh-mobile.png"><img src="References/tools-zh-mobile.png" width="21%" alt="同一组学习工具在手机上改成一列"></a>
-
-桌面图来自 1440 × 900 的浏览器窗口。手机图和录屏来自 360 × 800 的 Chrome 触摸模拟。不同阶段保留了同一界面的变化，具体取舍见[决策记录](Decisions.md)。
+第一组素材来自 VeraFolio · 知隅 v0.3.0。桌面窗口为 1440 × 900，手机截图和录屏使用 360 × 800 的 Chrome 触摸模拟。不同阶段的画面保留了当时的选择，取舍见[决策记录](Decisions.md)。
 
 ## 下次如何补充
 

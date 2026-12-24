@@ -1,6 +1,8 @@
-# VeraFolio · 知隅 v0.3.0 发布计划
+# VeraFolio · 知隅版本沿革
 
-本次只发布 `v0.3.0`，涵盖[第二版](../.scratch/v0.2-full-platform-upgrade/spec.md)的 #01 至 #17、已完成的 #22 迁移，以及[第三版](../.scratch/v0.3-study-workbench/spec.md)的 #18 至 #21。[发布验收](../.scratch/v0.2-full-platform-upgrade/issues/15-three-platform-packaging-and-v0.2-release.md)包括生产构建实测、Windows 和 Android 端到端检查、工程规范审查和需求审查。
+[版本与下载](releases/README.md) · [升级与数据保留](migration.md) · [使用指南](v0.3-study-guide.md)
+
+第二版与第三版合并为 [v0.3.0](releases/v0.3.0.md) 发布。第二版没有单独的安装包。合并版涵盖[第二版](../.scratch/v0.2-full-platform-upgrade/spec.md)的 #01 至 #17、已完成的 #22 迁移，以及[第三版](../.scratch/v0.3-study-workbench/spec.md)的 #18 至 #21。[发布验收](../.scratch/v0.2-full-platform-upgrade/issues/15-three-platform-packaging-and-v0.2-release.md)包括生产构建实测、Windows 和 Android 端到端检查、工程规范审查和需求审查。
 
 英文适配仅限界面。切换界面语言时保留学习资料、题目、讲义和生成结果的原文。README、用户指南和发布说明只提供中文版。
 
@@ -8,9 +10,9 @@
 
 | 版本 | 进度 | 范围 |
 |---|---|---|
-| **`v0.1.0`** | **已发布** | 首次发布 Web、Windows `.exe` 和 Android `.apk`。三栏学习界面适用于不同学科，支持批量答题（`BatchAnswerSheet`）、`LearningLedger` 事件确定性回放、教材约定冲突（`ConventionConflict`）和题目异议（`Dispute`）处理、Docker 核验沙箱（`VerificationSandbox`）及外发授权（`OutboundConsent`）。 |
+| **[v0.1.0](releases/v0.1.0.md)** | **已发布** | 首次发布 Web、Windows `.exe` 和 Android `.apk`。三栏学习界面适用于不同学科，支持批量答题（`BatchAnswerSheet`）、`LearningLedger` 事件确定性回放、教材约定冲突（`ConventionConflict`）和题目异议（`Dispute`）处理、Docker 核验沙箱（`VerificationSandbox`）及外发授权（`OutboundConsent`）。 |
 | **第二版** | **18 项，合入 v0.3.0** | 见下方[第二版范围](#第二版范围)。 |
-| **`v0.3.0`** | **共 22 项** | 在第二版 18 项工作的基础上，增加[阅读与辅导、错题复习与计划、模型可靠性与用量、检索与来源诊断](../.scratch/v0.3-study-workbench/spec.md)。 |
+| **[v0.3.0](releases/v0.3.0.md)** | **已发布，共 22 项** | 在第二版 18 项工作的基础上，增加[阅读与辅导、错题复习与计划、模型可靠性与用量、检索与来源诊断](../.scratch/v0.3-study-workbench/spec.md)。 |
 
 ## 第二版范围
 

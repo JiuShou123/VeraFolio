@@ -6,6 +6,12 @@ Subject-agnostic adaptive learning workbench (Web, Windows, and Android) grounde
 
 先把用户要求的流程做完整，验证关键风险，达到验收标准就交付。后续根据实际使用和反馈改进细节，避免让局部打磨拖延交付。
 
+## README 与版本发布
+
+- 新写或重构 README、GitHub Releases 说明和下载页时，使用 [`beautify-github-readme`](https://github.com/oil-oil/beautify-github-readme)。先读对应版本的代码、界面与实际附件。用中文说明适合谁、能做什么和如何开始，用真实示例或截图展示结果。命令、链接和关键限制保留为可复制的文字。
+- 项目首页保留当前推荐下载和最短上手路径，历史版本与独立资料包收进[发布目录](docs/releases/README.md)。发布说明以该版本为准，核对附件名、校验值、依赖与迁移提示。GitHub Releases 的正文使用绝对链接，与 `docs/releases/` 对应文件保持一致。更新文案时保留原标签、文件、签名和发布日期。
+- 按改动检查链接、锚点、图片替代文字和窄屏排版。修改视觉素材时预览 GitHub 页宽和手机宽度，运行技能中的 `scripts/audit_readme.py`。沿用下方的增量测试约定。
+
 ## Stack & Toolchains
 
 - **Backend (Optional Sync & Heavy-Compute Hub)**: Python `3.12` managed via `uv` (`FastAPI`, `Pydantic v2`, `LangGraph`, `SQLAlchemy 2.0 async`, `psycopg3`, `PyMuPDF`, `python-docx`, `python-pptx`, `openpyxl`, `jieba`).
