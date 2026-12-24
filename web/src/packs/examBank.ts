@@ -72,3 +72,26 @@ export async function importBank(files: Files, report?: (count:number,total:numb
   if (!items.length) throw new Error('No question cards')
   return {items,skipped}
 }
+
+export async function readBankZip(file: File) {
+  if (file.size > 256 * 1024 ** 2) throw new Error('Bank archive too large')
+  const { unzipSync } = await import('fflate')
+  const files: Files = new Map()
+  const names = new Set<string>()
+  let expanded = 0
+  const entries = unzipSync(new Uint8Array(await file.arrayBuffer()), {
+    filter({name, originalSize}) {
+      expanded += originalSize
+      if (names.size >= 50000 || expanded > 256 * 1024 ** 2 || names.has(name) ||
+          /(?:^|\/)\.\.?(?:\/|$)|^\/|[\\:\0]|^__proto__$/.test(name)) throw new Error('Invalid bank archive')
+      names.add(name)
+      return /(?:^|[-/])q\d+\.md$|\.(?:png|jpe?g|gif|webp|bmp)$/i.test(name)
+    }
+  })
+  for (const [path, bytes] of Object.entries(entries)) {
+    const key = path.includes('/') ? path : 'bank/' + path
+    if (files.has(key)) throw new Error('Duplicate bank entry')
+    files.set(key, new File([bytes.slice()], path.split('/').pop()!))
+  }
+  return files
+}

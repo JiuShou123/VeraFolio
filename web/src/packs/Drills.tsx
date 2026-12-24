@@ -8,16 +8,18 @@ import { InkLayer } from '../Ink'
 import { Tutor } from '../Tutor'
 import { digest } from '../study'
 import { server } from '../storage'
-import { importBank, type BankItem } from './examBank'
+import { importBank, readBankZip, type BankItem } from './examBank'
 import type { Drill, View } from './domain'
 
 export function Bank({space, view, coverage}: {space:Workbench; view:View; coverage:ReactNode}) {
   const { t } = useLanguage()
   // shortcut: bank files stay open only for this session, persist handles when all clients support reauthorization.
   const [progress, update] = useState('')
-  const opened = useMutation({networkMode:'always', gcTime:0, mutationFn:async (files:Map<string,File>) => ({
-    files, ...await importBank(files,(count,total) => update(count + ' / ' + total)),
-  })})
+  const opened = useMutation({networkMode:'always', gcTime:0, mutationFn:async (input:Map<string,File> | File) => {
+    update('')
+    const files = input instanceof File ? await readBankZip(input) : input
+    return { files, ...await importBank(files,(count,total) => update(count + ' / ' + total)) }
+  }})
   const bank = opened.data
   return <>
     {coverage && (bank ? <details className="vf-bank">
@@ -29,6 +31,14 @@ export function Bank({space, view, coverage}: {space:Workbench; view:View; cover
         <summary><FolderOpen aria-hidden />{bank
           ? t('更换本机题库', 'Change local bank') : t('打开本机题库', 'Open local bank')}<ChevronDown aria-hidden /></summary>
         {server ? <p>{t('在本地独立模式打开题库。','Open banks in standalone mode.')}</p> : <>
+          <label className="vf-pack-file"><FolderInput aria-hidden />{t('打开题库 ZIP','Open bank ZIP')}
+            <input type="file" accept=".zip" className="sr-only" disabled={opened.isPending}
+              onChange={e => {
+                const file = e.currentTarget.files?.[0]
+                if (file) opened.mutate(file)
+                e.currentTarget.value = ''
+              }} />
+          </label>
           <p className="om-muted-note">{t('题库仅在本机读取。选择含 _assets 的根目录可显示插图，重选原目录可恢复已提交的作答和批注。', 'Files stay local. Include _assets for figures. Reopen the same folder to restore submitted answers and notes.')}</p>
           <label className="vf-pack-file"><FolderInput aria-hidden />Obsidian-v2 / DeepTutor-v2
             <input type="file" className="sr-only" {...{webkitdirectory:''}} disabled={opened.isPending}
@@ -47,7 +57,9 @@ export function Bank({space, view, coverage}: {space:Workbench; view:View; cover
       {bank.skipped.map(path => <p key={path}>{fileLabel(path)}</p>)}
     </details>}
     {opened.isPending ? <p role="status">{t('正在读取题卡…','Reading cards…')} {progress}</p> :
-      opened.error ? <p role="alert">{t('未能读取，请检查题卡和目录格式。','Check the folder and card format.')}</p> :
+      opened.error ? <p role="alert">{opened.variables instanceof File
+        ? t('无法读取题库 ZIP。请检查题卡格式及压缩包，解压前后均不能超过 256 MB。', 'Check bank ZIP and cards. Limit 256 MB before and after extraction.')
+        : t('未能读取，请检查题卡和目录格式。','Check the folder and card format.')}</p> :
       bank && <Practice key={view.subject + opened.submittedAt} space={space} view={view}
         items={bank.items.filter(item => item.subject === view.subject)} files={bank.files} />}
   </>
