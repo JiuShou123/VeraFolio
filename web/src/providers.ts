@@ -243,7 +243,7 @@ export async function removeProvider() {
 }
 
 export type TutorRequest = {
-  task?: 'summary' | 'rubric'; context?: string; query: string; model_role: ModelRole; output_language: Language
+  task?: 'summary' | 'rubric' | 'question'; bankText?: string; context?: string; query: string; model_role: ModelRole; output_language: Language
   mode?: ChatMode; web_search?: boolean; image_hashes?: string[]
 }
 const contexts = new Map<string, { context: string; scope: string; history: TutorHistory[] }>()
@@ -315,7 +315,11 @@ function asksForInventory(query: string) {
 async function evidence({ state, manifest, summary }: TutorContext, request: TutorRequest, provider: Provider) {
   if (state.quiz_pending) throw new Error('请先交卷。')
   const passages: TutorPreview['passages'] = []
-  if (request.task === 'summary') {
+  if (request.task === 'question') {
+    const text = request.bankText
+    if (!text?.trim() || text.length > 32000) throw new Error('题目为空或过长，请检查题卡。')
+    passages.push({document: state.subject, page: 1, page_text: text, passage: text})
+  } else if (request.task === 'summary') {
     for (const { citation } of (await summary()).sections) {
       if (citation) passages.push({ ...citation, passage: citation.page_text })
     }

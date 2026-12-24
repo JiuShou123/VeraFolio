@@ -60,6 +60,8 @@ import { Selectable } from './Selection'
 import { Planner } from './Planner'
 import { Flashcards } from './Flashcards'
 import { Generate } from './Generate'
+import { CardPractice } from './packs/Drills'
+import type { BankItem } from './packs/examBank'
 import { DomainPack, PackPicker } from './packs/DomainPack'
 import { packs } from './packs/domain'
 import { Summary } from './StudySummary'
@@ -359,7 +361,9 @@ function Chapter({
   const toolsTitle = t('学习工具', 'Study tools')
   const [readingChapter, setReadingChapter] = useState(false)
   const hasPack = !!space.domain.pack && allowTasks && !result && !space.practice && !showPracticeQueue
-  const showPack = hasPack && !review && !readingChapter
+  const [looseCards, setLooseCards] = useState<{id:string; items:BankItem[]}>()
+  const showCards = !!looseCards && showReading && !space.quiz_pending
+  const showPack = showCards || (hasPack && !review && !readingChapter)
   const available = {
     'study-tools': allowTasks,
     'study-summary': allowTasks && showReading,
@@ -486,6 +490,7 @@ function Chapter({
     networkMode: 'always',
     onMutate: async (action: Action) => {
       setReview(undefined)
+      if ('position' in action || 'study_mode' in action) setLooseCards(undefined)
       if (hasPack && 'position' in action) setReadingChapter(true)
       if ('selection' in action) {
         await practiceSelection(space.id, action.practice_token, action.selection).catch(() => {
@@ -848,7 +853,9 @@ function Chapter({
           pending={isPending} error={quizError} start={generate_quiz => mutate({ generate_quiz })} />}
         <div className="contents" hidden={taskOpen}>
         {!server && !sourceRefresh && !space.practice && <Brief space={space} />}
-        {hasPack && <div className="contents" hidden={!!review}>
+        {showCards && <CardPractice key={looseCards.id} space={space} items={looseCards.items}
+          close={() => setLooseCards(undefined)} />}
+        {hasPack && <div className="contents" hidden={!!review || showCards}>
           <DomainPack key={space.id + space.domain.pack} space={space}
             reading={readingChapter} onRead={setReadingChapter} />
         </div>}
@@ -1387,7 +1394,11 @@ function Chapter({
           <div className="om-source-scroll">
             {showSources ? (
               <section className="om-pane-section">
-                <Materials workbench={space} open={(doc, page, quiz) => {
+                <Materials workbench={space} openCards={!server && showReading && !space.quiz_pending ? items => {
+                  setLooseCards({id:crypto.randomUUID(), items})
+                  jumpToCenter('om-pane-center')
+                } : undefined} open={(doc, page, quiz) => {
+                  setLooseCards(undefined)
                   const index = cards.findIndex(card => card.citation?.document_id === doc && card.citation.page === page)
                   setMobilePane('center')
                   if (quiz === 'media' || quiz === 'visual' || index < 0 || (quiz && (space.reading_only || server))) {

@@ -53,6 +53,15 @@ export function Bank({space, view, coverage}: {space:Workbench; view:View; cover
   </>
 }
 
+export function CardPractice({space, items, close}: {space:Workbench; items:BankItem[]; close:()=>void}) {
+  const {t} = useLanguage()
+  return <section className="vf-domain" aria-label={t('题卡练习','Question cards')}>
+    <button onClick={close}>{t('关闭题卡','Close cards')}</button>
+    <Practice space={space} items={items} files={new Map()}
+      view={{subject:items[0].subject, title:['题卡','Cards'], mode:'steps', rubric:[]}} />
+  </section>
+}
+
 function Practice({space, view, items, files}: {
   space: Workbench; view: View; items: BankItem[]; files: Map<string,File>
 }) {
@@ -62,7 +71,7 @@ function Practice({space, view, items, files}: {
   const matches = module ? items.filter(q => q.module.startsWith(module.slice(0,2))) : items
   const current = matches[index]
   const path = '/' + space.id + '/drills'
-  const previous = useQuery({queryKey:['drill',space.id,current?.path], enabled:!!current, gcTime:0, networkMode:'always',
+  const previous = useQuery({queryKey:['drill',space.id,current?.path,current?.stem,current?.material], enabled:!!current, gcTime:0, networkMode:'always',
     queryFn:async () => {
       const id = await digest([space.domain.pack,current.subject,current.path.split('/').slice(-2),current.stem,current.material])
       const saved = await request<Drill | null>(path + '/' + id)
@@ -131,6 +140,7 @@ function Exercise({item, id, saved, view, files, budget, path, space}: {
   const [start, begin] = useState<number>()
   const [elapsed, tick] = useState(saved?.seconds ?? 0)
   const [review, show] = useState(!!saved)
+  const [shareAnswer, setShareAnswer] = useState(false)
   const graded = useMutation({networkMode:'always', mutationFn:(drill:Drill) => request(path,'PUT',drill)})
   useEffect(() => {
     if (!start) return
@@ -168,7 +178,7 @@ function Exercise({item, id, saved, view, files, budget, path, space}: {
       <div className="grid content-start gap-2 min-w-0">
         <label className="vf-drill-reply">{t('我的作答','My response')}
           <textarea rows={budget ? 2 : 5}
-            maxLength={16000} readOnly={!!budget && !start} value={answer} onChange={e => {setAnswer(e.target.value); show(false)}} />
+            maxLength={16000} readOnly={!!budget && !start} value={answer} onChange={e => {setAnswer(e.target.value); setShareAnswer(false); show(false)}} />
         </label>
         {!budget && view.rubric.map((criterion,i) => <label className="flex items-center gap-2 min-h-11" key={i}>
           <input type="checkbox" checked={marked.includes(i)} onChange={e => {
@@ -182,6 +192,16 @@ function Exercise({item, id, saved, view, files, budget, path, space}: {
         {review && graded.error && <p role="alert">{t('作答未保存，请保留此页并重试。','Response not saved. Keep this page open and retry.')}
           <button onClick={finish}>{t('重试保存','Retry save')}</button>
         </p>}
+        {!budget && space.tutor_available && item.stem && <details>
+          <summary className="min-h-11 cursor-pointer">{t('针对整题提问','Ask about this question')}</summary>
+          <p>{t('预览后再发送材料、题干和选项。参考答案和解析不随题发送。',
+            'Preview the passage, question and options before sending. The answer key and solution are excluded.')}</p>
+          {review && <label><input type="checkbox" checked={shareAnswer} onChange={e => setShareAnswer(e.target.checked)} />
+            {t('附上我的作答', 'Include my response')}</label>}
+          <Tutor space={space} task="question" bankText={[item.material, item.stem,
+            review && shareAnswer && t('我的作答', 'My response') + ' · ' + answer].filter(Boolean).join('\n\n')}
+            figures={item.assets.map(asset => files.get(asset)!)} />
+        </details>}
         {review && <>
           <section className="vf-drill-review" aria-label={t('自查','Self-review')}>
             {!budget && !!view.rubric.length && <strong>{t('自查','Self-review')} · {marked.length} / {view.rubric.length}</strong>}
