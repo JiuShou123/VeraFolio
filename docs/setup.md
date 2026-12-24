@@ -4,7 +4,7 @@
 
 在「设置 → 就绪度」能看到每项功能缺什么。标着「本地替代」的功能已经可以用，比如没有语音包时仍能导出播客脚本。
 
-[连接模型](#models) · [自托管](#hub) · [代码核验](#sandbox) · [播客语音](#audio) · [跨设备同步](sync-setup.md)
+[连接模型](#models) · [联网搜索](#web-search) · [自托管](#hub) · [代码核验](#sandbox) · [播客语音](#audio) · [跨设备同步](sync-setup.md)
 
 <a id="models"></a>
 ## 用自己的模型提问
@@ -28,11 +28,9 @@
 
 服务商的模型目录可能包含未开通的型号，也可能漏掉专属部署。主模型和任务模型都可以直接输入。火山方舟支持[模型 ID 和推理接入点 ID](https://console.volcengine.com/ark/region%3Acn-beijing/docs/online-inference-standard)，后者以 `ep-` 开头。百炼使用独立业务空间时，请从控制台复制相应地域的 OpenAI 兼容地址。
 
+更换服务地址会清空表单里的密钥并关闭默认联网搜索。
+
 **自定义服务**请填写 OpenAI 兼容接口的根地址，点「刷新模型列表」才会查询。地址中无需附加 `/chat/completions` 或 `/embeddings`。云端服务使用 HTTPS，本机回环地址也可用 HTTP。服务未提供列表时，填好型号就可以检查并保存。
-
-**联网搜索**默认关闭。在模型设置中可以更改默认值，也可以在首页对话或学习空间的 AI 辅导里，只为下一条消息点亮「联网」。切换模型时会重新判断支持情况，换地址会清空输入框里的密钥并关闭联网。
-
-知隅接入了通义千问、智谱 GLM、[豆包 Seed 2.2 Turbo](https://docs.volcengine.com/docs/ark/web-search?lang=zh)、[DeepSeek Flash](https://api-docs.deepseek.com/guides/web_tools/) 和 OpenRouter 的搜索参数。具体型号或账号还需开通相应能力。开关灰色表示当前接口没有接入搜索控制。开关控制知隅是否请求搜索，模型是否实际检索、服务端是否自行联网取决于厂商。
 
 **图片问答**支持 JPEG、PNG 和 WebP。一次最多 4 张，每张不超过 4 MiB，合计不超过 8 MiB。发出后，图片保留在本机首页对话记录里。追问只附带近期文字，需要模型再看原图时重新添加即可。
 
@@ -42,6 +40,26 @@
 装好 [Ollama](https://ollama.com/) 后，用 `ollama list` 查看已有模型，或运行 `ollama run qwen3:8b` 下载并试用[预填型号](https://ollama.com/library/qwen3:8b)。模型加载后回到知隅，选「Ollama · 本机」，按实际名称填写模型，密钥可留空。手机上的 `localhost` 指手机本身。
 
 检查失败时，先确认地址、地区、密钥和型号属于同一个服务。嵌入模型与备用模型也会接受检查，可以先只填两个对话模型。浏览器提示 CORS 错误时，服务需要允许当前网页来源。也可使用通过原生网络连接服务的桌面或 Android 客户端，或在下面的自托管服务器上配置模型。
+
+</details>
+
+<a id="web-search"></a>
+## 什么时候让模型联网
+
+复习时想核对考纲，可以在首页对话或学习空间的 AI 辅导里点亮「联网」，问一句“今年国考申论大纲和去年有什么不同？请附上官方原文链接。”发出这条消息后，开关就会恢复默认设置。
+
+**v0.3.0 安装包还没有这个开关。** 可以下载 [main 分支源码](https://github.com/Koala-No/VeraFolio/archive/refs/heads/main.zip)，解压后[在本机运行 Web 版](../README.md#web)。
+
+联网搜索默认关闭。经常查新资料，可以在「设置 → 模型与检索」勾选「默认允许联网搜索」，点「检查并保存」。发送前再点「联网」，就能单独为这次提问开启或关闭搜索。
+
+知隅支持通义千问、智谱 GLM、[豆包 Seed 2.2 Turbo](https://docs.volcengine.com/docs/ark/web-search?lang=zh)、[DeepSeek Flash](https://api-docs.deepseek.com/guides/web_tools/) 和 OpenRouter 的部分型号。如果「联网」是灰色的，可以先试试[通义千问北京站](#models)的 `qwen-plus`，并确认账号已开通搜索服务。回答旁的「允许联网」表示这次请求允许模型搜索，实际是否检索由模型服务决定。
+
+<details>
+<summary>Using web search with an API key</summary>
+
+The v0.3.0 installers predate web search. Download the [main branch](https://github.com/Koala-No/VeraFolio/archive/refs/heads/main.zip) and [run the web app locally](../README.md#web).
+
+In **Settings → Models and retrieval**, connect a supported model such as `qwen-plus`. In chat or AI tutor, toggle **Web** before sending a question. The next message returns to your saved preference. Search is off by default. To change it, select **Allow web search by default** and click **Check and save**.
 
 </details>
 
