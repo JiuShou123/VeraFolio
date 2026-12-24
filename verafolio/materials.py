@@ -8,6 +8,9 @@ from fastapi.responses import JSONResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, Json, StrictInt
 
+from .knowledge_frontier import register_frontier
+from .media import register_media
+from .sources import register_sources
 from .vision import register_vision
 from .vault import (
     Citation,
@@ -46,6 +49,8 @@ class FollowUp(BaseModel, extra="forbid", str_strip_whitespace=True):
 
 
 class Search(FollowUp):
+    previous: str = Field(default="", max_length=500, pattern=r"^[^\x00]*$")
+    images: bool = False
     embedding_consent: OutboundConsent | None = None
 
 
@@ -191,6 +196,7 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space, llm):
         if state.quiz_pending:
             raise HTTPException(409, "请先交卷，再查看资料")
         response.headers["Cache-Control"] = "no-store"
+        return state
 
     @router.get("/documents/{document_id}/pages/{page}", dependencies=[Depends(allow_reading)])
     async def page_citation(space_id: UUID, document_id: UUID, page: int) -> Citation:
@@ -203,12 +209,19 @@ def register_materials(app: FastAPI, vault: KnowledgeVault, read_space, llm):
     async def figure(space_id: UUID, document_id: UUID, page: int, digest: str) -> str:
         return await vault.figure(space_id, document_id, page, digest)
 
+    @router.get("/documents/{document_id}/pages/{page}/crop/{digest}", dependencies=[Depends(allow_reading)])
+    async def crop(space_id: UUID, document_id: UUID, page: int, digest: str):
+        return await vault.crop(space_id, document_id, page, digest)
+
     @router.post("/search", dependencies=[Depends(allow_reading)])
     async def search(
         space_id: UUID,
         question: Search,
     ) -> list[Citation]:
-        return await vault.search(space_id, question.query, consent=question.embedding_consent)
+        return await vault.search(space_id, question.query, previous=question.previous, consent=question.embedding_consent, images=question.images)
 
+    register_media(router, vault, allow_reading)
+    register_sources(router, vault, allow_reading)
+    register_frontier(router, vault, allow_reading)
     register_vision(router, vault, llm, allow_reading)
     app.include_router(router)

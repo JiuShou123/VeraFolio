@@ -1,3 +1,4 @@
+import { chooseStudyMode, openSettings, openPane } from './nav'
 import { expect, test, type Locator } from '@playwright/test'
 
 async function checkTools(surface: Locator, tools: string[]) {
@@ -24,10 +25,12 @@ test('Passage ink tools share one line before the text in both languages', async
   await page.goto('/')
   const ink = page.getByRole('group', { name: '手写批注' })
   await expect(ink).toContainText('已保存 0 笔')
+  await ink.getByRole('button', { name: '手写批注' }).press('Enter')
   await checkTools(ink, ['滚动', '钢笔', '荧光笔', '橡皮', '手指书写', '撤销'])
-  await page.getByRole('button', { name: '设置', exact: true }).first().click()
+  await openSettings(page)
   await page.getByLabel('界面语言').selectOption('en-US')
   await page.keyboard.press('Escape')
+  await openPane(page, 'Study')
   const passage = page.getByRole('group', { name: 'Passage ink' })
   await checkTools(passage, ['Scroll', 'Pen', 'Highlight', 'Eraser', 'Finger drawing', 'Undo'])
   await passage.getByRole('button', { name: 'Highlight' }).press('Enter')
@@ -37,7 +40,7 @@ test('Passage ink tools share one line before the text in both languages', async
 
 test('Scratchpad shows the active tool and ignores touch until finger drawing is enabled', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '直接测', exact: true }).click()
+  await chooseStudyMode(page, '直接测')
   const toggle = page.getByRole('button', { name: '演算草稿纸', exact: true }).first()
   await toggle.click()
   const pad = page.getByRole('group', { name: '演算草稿纸' })
@@ -73,6 +76,7 @@ test('Repeating Redo never hits Clear after restoring the final stroke', async (
   await page.goto('/')
   const ink = page.getByRole('group', { name: '手写批注' })
   const button = (name: string) => ink.getByRole('button', { name, exact: true })
+  await button('手写批注').click()
   await button('钢笔').click()
   await ink.locator('canvas').click()
   await button('撤销').click()

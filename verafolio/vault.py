@@ -2,12 +2,13 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 import re
 import unicodedata
 from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import cache
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 from uuid import UUID, uuid4
 
 import jieba
@@ -16,14 +17,18 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from .ingestion import extract_figures, parse
+from .ingestion import MARKDOWN_HEADING, Unit, extract_figures, page_image, parse, pdf_crop
 from .vectors import (
     InvalidMaterial,
     PgVectorAdapter,
     QdrantHttpAdapter,
     VectorStorePort,
 )
+from .rerank_worker import Reranker
 from .workflow import checkpointer
+
+if TYPE_CHECKING:
+    from .media import Track
 
 
 def evaluate_retrieval(
@@ -45,6 +50,8 @@ class MissingMaterial(LookupError):
 
 @cache
 def _tokenizer():
+    # The default debug output includes the user's cache directory.
+    jieba.setLogLevel(logging.WARNING)
     tokenizer = jieba.Tokenizer()
     for word in (
         "循环队列",
@@ -165,6 +172,19 @@ class LexicalHashEmbedder:
         return vectors
 
 
+def file_label(name: str) -> str:
+    if name.lower().startswith("file:"):
+        return re.split(r"[\\/]|%2f|%5c", re.split(r"[?#]", name, 1)[0], flags=re.I)[-1].strip()
+    if re.match(r"(?:[a-z]:|~)?[\\/]", name, re.I):
+        return name.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    return name
+
+
+def _source_metadata(row, field):
+    # Older uploads have no provenance flag. Only retained files identify a name as file metadata.
+    return {**row, field: file_label(row[field])} if row.uploaded else row
+
+
 class Citation(BaseModel):
     document_id: UUID
     document: str
@@ -173,6 +193,7 @@ class Citation(BaseModel):
     figure_hashes: list[str]
     page_text: str
     passage: str
+    page_image: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 Rear = Literal["tail", "next_slot"]
@@ -214,6 +235,11 @@ _SEARCH = text("""
             ON d.space_id = c.space_id AND d.id = c.document_id
         WHERE c.space_id = :space AND NOT (c.page_no = ANY(d.excluded_pages))
             AND (CAST(:chapters AS text[]) IS NULL OR d.chapter = ANY(:chapters))
+    ), outline AS MATERIALIZED (
+        SELECT e.document_id, e.page_no, e.start_pos, e.end_pos, 1 AS rank
+        FROM eligible e JOIN source_pages p USING (space_id,document_id,page_no)
+        WHERE e.start_pos = 0 AND p.headings @@ to_tsquery('simple', :terms)
+        ORDER BY ts_rank(p.headings, to_tsquery('simple', :terms)) DESC, document_id, page_no LIMIT 24
     ), lexical AS (
         SELECT document_id, page_no, start_pos, end_pos,
             dense_rank() OVER (ORDER BY ts_rank(words, to_tsquery('simple', :terms)) DESC) AS rank
@@ -225,20 +251,33 @@ _SEARCH = text("""
             AS hits(point_id, score) USING (point_id)
     ), fused AS (
         SELECT document_id, page_no, start_pos, end_pos, sum(1.0 / (60 + rank)) AS score
-        FROM (SELECT * FROM lexical UNION ALL SELECT * FROM dense) candidates
+        FROM (SELECT * FROM outline UNION ALL SELECT * FROM lexical UNION ALL SELECT * FROM dense) candidates
         WHERE rank <= 50
         GROUP BY document_id, page_no, start_pos, end_pos
     ), best AS (
         SELECT DISTINCT ON (document_id, page_no) * FROM fused
         ORDER BY document_id, page_no, score DESC, start_pos
     )
-    SELECT b.document_id, d.name AS document, b.page_no AS page, p.page_text, p.label, p.figure_hashes,
+    SELECT b.score, b.document_id, d.name AS document, b.page_no AS page, p.page_text, p.label, p.figure_hashes,
+        d.pdf_data IS NOT NULL OR d.recording IS NOT NULL AS uploaded,
         substr(p.page_text, b.start_pos + 1, b.end_pos - b.start_pos) AS passage
     FROM best b JOIN source_pages p USING (document_id, page_no)
         JOIN source_documents d ON d.space_id = p.space_id AND d.id = b.document_id
     WHERE p.space_id = :space
-    ORDER BY b.score DESC, b.document_id, b.page_no LIMIT 5
+    ORDER BY b.score DESC, b.document_id, b.page_no LIMIT 16
 """)
+
+
+def _headings(name, pages):
+    markdown = name.lower().endswith(".md")
+    first = True
+    for number, body in enumerate(pages, 1):
+        lines = [line for line in body.splitlines() if line.strip()]
+        for line in lines[:2 if first else 1]:
+            if markdown:
+                line = MARKDOWN_HEADING.sub("", line)
+            yield number, re.sub(r"[\x00-\x1f\x7f]", " ", line).strip()[:80].strip()
+            first = False
 
 
 def _passages(pages):
@@ -257,6 +296,7 @@ def _passages(pages):
 
 
 class SourceDocument(BaseModel):
+    media: dict | None = Field(default=None, exclude_if=lambda value: value is None)
     id: UUID
     name: str
     chapter: str
@@ -277,7 +317,10 @@ class KnowledgeVault:
         embedder: EmbedderPort,
         model_client: AsyncClient | None,
         qdrant: AsyncClient | None,
+        public_transport=None,
     ):
+        self.public_transport = public_transport
+        self.reranker = Reranker()
         self.engine = engine
         self.embedder = embedder
         self.model_client = model_client
@@ -290,7 +333,8 @@ class KnowledgeVault:
         async with self.engine.connect() if connection is None else nullcontext(connection) as db:
             rows = await db.execute(
                 text("""
-                SELECT p.document_id, d.name AS document, p.page_no AS page, p.page_text, p.label, p.figure_hashes
+                SELECT p.document_id, d.name AS document, p.page_no AS page, p.page_text, p.label, p.figure_hashes,
+                    d.pdf_data IS NOT NULL OR d.recording IS NOT NULL AS uploaded
                 FROM source_pages p JOIN source_documents d
                     ON p.space_id = d.space_id AND p.document_id = d.id
                 LEFT JOIN (
@@ -313,7 +357,7 @@ class KnowledgeVault:
                     if key in citations:
                         continue
                     start = 1 + max(body.rfind(c, 0, match.start()) for c in "。.；;！？\r\n")
-                    citations[key] = Citation(**row, passage=body[start : match.end()].strip())
+                    citations[key] = Citation(**_source_metadata(row, "document"), passage=body[start : match.end()].strip())
                     if len(citations) == 2:
                         conflict = ConventionConflict(**citations)
                         conflict.active = await db.scalar(
@@ -359,6 +403,15 @@ class KnowledgeVault:
                 )
 
     async def initialize(self, db: AsyncConnection):
+        await db.execute(text("""
+            CREATE TABLE IF NOT EXISTS linked_sources (
+                space_id uuid REFERENCES spaces ON DELETE CASCADE,
+                id uuid PRIMARY KEY, url text NOT NULL, manifest jsonb NOT NULL DEFAULT '{}',
+                pending_index_rebuild boolean NOT NULL DEFAULT false,
+                due timestamptz NOT NULL DEFAULT now(), failed boolean NOT NULL DEFAULT false,
+                UNIQUE (space_id, url)
+            )
+        """))
         await db.execute(
             text("""
             CREATE TABLE IF NOT EXISTS source_documents (
@@ -393,6 +446,7 @@ class KnowledgeVault:
         await db.execute(
             text("""
             ALTER TABLE source_pages ADD COLUMN IF NOT EXISTS label text,
+                ADD COLUMN IF NOT EXISTS headings tsvector,
                 ADD COLUMN IF NOT EXISTS figure_hashes text[] NOT NULL DEFAULT '{}'
         """)
         )
@@ -400,6 +454,7 @@ class KnowledgeVault:
             text("UPDATE source_pages SET label='Page ' || page_no WHERE label IS NULL")
         )
         await db.execute(text("ALTER TABLE source_pages ALTER COLUMN label SET NOT NULL"))
+        await db.execute(text("ALTER TABLE source_documents ADD COLUMN IF NOT EXISTS pdf_data bytea, ADD COLUMN IF NOT EXISTS media jsonb, ADD COLUMN IF NOT EXISTS recording bytea"))
         await db.execute(
             text("""
             CREATE TABLE IF NOT EXISTS source_figures (
@@ -690,6 +745,24 @@ class KnowledgeVault:
             db, space_id, settings["active"], UUID(settings["version"]), passages, consent
         )
 
+    @staticmethod
+    async def query_rewrite(query, previous):
+        resolved = re.sub(r"\b(it|its|them|they|that|this)\b|它们?|这个|那个|上述", lambda _: previous, query, flags=re.I)
+        if len(resolved) > 500:
+            raise ValueError
+        return resolved
+
+    async def retrieval_report(self, space_id, cases, k=5):
+        golden, results, queries = {}, {}, []
+        for i, (query, previous, relevant) in enumerate(cases):
+            trace = {}
+            hits = await self.search(space_id, query, previous=previous, local_only=True, trace=trace)
+            ids = [f"{hit.document_id}:{hit.page}" for hit in hits]
+            results[str(i)] = ids
+            golden[str(i)] = relevant
+            queries.append(dict(trace, pages=ids))
+        return dict(evaluate_retrieval(golden, results, k), queries=queries)
+
     async def search(
         self,
         space_id: UUID,
@@ -698,8 +771,24 @@ class KnowledgeVault:
         consent: OutboundConsent | None = None,
         chapters: list[str] | None = None,
         local_only: bool = False,
+        images: bool = False,
+        trace: dict | None = None,
+        previous: str = "",
         connection: AsyncConnection | None = None,
     ) -> list[Citation]:
+        reason = "original"
+        if previous:
+            try:
+                async with asyncio.timeout(0.2):
+                    rewritten = await self.query_rewrite(query, previous)
+                if rewritten != query:
+                    reason, query = "resolved", rewritten
+            except TimeoutError:
+                reason = "timeout"
+            except (ValueError, HTTPError, OSError):
+                reason = "invalid"
+        if trace is not None:
+            trace.update(rewrite=reason, rerank="no_candidates", original_pages=[], original_scores=[], scores=[])
         terms = search_terms(query)
         if not terms:
             return []
@@ -734,12 +823,39 @@ class KnowledgeVault:
             rows = await db.execute(
                 _SEARCH, dict(params, points=list(scores), scores=list(scores.values()))
             )
-            return [Citation(**row) for row in rows.mappings()]
+            candidates = rows.mappings().all()
+            if not candidates:
+                return []
+            original = [float(row["score"]) for row in candidates]
+            updated = await self.reranker.score(query, [row["passage"] for row in candidates])
+            ranked = list(zip(updated if updated is not None else original, candidates))
+            ranked.sort(key=lambda pair: -pair[0])
+            hits = [Citation(**_source_metadata(row, "document")) for _, row in ranked[:5]]
+            if trace is not None:
+                trace.update(
+                    original_pages=[f"{row['document_id']}:{row['page']}" for row in candidates[:len(hits)]],
+                    original_scores=original[:len(hits)],
+                    scores=[n for n, _ in ranked[:len(hits)]],
+                    rerank="cross_encoder" if updated is not None else "unavailable",
+                )
+            if images:
+                for hit in hits[:2]:
+                    data = await db.scalar(text("""
+                        SELECT pdf_data FROM source_documents WHERE space_id=:space AND id=:id
+                        AND NOT (:page=ANY(excluded_pages))
+                    """), {"space": space_id, "id": hit.document_id, "page": hit.page})
+                    if data:
+                        hit.page_image = await asyncio.to_thread(page_image, data, hit.page)
+            return hits
 
     async def readings(self, space_id: UUID, chapters: list[str], connection: AsyncConnection):
         pages = await connection.execute(
             text("""
-                SELECT d.chapter, d.topics, p.document_id, d.name AS document, p.page_no AS page,
+                SELECT d.chapter, cardinality(d.excluded_pages)>0 AND d.media IS NULL AS limited,
+                       CASE WHEN p.label = 'Node ' || p.page_no THEN ARRAY[p.page_text]
+                                       ELSE d.topics END AS topics,
+                       p.document_id, d.name AS document, p.page_no AS page,
+                       d.pdf_data IS NOT NULL OR d.recording IS NOT NULL AS uploaded,
                        p.page_text, p.label, p.figure_hashes, left(p.page_text, 400) AS passage
                 FROM source_pages p JOIN source_documents d
                     ON d.space_id = p.space_id AND d.id = p.document_id
@@ -749,7 +865,30 @@ class KnowledgeVault:
             """),
             {"space": space_id, "chapters": chapters},
         )
-        return [(p["chapter"], Citation(**p), p["topics"]) for p in pages.mappings()]
+        rows = pages.mappings().all()
+        limited = {row.document_id for row in rows if row.limited}
+        hidden = {}
+        if limited:
+            # Reconstruct heading ownership for older imports too. A repeated heading remains visible.
+            sources = await connection.execute(text("""
+                SELECT d.id, d.name, d.excluded_pages, array_agg(array_to_string(ARRAY(
+                    SELECT line FROM unnest(string_to_array(p.page_text, chr(10))) WITH ORDINALITY AS lines(line, n)
+                    WHERE btrim(line, chr(9)||chr(13)||' ') <> '' ORDER BY n LIMIT 2
+                ), chr(10)) ORDER BY p.page_no) AS headings
+                FROM source_documents d JOIN source_pages p ON p.space_id=d.space_id AND p.document_id=d.id
+                WHERE d.space_id=:space AND d.id=ANY(:ids)
+                GROUP BY d.space_id, d.id
+            """), {"space": space_id, "ids": list(limited)})
+            for source in sources:
+                excluded = set(source.excluded_pages)
+                headings = list(_headings(source.name, source.headings))
+                visible = {title for n, title in headings if n not in excluded}
+                hidden[source.id] = {title for n, title in headings if n in excluded} - visible
+        return [
+            (row.chapter, Citation(**_source_metadata(row, "document")), [tag for tag in row.topics if tag not in hidden[row.document_id]]
+             if row.limited else row.topics)
+            for row in rows
+        ]
 
     async def import_question(self, db, space_id, question):
         await db.execute(
@@ -826,7 +965,8 @@ class KnowledgeVault:
         async with self.engine.connect() if connection is None else nullcontext(connection) as db:
             rows = await db.execute(
                 text("""
-                SELECT d.*, ARRAY(
+                SELECT d.id,d.name,d.chapter,d.topics,d.page_count,d.excluded_pages,d.media,
+                    d.pdf_data IS NOT NULL OR d.recording IS NOT NULL AS uploaded, ARRAY(
                     SELECT page_no FROM source_pages p
                     WHERE p.space_id = d.space_id AND p.document_id = d.id
                         AND parse_status = 'scan_empty' ORDER BY page_no
@@ -848,10 +988,10 @@ class KnowledgeVault:
             """),
                 {"space": space_id},
             )
-            return [SourceDocument(**row) for row in rows.mappings()]
+            return [SourceDocument(**_source_metadata(row, "name")) for row in rows.mappings()]
 
-    async def delete_document(self, space_id: UUID, document_id: UUID):
-        async with self.engine.begin() as db:
+    async def delete_document(self, space_id: UUID, document_id: UUID, *, connection=None):
+        async with self.engine.begin() if connection is None else nullcontext(connection) as db:
             await self._changing_materials(db, space_id)
             settings = await self._settings(db, space_id)
             if settings["active"]["backend"] == "qdrant":
@@ -980,6 +1120,7 @@ class KnowledgeVault:
             rows = await db.execute(
                 text("""
                     SELECT p.document_id, d.name AS document, p.page_no AS page,
+                        d.pdf_data IS NOT NULL OR d.recording IS NOT NULL AS uploaded,
                         p.label, p.figure_hashes, p.page_text, p.page_text AS passage
                     FROM source_pages p JOIN source_documents d
                         ON d.space_id=p.space_id AND d.id=p.document_id
@@ -991,7 +1132,23 @@ class KnowledgeVault:
             row = rows.mappings().one_or_none()
         if row is None:
             raise MissingMaterial("找不到可用的资料页")
-        return Citation(**row)
+        return Citation(**_source_metadata(row, "document"))
+
+    async def crop(self, space_id: UUID, document_id: UUID, page: int, digest: str):
+        async with self.engine.connect() as db:
+            row = (await db.execute(text("""
+                SELECT d.pdf_data FROM source_documents d JOIN source_pages p
+                  ON d.space_id=p.space_id AND d.id=p.document_id
+                WHERE p.space_id=:space AND p.document_id=:id AND p.page_no=:page
+                  AND :digest = ANY(p.figure_hashes) AND NOT (p.page_no = ANY(d.excluded_pages))
+            """), {"space": space_id, "id": document_id, "page": page, "digest": digest})).one_or_none()
+        if row is None:
+            raise MissingMaterial("找不到可用的插图")
+        if row.pdf_data is not None:
+            crop = await asyncio.to_thread(pdf_crop, row.pdf_data, page, digest)
+            if crop is not None:
+                return crop
+        return {"box": None, "src": await self.figure(space_id, document_id, page, digest)}
 
     async def figure(self, space_id: UUID, document_id: UUID, page: int, digest: str) -> str:
         async with self.engine.connect() as db:
@@ -1022,32 +1179,40 @@ class KnowledgeVault:
         *,
         consent: OutboundConsent | None = None,
         stages: asyncio.Queue | None = None,
+        track: "Track | None" = None,
+        connection: AsyncConnection | None = None,
+        replacing: UUID | None = None,
     ) -> SourceDocument:
         name = name.strip()
+        if isinstance(content, bytes) and (track is None or track.source == "local"):
+            name = file_label(name)
         if not re.fullmatch(r"[^\x00-\x1f\x7f]{1,255}", name):
             raise InvalidMaterial("请填写有效的资料名称")
         if stages is not None:
             stages.put_nowait("parsing")
-        units = await asyncio.to_thread(parse, name, content)
+        if track:
+            units = []
+            for cue in track.cues:
+                hours, seconds = divmod(int(cue.start), 3600)
+                label = f"{hours:02}:{seconds//60:02}:{seconds%60:02}"
+                units.append(Unit(label, cue.text))
+        else:
+            units = await asyncio.to_thread(parse, name, content)
         if stages is not None:
             stages.put_nowait("extracting")
         anchors, figures = await asyncio.to_thread(extract_figures, units)
         if stages is not None:
             stages.put_nowait("chunking")
         pages = [unit.text for unit in units]
-        headings = []
-        for page in pages:
-            if page:
-                first = [line for line in page.splitlines() if line.strip()]
-                headings.extend(first[:1] if headings else first[:2])
-        headings = [re.sub(r"[\x00-\x1f\x7f]", " ", line).strip()[:80].strip() for line in headings]
+        # Captions can later be excluded, so they must not become document metadata.
+        headings = [title for _, title in _headings(name, [name] if track else pages)]
         chapter = headings[0] if headings else (name.removesuffix(".pdf") or name)[:80]
         topics = list(dict.fromkeys(headings if units[0].branch else headings[1:] or headings))
         chunks = await asyncio.to_thread(list, _passages(enumerate(pages, 1)))
         if stages is not None:
             stages.put_nowait("indexing")
         document = SourceDocument(
-            id=uuid4(),
+            id=uuid4(), media=track.metadata() if track else None,
             name=name,
             chapter=chapter,
             topics=topics,
@@ -1059,22 +1224,53 @@ class KnowledgeVault:
             excluded_pages=[],
             scan_pages=[i for i, page in enumerate(pages, 1) if not page],
         )
-        async with self.engine.begin() as db:
+        async with self.engine.begin() if connection is None else nullcontext(connection) as db:
             await self._changing_materials(db, space_id)
+            unchanged = set()
+            if replacing:
+                document.id = replacing
+                params = {"space": space_id, "doc": replacing}
+                previous = await db.execute(text("""
+                    SELECT page_no, page_text, label, figure_hashes FROM source_pages
+                    WHERE space_id=:space AND document_id=:doc
+                """), params)
+                changed = []
+                for number, body, label, hashes in previous:
+                    i = number - 1
+                    if i < len(units) and (body, label, hashes) == (pages[i], units[i].label, anchors[i]):
+                        unchanged.add(number)
+                    else:
+                        changed.append(number)
+                if changed:
+                    await self._forget_generated(db, space_id, replacing, changed)
+                    await db.execute(text("""
+                        DELETE FROM source_pages WHERE space_id=:space AND document_id=:doc
+                            AND page_no=ANY(:changed)
+                    """), dict(params, changed=changed))
+                chunks = [chunk for chunk in chunks if chunk[0] not in unchanged]
             added = await db.execute(
                 text("""
-                INSERT INTO source_documents (space_id, id, name, chapter, topics, page_count)
-                SELECT id, :id, :name, :chapter, :topics, :page_count FROM spaces
-                WHERE id = :space FOR KEY SHARE RETURNING id
+                INSERT INTO source_documents (space_id, id, name, chapter, topics, page_count, pdf_data, media, recording)
+                SELECT id, :id, :name, :chapter, :topics, :page_count, :pdf, CAST(:track AS jsonb), :recording FROM spaces
+                WHERE id = :space FOR KEY SHARE
+                ON CONFLICT (space_id, id) DO UPDATE SET page_count=EXCLUDED.page_count,
+                    excluded_pages=ARRAY(SELECT n FROM unnest(source_documents.excluded_pages) n
+                                         WHERE n<=EXCLUDED.page_count)
+                RETURNING id
             """),
-                {"space": space_id, **document.model_dump()},
+                {"space": space_id, **document.model_dump(),
+                 "track": json.dumps(document.media) if track else None,
+                 "recording": content if track and content else None,
+                 "pdf": content if not track and isinstance(content, bytes) and content.startswith(b"%PDF") else None},
             )
             if added.first() is None:
                 raise MissingMaterial("学习空间不存在")
+            if len(unchanged) == len(pages):
+                return document
             await db.execute(
                 text("""
-                INSERT INTO source_pages (space_id, document_id, page_no, page_text, label, figure_hashes)
-                VALUES (:space, :id, :page, :body, :label, :hashes)
+                INSERT INTO source_pages (space_id, document_id, page_no, page_text, label, figure_hashes, headings)
+                VALUES (:space, :id, :page, :body, :label, :hashes, to_tsvector('simple', :heading))
             """),
                 [
                     {
@@ -1084,8 +1280,9 @@ class KnowledgeVault:
                         "body": page,
                         "label": document.unit_labels[number - 1],
                         "hashes": anchors[number - 1],
+                        "heading": " ".join(search_terms(document.unit_labels[number - 1].partition(" · ")[2])),
                     }
-                    for number, page in enumerate(pages, 1)
+                    for number, page in enumerate(pages, 1) if number not in unchanged
                 ],
             )
             if figures:

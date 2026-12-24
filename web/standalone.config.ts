@@ -13,7 +13,7 @@ export default defineConfig({
     { name: 'mobile', use: { viewport: { width: 360, height: 800 } } },
   ],
   webServer: {
-    command: 'pnpm exec vite --bypass-lock --port ' + port,
+    command: 'pnpm exec vite --config tests/vite.config.ts --bypass-lock --port ' + port,
     url: baseURL,
   },
 })

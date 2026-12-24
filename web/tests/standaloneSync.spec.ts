@@ -1,6 +1,115 @@
 import { lessons } from './formats'
 import { test, expect, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
+import type { SyncEnvelope } from '../src/syncEngine'
+import { openPane } from './nav'
+
+for (const edit of ['same answers','conflicting answers','late draft'])
+test('a shared draft counts once in review, mastery and memory with '+edit, async ({page,browser}) => {
+  const peer = await browser.newPage()
+  await page.goto('/')
+  await peer.goto(page.url())
+  const vault = (tab:Page, path:string, method='GET', body?:object) =>
+    tab.evaluate(async ({path,method,body}) => {
+      const module = '/src/localVault.ts'
+      return (await import(module)).localRequest(path,method,body)
+    }, {path,method,body})
+  const {id} = await vault(page,'','POST',{subject:'Geography',chapter:'Tides'})
+  const root = '/' + id
+  await vault(page,root+'/documents','POST',{name:'Ocean',text:'High tide\n\nLow tide'})
+  const {draft,questions} = await vault(page,root,'PATCH',{study_mode:'direct_test'})
+  await vault(peer,'/sync','PUT',await vault(page,'/sync'))
+  const submission = {...draft, sheet:'√,×?', confirm_submission:true}
+  const result = await vault(page,root+'/submissions','POST',submission)
+  const memory = await vault(page,root+'/memory')
+  if (edit === 'late draft') await vault(peer,root+'/draft','PUT',{...draft,sheet:'?,?'})
+  else await vault(peer,root+'/submissions','POST',{...submission,sheet:edit==='same answers'?submission.sheet:'×,√'})
+  const a = await vault(page,'/sync'), b = await vault(peer,'/sync')
+  for (const [tab,archive] of [[page,b],[peer,a]] as const) {
+    await vault(tab,'/sync','PUT',archive)
+    await vault(tab,'/sync','PUT',archive)
+    const merged = await vault(tab,root)
+    expect(merged.result.attempts).toHaveLength(2)
+    expect(merged.result).toEqual(result)
+    expect(await vault(tab,root+'/memory')).toEqual(memory)
+    const {events} = await vault(tab,'/sync')
+    expect(events.filter((e:SyncEnvelope) => e.entity_kind === 'attempts')).toHaveLength(edit==='late draft'?2:4)
+    expect(await vault(tab,root+'/submissions','POST',submission)).toEqual(result)
+  }
+  await page.reload()
+  await openPane(page,'资料与目录')
+  await page.getByLabel('切换学习空间').selectOption(id)
+  await openPane(page,'学习主区')
+  await expect(page.getByRole('heading',{name:'逐题回顾'})).toBeVisible()
+  for (const q of questions) await expect(page.locator('[id="'+q.id+'"]')).toContainText(q.prompt)
+  await peer.close()
+})
+
+test('review follows question IDs when the archive records answers out of order', async ({page,browser}) => {
+  await page.goto('/')
+  const {id,questions,archive} = await page.evaluate(async path => {
+    const {localRequest:run} = await import(path)
+    const {id} = await run('','POST',{subject:'Ocean',chapter:'Tides'})
+    await run('/'+id+'/documents','POST',{name:'Coast',text:'High tide\n\nLow tide'})
+    const {draft,questions} = await run('/'+id,'PATCH',{study_mode:'direct_test'})
+    await run('/'+id+'/submissions','POST',{...draft,sheet:'√,×?',confirm_submission:true})
+    return {id,questions,archive:await run('/sync','GET')}
+  },'/src/localVault.ts')
+  const [first,second] = archive.events.filter((e:SyncEnvelope)=>e.entity_kind==='attempts')
+  const clock = first.hlc
+  first.hlc = second.hlc
+  second.hlc = clock
+  const peer = await browser.newPage({viewport:page.viewportSize()!})
+  await peer.goto(page.url())
+  await peer.evaluate(async ({path,archive}) =>
+    (await import(path)).localRequest('/sync','PUT',archive),{path:'/src/localVault.ts',archive})
+  await peer.goto('/?space='+id)
+  await openPane(peer,'学习主区')
+  for (const [index,q] of questions.entries()) {
+    const review = peer.locator('[id="'+q.id+'"]')
+    await expect(review).toContainText(q.prompt)
+    await expect(review.getByRole('heading').first()).toContainText('第 '+(index+1)+' 题')
+  }
+  await peer.close()
+})
+
+test('document tombstones beat stale archives without removing another space’s shared file or figure', async ({page,browser}) => {
+  const path = '/src/localVault.ts'
+  const peer = await browser.newPage()
+  await page.goto('/')
+  await peer.goto(page.url())
+  const files = lessons()
+  const {stale,deleted,first,second} = await page.evaluate(async ({path,data}) => {
+    const {localRequest:run} = await import(path)
+    async function importLesson(chapter:string) {
+      const {id} = await run('','POST',{subject:'Sky',chapter})
+      const doc = await run('/'+id+'/documents/stream','POST',{
+        file:new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],'lesson.docx'),stage:async()=>{},
+      })
+      return {root:'/'+id+'/documents/'+doc.id,hash:doc.figure_hashes[0][0],id}
+    }
+    const first = await importLesson('Mars')
+    const second = await importLesson('Venus')
+    const stale = await run('/sync','GET')
+    await run(first.root,'DELETE')
+    return {first,second,stale,deleted:await run('/sync','GET')}
+  },{path,data:files[0].buffer.toString('base64')})
+  const state = await peer.evaluate(async ({path,stale,deleted,second}) => {
+    const {localRequest:run} = await import(path)
+    for (const data of [stale,deleted,stale]) await run('/sync','PUT',data)
+    const remaining = await run('/sync','GET')
+    const figure = await run(second.root+'/pages/1/figures/'+second.hash,'GET')
+    await run(second.root,'DELETE')
+    return {remaining,figure,after:await run('/sync','GET')}
+  },{path,stale,deleted,second})
+  expect(state.figure).toBe('data:image/png;base64,'+files.at(-1)!.buffer.toString('base64'))
+  expect(state.remaining.blobs).toEqual(stale.blobs)
+  for (const archive of [deleted,state.remaining])
+    expect(archive.events.filter((e:SyncEnvelope) =>
+      e.space_id === first.id && e.op === 'put').map((e:SyncEnvelope)=>e.entity_kind)).toEqual(['spaces'])
+  expect(state.after.blobs).toEqual({})
+  await peer.close()
+})
 
 test('LocalVault retains original bytes, exclusions and attempts across restart and purges on deletion', async ({page}) => {
   await page.goto('/')

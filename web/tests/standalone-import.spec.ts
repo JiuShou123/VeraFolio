@@ -1,9 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
-import { openPane, openRightTab } from './nav'
+import { openPane, openRightTab, openSettings, openStudyActions, openStudyTool } from './nav'
 import { lessons } from './formats'
 
 async function enter(page: Page) {
   await page.goto('/')
+  await openStudyActions(page)
   await page.getByRole('button', { name: '新建空间' }).click()
   await page.getByLabel('学科名称').fill('地理')
   await page.getByLabel('当前章节').fill('潮汐')
@@ -11,6 +12,126 @@ async function enter(page: Page) {
   await expect(page.getByRole('heading', { name: '潮汐' })).toBeVisible()
   await openPane(page, '资料与目录')
 }
+
+test('pasting a chapter leaves the first reading step in view and keeps scope drafts on collapse', async ({ page }) => {
+  await enter(page)
+  const sources = page.getByRole('region', { name: '学习资料' })
+  await sources.getByRole('button', { name: '导入资料' }).press('Enter')
+  await sources.getByRole('button', { name: '粘贴文字' }).press('Enter')
+  await sources.getByLabel('资料名称').fill('海岸地貌')
+  await sources.getByLabel('资料正文').fill('海浪与潮汐\n\n沙滩的形成')
+  await sources.getByRole('button', { name: '导入文字' }).press('Enter')
+  await expect(sources.getByText('已导入，请核对学习范围。')).toBeVisible()
+  const details = sources.getByRole('button', { name: '海岸地貌 共 2 页' })
+  await expect(details).toHaveAttribute('aria-expanded', 'false')
+  await expect(sources.getByLabel('章节草稿')).toBeHidden()
+  await expect(sources.getByText(/就绪.*2 个单元/)).toBeHidden()
+  await expect(sources.getByRole('button', { name: '进入精读' })).toBeInViewport({ ratio: 1 })
+  await expect(page.getByRole('navigation', { name: '本章目录' }).getByRole('button').first()).toBeInViewport({ ratio: 1 })
+  await details.press('Enter')
+  await expect(sources.getByText(/就绪.*2 个单元/)).toBeVisible()
+  const draft = sources.getByLabel('章节草稿')
+  await draft.fill('海浪')
+  await details.press('Enter')
+  await expect(draft).toBeHidden()
+  await details.press('Enter')
+  await expect(draft).toHaveValue('海浪')
+})
+
+test('Markdown headings lead the outline and prose keeps its original selection anchors', async ({ page }) => {
+  await enter(page)
+  const source = '# 海岸 🌊\r\n\r\n## 潮汐\r\n\r\n- **Moon** and ocean\r\n- Tide heights\n\nCurrent\n\n## Waves\n\nWind'
+  const materials = page.getByRole('region', { name: '学习资料' })
+  await materials.locator('input[data-import]').setInputFiles({
+    name: 'Coast.md', mimeType: 'text/markdown', buffer: Buffer.from(source),
+  })
+  const outline = page.getByRole('navigation', { name: '本章目录' })
+  await expect(outline.getByRole('button')).toHaveCount(3)
+  await expect(outline.getByRole('button').first()).toContainText('海岸 🌊')
+  await expect(outline.getByRole('button').last()).toContainText('Waves')
+  await materials.getByRole('button', { name: /Coast.md/ }).click()
+  await expect(materials.getByLabel('阅读起点').locator('option').first()).toHaveText('第 1 页')
+  await openPane(page, '学习主区')
+  const study = page.getByRole('article', { name: '学习区' })
+  await expect(study.getByRole('heading', { level: 1 })).toHaveText('海岸 🌊')
+  await expect(study.getByRole('heading', { level: 2, name: '潮汐' })).toBeVisible()
+  await expect(study.getByRole('listitem').first()).toHaveText('Moon and ocean', { useInnerText: true })
+  await expect(study).not.toContainText(/#|\*\*/, { useInnerText: true })
+  await study.getByRole('button', { name: '阅读设置', exact: true }).click()
+  await study.getByLabel('字号').press('End')
+  await expect(study.getByRole('listitem').first()).toHaveCSS('font-size', '24px')
+  await study.getByRole('button', { name: '阅读设置', exact: true }).click()
+  await study.getByRole('listitem').first().evaluate(item => {
+    const text = item.lastChild!
+    document.getSelection()!.setBaseAndExtent(text, 5, text, 10)
+  })
+  await study.getByRole('button', { name: '微追问' }).click()
+  await expect(study.getByRole('region', { name: '划词微追问' }).getByRole('blockquote')).toHaveText('ocean')
+  await study.getByRole('button', { name: '转闪卡' }).click()
+  await expect(study.getByRole('button', { name: '已转闪卡' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(study.getByRole('group', { name: '选区操作' })).toHaveCount(0)
+  await study.getByRole('button', { name: '回到原文' }).click()
+  await expect(study.getByRole('region', { name: '原文出处' })).toContainText('# 海岸 🌊 ## 潮汐 - **Moon** and ocean')
+  await study.getByRole('button', { name: '下一张' }).click()
+  await expect(study).toContainText('Current')
+})
+
+test('Markdown code keeps blank lines and literal headings without loading external content', async ({ page }) => {
+  await enter(page)
+  const requests: string[] = []
+  await page.route('https://private.invalid/**', route => {
+    requests.push(route.request().url())
+    return route.abort()
+  })
+  const code = '# comment\n\nprint(\'**literal**\')\n<img src="https://private.invalid/pixel">'
+  const source = '# Notes\n\n```py\n' + code + '\n```\n\n~~~~\n~~~\n\n# Heading\n~~~~\n\nAfter'
+  const materials = page.getByRole('region', { name: '学习资料' })
+  await materials.locator('input[data-import]').setInputFiles({
+    name: 'Notes.md', mimeType: 'text/markdown', buffer: Buffer.from(source),
+  })
+  await expect(materials.locator('[data-document]')).toContainText('3 个单元')
+  await openPane(page, '学习主区')
+  const study = page.getByRole('article', { name: '学习区' })
+  await expect(study.locator('pre code')).toHaveJSProperty('textContent', code)
+  await study.getByRole('button', { name: '下一张' }).click()
+  await expect(study.locator('pre code')).toHaveJSProperty('textContent', '~~~\n\n# Heading')
+  await study.getByRole('button', { name: '下一张' }).click()
+  await expect(study).toContainText('After')
+  expect(requests).toEqual([])
+})
+
+test('Markdown examples and links stay inert and readable after pasting', async ({ page }) => {
+  await enter(page)
+  const materials = page.getByRole('region', { name: '学习资料' })
+  const example = '```verafolio-html\n<button data-prompt="Ask">Ask</button><button type="reset">Reset</button>\n```'
+  const text = ['# **Coast** `wave`', '', '> Read `**literally**`', '3. [Details](https://private.invalid/notes)',
+    '4. ![Wave](https://private.invalid/image)', '````md', example, '````', '', '## Active', '', example].join('\n')
+  await materials.getByRole('button', { name: '导入资料' }).click()
+  await materials.getByRole('button', { name: '粘贴文字' }).click()
+  await materials.getByLabel('资料名称').fill('Coast.md')
+  await materials.getByLabel('资料正文').fill(text)
+  await materials.getByRole('button', { name: '导入文字' }).click()
+  await expect(materials).toContainText('已导入')
+  const document = await materials.locator('[data-document]').getAttribute('data-document')
+  await openPane(page, '学习主区')
+  const study = page.getByRole('article', { name: '学习区' })
+  await expect(study.getByRole('heading', { level: 1 })).toHaveText('Coast wave')
+  await expect(study.locator('pre code')).toHaveJSProperty('textContent', example)
+  await expect(study.locator('blockquote code')).toHaveText('**literally**')
+  await expect(study.locator('ol')).toHaveAttribute('start', '3')
+  await expect(study.getByRole('listitem')).toHaveText(['Details', 'Wave'], { useInnerText: true })
+  await expect(study.locator('iframe,img,a')).toHaveCount(0)
+  expect(await study.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await study.getByRole('button', { name: '下一张' }).click()
+  await expect(study.getByRole('heading', { level: 1 })).toHaveText('Active')
+  await expect(study.locator('iframe[title="Interactive HTML"]')).toHaveAttribute('sandbox', 'allow-scripts')
+  const url = new URL(page.url())
+  url.searchParams.set('source', document + '/pages/2')
+  await page.goto(url.href)
+  await expect(study.getByRole('button', { name: '返回本章' })).toBeVisible()
+  await expect(study.locator('iframe[title="Interactive HTML"]')).toHaveAttribute('sandbox', 'allow-scripts')
+})
 
 test('a multi-file import reports real stages and isolates retry and removal', async ({ page }) => {
   await enter(page)
@@ -45,6 +166,7 @@ test('a multi-file import reports real stages and isolates retry and removal', a
   await failed.getByRole('button', { name: '移除' }).click()
   await expect(failed).toHaveCount(0)
   await expect(source).toHaveCount(1)
+  await source.getByRole('button', { name: /good.md/ }).click()
   await source.getByRole('button', { name: '直接测验' }).click()
   await expect(page.getByLabel('批量作答')).toBeVisible()
   await expect(page.locator('main')).not.toContainText('bad.docx')
@@ -77,6 +199,14 @@ test('a declined file never grants permission or blocks the next file', async ({
   await materials.getByText('仅授权本次请求').click()
   await expect(materials.locator('[data-document]')).toContainText('Public notes.md')
   await expect(materials.locator('[data-stage=failed]')).toContainText('Private notes.md')
+  await openSettings(page)
+  await page.getByLabel('界面语言').selectOption('en-US')
+  await page.keyboard.press('Escape')
+  const cancelled = page.locator('[data-stage=failed]')
+  await expect(cancelled.getByRole('alert')).toContainText('Sending cancelled.')
+  await expect(cancelled).toContainText('Retry to review what will be sent.')
+  await cancelled.getByRole('button', { name: 'Retry' }).press('Enter')
+  await expect(page.getByRole('region', { name: 'Embedding request preview' }).getByRole('blockquote')).toHaveText('Private notes')
   expect(sent).toHaveLength(1)
 })
 
@@ -91,9 +221,9 @@ test('a persisted textbook figure follows the cited unit and disappears on exclu
   await expect(image).toHaveCount(1)
   await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(128)
   await article.getByRole('button', { name: '回到原文' }).click()
-  await expect(article.getByRole('region', { name: '原文证据' }).getByRole('img')).toBeVisible()
-  await openRightTab(page, '证据与图示')
-  await expect(page.getByRole('tabpanel', { name: '证据与图示' }).getByRole('img')).toBeVisible()
+  await expect(article.getByRole('region', { name: '原文出处' }).getByRole('img')).toBeVisible()
+  await openRightTab(page, 'AI 解析与图解')
+  await expect(page.getByRole('tabpanel', { name: 'AI 解析与图解' }).getByRole('img')).toBeVisible()
   await openPane(page, '资料与目录')
   await materials.getByRole('button', { name: /lesson.docx/ }).click()
   await materials.getByLabel('排除第 1 页').check()
@@ -114,11 +244,12 @@ test('a slide label selects the exact reading and search anchor', async ({ page 
   const article = page.getByRole('article', { name: '学习区' })
   await expect(article).toContainText('Moon and ocean')
   await article.getByRole('button', { name: '回到原文' }).click()
-  await expect(article.getByRole('region', { name: '原文证据' })).toContainText('Slide 2')
+  await expect(article.getByRole('region', { name: '原文出处' })).toContainText('Slide 2')
   await openPane(page, '资料与目录')
+  await materials.getByRole('button', { name: '搜索资料' }).click()
   await materials.getByLabel('追问资料').fill('Diagram')
   await materials.getByText('查原文').click()
-  const hit = materials.getByRole('region', { name: '资料原文证据' }).first()
+  const hit = materials.getByRole('region', { name: '资料原文出处' }).first()
   await expect(hit).toContainText('Slide 1')
   await expect(hit.getByRole('img')).toBeVisible()
   await materials.getByLabel('排除 Slide 1').check()
@@ -154,6 +285,7 @@ test('the quiz shortcut uses that source and keeps sibling indexes intact', asyn
   })))
   const sources = materials.locator('[data-document]')
   await expect(sources).toHaveCount(2)
+  await materials.getByRole('button', { name: /Currents.md/ }).click()
   await sources.filter({ hasText: 'Currents.md' }).getByText('直接测验').click()
   const article = page.getByRole('article')
   await expect(article).toContainText('Currents.md')
@@ -193,4 +325,40 @@ test('shared figures survive a sibling deletion but cannot be read through revok
     return { deleted, retained, excluded, blocked, hashes: catalog[0].figure_hashes }
   }, [doc, deck].map(f => [f.name, f.buffer.toString('base64')]))
   expect(result).toEqual({ deleted: true, retained: true, excluded: true, blocked: true, hashes: [[], []] })
+})
+
+test('custom quiz offers only visible mind map nodes', async ({ page }) => {
+  await enter(page)
+  const materials = page.getByRole('region', { name: '学习资料' })
+  await materials.locator('input[data-import]').setInputFiles({
+    name: 'ocean.mm', mimeType: 'application/xml',
+    buffer: Buffer.from('<map><node TEXT="Ocean"><node TEXT="Tides"/><node TEXT="Waves"/></node></map>'),
+  })
+  await materials.getByRole('button', { name: 'ocean.mm' }).click()
+  await materials.getByLabel('排除 Node 3').check()
+  await materials.getByText('保存范围').click()
+  await expect(materials).toContainText('已排除 Node 3')
+  await openStudyTool(page, '按需组卷')
+  const topics = page.getByRole('group', { name: '考点', exact: true })
+  await expect(topics.getByRole('checkbox', { name: 'Ocean / Tides' })).toBeChecked()
+  await expect(topics.getByRole('checkbox', { name: 'Ocean / Waves' })).toHaveCount(0)
+})
+
+test('reading and quiz shortcuts require the document chapter in scope', async ({ page }) => {
+  await enter(page)
+  const materials = page.getByRole('region', { name: '学习资料' })
+  await materials.locator('input[data-import]').setInputFiles({
+    name: 'Waves.md', mimeType: 'text/markdown', buffer: Buffer.from('Wave speed'),
+  })
+  await materials.getByRole('button', { name: /Waves.md/ }).click()
+  const chapter = materials.getByLabel('章节草稿')
+  await chapter.fill('Waves')
+  await materials.getByText('保存范围').click()
+  await expect(materials).toContainText('请先将该资料所在章节加入学习范围。')
+  await expect(materials.getByText('进入精读')).toHaveCount(0)
+  await expect(materials.getByText('直接测验')).toHaveCount(0)
+  await chapter.fill('潮汐')
+  await materials.getByText('保存范围').click()
+  await expect(materials.getByText('进入精读')).toBeVisible()
+  await expect(materials.getByText('直接测验')).toBeVisible()
 })

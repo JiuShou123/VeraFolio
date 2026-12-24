@@ -8,6 +8,7 @@ type Item = {
   answer: string | null
   verification_status: Attempt['verification_status']
   variant?: boolean
+  hints_used?: number
   solution_viewed?: boolean
 }
 
@@ -45,7 +46,7 @@ export function submit({
       ...answer, batch_token, round_token, question_id: q.id, topic: q.topic,
       correct: answer.choice && q.answer !== null && q.verification_status !== 'unverified' &&
         !suspended.includes(q.topic) ? answer.choice === q.answer : null,
-      verification_status: q.verification_status, variant: !!q.variant, hints_used,
+      verification_status: q.verification_status, variant: !!q.variant, hints_used: q.hints_used ?? hints_used,
       solution_viewed: solution_viewed || !!q.solution_viewed || q.verification_status === 'user_confirmed',
     }
   })

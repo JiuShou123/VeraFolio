@@ -1,12 +1,10 @@
 import { test, expect, type Page } from '@playwright/test'
-import { openPane } from './nav'
+import { openStudyActions, openPane, openSync, openDataManagement } from './nav'
 
 test.use({storageState:{cookies:[], origins:[]}})
 
 async function sync(page: Page) {
-  await page.getByRole('button',{name:'设置', exact:true}).first().click()
-  const drawer = page.getByRole('region',{name:'个人设置'})
-  await drawer.getByText('同步',{exact:true}).click()
+  const drawer = await openSync(page, '同步中心')
   await drawer.getByLabel('同步中心地址').fill(new URL(page.url()).origin, {timeout:3000})
   expect(await drawer.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   await Promise.all([
@@ -37,6 +35,7 @@ test('two standalone devices exchange deltas through the real hub, deduplicate f
       for (const e of r.postDataJSON().events) events.push(e.entity_kind)
     }
   })
+  await openStudyActions(page)
   await page.getByRole('button',{name:'新建空间'}).click()
   await page.getByLabel('学科名称').fill('天文')
   await page.getByLabel('当前章节').fill('公转')
@@ -66,8 +65,8 @@ test('two standalone devices exchange deltas through the real hub, deduplicate f
   await sync(page)
   expect(events).toEqual([])
   expect(transfers).toEqual(['PUT','GET'])
-  await openPane(page,'资料与目录')
-  await page.getByRole('button',{name:'删除空间',exact:true}).click()
+  await openDataManagement(page)
+  await page.getByRole('button',{name:'删除当前空间',exact:true}).click()
   await page.getByRole('button',{name:'永久删除空间'}).click()
   await expect(page.getByRole('banner')).toContainText('408')
   await sync(page)

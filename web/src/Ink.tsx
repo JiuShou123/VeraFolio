@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, Eraser, Hand, Highlighter, NotebookPen, PenTool, Pointer, Redo2, Trash2, Undo2, type LucideIcon } from 'lucide-react'
-import { useContext, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { ChevronDown, Eraser, Hand, Highlighter, NotebookPen, PenLine, PenTool, Pointer, Redo2, Trash2, Undo2, type LucideIcon } from 'lucide-react'
+import { useContext, useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { request, type Citation } from './api'
 import { useLanguage } from './language'
 import { Privacy } from './Privacy'
+import { server } from './storage'
 import type { InkTarget, Point, Stroke } from './syncEngine'
 import './ink.css'
 
@@ -13,9 +14,10 @@ type Tool = Mark['tool'] | 'eraser' | 'pan'
 type Change = {add:Mark[]; remove:Mark[]}
 type Gesture = {pointer:number; mark:Mark; removed:Set<string>}
 type Preview = {provider:string; model:string; images:string[]; text:string; token:string}
+type Aid = { pending:boolean; confirm:(send:()=>void)=>void }
 
-function Diagnosis({canvas, question, disabled}: {
-  canvas:React.RefObject<HTMLCanvasElement | null>; question:string; disabled:boolean
+function Diagnosis({canvas, question, disabled, aid}: {
+  canvas:React.RefObject<HTMLCanvasElement | null>; question:string; disabled:boolean; aid?:Aid
 }) {
   const {space,tutorAvailable} = useContext(Privacy)!
   const {t,output} = useLanguage()
@@ -42,10 +44,11 @@ function Diagnosis({canvas, question, disabled}: {
   })
   const preview = typeof review.data === 'object' ? review.data : null
   return <div className="ink-diagnosis">
-    <button type="button" disabled={!tutorAvailable || disabled || review.isPending || !!preview}
+    {tutorAvailable ? <button type="button" disabled={disabled || review.isPending || !!preview}
       onClick={()=>review.mutate(undefined)}>{t('诊断手写步骤','Check handwritten steps')}</button>
-    {!tutorAvailable && <p className="om-muted-note">{t('诊断需要在设置中配置支持图像的主模型。',
-      'To check your work, set up a main model that accepts images in Settings.')}</p>}
+    : !disabled && <p className="om-muted-note">{server
+      ? t('诊断手写步骤需在服务器配置支持图片的模型。', 'To check your work, set up a model that accepts images on the server.')
+      : t('如需诊断手写步骤，请在「模型与检索」中选择支持图片的主模型。', 'To check your work, choose a main model that accepts images in Models and retrieval.')}</p>}
     {review.isPending && <p role="status">{t('处理中…','Working…')}</p>}
     {review.error && <p role="alert">{t('请核对模型设置并重新预览。','Check model settings and preview again.')}</p>}
     {preview && <section aria-label={t('草稿外发预览','Scratchpad sharing preview')}>
@@ -53,9 +56,15 @@ function Diagnosis({canvas, question, disabled}: {
       <p>{preview.provider} · {preview.model}</p>
       <pre>{preview.text}</pre>
       <img src={preview.images[0]} alt={t('演算草稿快照','Scratchpad snapshot')}/>
+      {aid && <strong>{t('确认发送后，本题转为辅助练习，答对也不计独立通过。',
+        'Sending counts as help on this question. A correct answer will not count as an independent pass.')}</strong>}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="primary" onClick={()=>review.mutate(preview)}>{t('确认发送草稿','Send scratchpad')}</button>
-        <button type="button" onClick={review.reset}>{t('取消','Cancel')}</button>
+        <button type="button" className="primary" disabled={aid?.pending} onClick={()=>{
+          const send = () => review.mutate(preview)
+          if (aid) aid.confirm(send)
+          else send()
+        }}>{t('确认发送草稿','Send scratchpad')}</button>
+        <button type="button" disabled={aid?.pending} onClick={review.reset}>{t('取消','Cancel')}</button>
       </div>
     </section>}
     {typeof review.data === 'string' && <p className="whitespace-pre-wrap" role="status">{review.data}</p>}
@@ -98,13 +107,15 @@ function touches(mark:Mark,[u,v]:Point,{width,height}:DOMRect) {
   })
 }
 
-function Surface({target,children}: {target:Target;children?:ReactNode}) {
+function Surface({target,heading,children,aid}: {target:Target;heading?:ReactNode;children?:ReactNode;aid?:Aid}) {
   const {space} = useContext(Privacy)!
   const {t,output} = useLanguage()
   const scratch = target.question_id !== null
   const path = '/' + space + '/ink/'
   const key = ['ink',space,target]
   const client = useQueryClient()
+  const toolsId = useId()
+  const [expanded,setExpanded] = useState(scratch)
   const [tool,setTool] = useState<Tool>(scratch ? 'pen' : 'pan')
   const [touch,setTouch] = useState(false)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -194,58 +205,71 @@ function Surface({target,children}: {target:Target;children?:ReactNode}) {
   const undo = t('撤销','Undo')
   const showActions = !!(ink.data?.length || past.current.length || future.current.length)
   const label = scratch ? t('演算草稿纸','Scratchpad') : t('手写批注','Passage ink')
+  const redo = t('重做','Redo')
+  const clear = t('清空','Clear')
+  const modeStatus = tool !== 'pan' && <div className="ink-mode">
+    {modes.find(([mode])=>mode===tool)![1]} · {touch ? t('手指书写已开启','Finger drawing on') : t('手指书写已关闭','Finger drawing off')}
+  </div>
+  const saved = <span aria-live="polite" className={expanded && showActions ? 'om-muted-note' : 'sr-only'}>
+      {save.isPending ? t('保存中…','Saving…')
+        : ink.data && !save.error && t(`已保存 ${ink.data.length} 笔`,`Strokes saved · ${ink.data.length}`)}
+    </span>
+  const actions = showActions && <>
+    <button type="button" aria-label={redo} title={redo} disabled={!future.current.length} onClick={()=>{
+      const edit = future.current.pop()!
+      past.current.push(edit)
+      apply(edit)
+    }}><Redo2 aria-hidden/>{scratch && redo}</button>
+    <button type="button" aria-label={clear} title={clear} disabled={!ink.data?.length} onClick={()=>commit({add:[],remove:ink.data!})}>
+      <Trash2 aria-hidden/>{scratch && clear}
+    </button>
+  </>
   return <div role="group" aria-label={label} className="ink">
-    <div className="ink-tools">
-      {modes.map(([mode,name,Icon])=><button type="button" key={mode} disabled={!ink.data}
-        aria-label={name} title={name} aria-pressed={tool===mode} onClick={()=>setTool(mode)}><Icon aria-hidden/></button>)}
-      <button type="button" aria-label={finger} title={finger} aria-pressed={touch} onClick={()=>setTouch(!touch)}>
-        <Pointer aria-hidden/>
-      </button>
-      <button type="button" aria-label={undo} title={undo} disabled={!past.current.length} onClick={()=>{
-        const edit = past.current.pop()!
-        future.current.push(edit)
-        apply({add:edit.remove,remove:edit.add})
-      }}><Undo2 aria-hidden/></button>
-    </div>
-    {tool !== 'pan' && <div className="ink-mode">
-      {modes.find(([mode])=>mode===tool)![1]} · {touch ? t('手指书写已开启','Finger drawing on') : t('手指书写已关闭','Finger drawing off')}
+    {!scratch && <div className="om-reading-title">
+      {heading}
+      <button type="button" aria-label={label} title={label} aria-controls={toolsId} aria-expanded={expanded}
+        onClick={() => {
+          setTool('pan')
+          setExpanded(!expanded)
+        }}><PenLine aria-hidden/></button>
     </div>}
+    <div id={toolsId} className="ink-drawer" inert={!expanded}>
+      <div className="ink-tools">
+        {modes.map(([mode,name,Icon])=><button type="button" key={mode} disabled={!ink.data}
+          aria-label={name} title={name} aria-pressed={tool===mode} onClick={()=>setTool(mode)}><Icon aria-hidden/></button>)}
+        <button type="button" aria-label={finger} title={finger} aria-pressed={touch} onClick={()=>setTouch(!touch)}>
+          <Pointer aria-hidden/>
+        </button>
+        <button type="button" aria-label={undo} title={undo} disabled={!past.current.length} onClick={()=>{
+          const edit = past.current.pop()!
+          future.current.push(edit)
+          apply({add:edit.remove,remove:edit.add})
+        }}><Undo2 aria-hidden/></button>
+        {!scratch && actions}
+      </div>
+    </div>
+    <div className="ink-status">{modeStatus}{!scratch && saved}</div>
     {ink.error && <button type="button" onClick={()=>ink.refetch()}>{t('重新加载笔迹','Reload strokes')}</button>}
     {save.error && <button type="button" onClick={()=>save.mutate()}>{t('笔迹未保存，重试','Retry saving strokes')}</button>}
-    <div className={scratch ? 'ink-sheet' : 'ink-page'}>
+    <div className={scratch ? 'ink-sheet' : 'ink-page'} data-ink={expanded || ink.data?.length !== 0}>
       {children}
       <canvas ref={canvas} aria-label={label} style={{pointerEvents:tool==='pan'?'none':'auto',touchAction:tool==='pan'?'auto':'none'}}
         onPointerDown={start} onPointerMove={point} onPointerCancel={finish} onLostPointerCapture={finish} onPointerUp={finish}/>
     </div>
-    <div className="ink-actions">
-      <span aria-live="polite" className={showActions ? 'om-muted-note' : 'sr-only'}>
-        {save.isPending ? t('保存中…','Saving…')
-          : ink.data && !save.error && t(`已保存 ${ink.data.length} 笔`,`Strokes saved · ${ink.data.length}`)}
-      </span>
-      {showActions && <>
-        <button type="button" disabled={!future.current.length} onClick={()=>{
-          const edit = future.current.pop()!
-          past.current.push(edit)
-          apply(edit)
-        }}><Redo2 aria-hidden/>{t('重做','Redo')}</button>
-        <button type="button" disabled={!ink.data?.length} onClick={()=>commit({add:[],remove:ink.data!})}>
-          <Trash2 aria-hidden/>{t('清空','Clear')}
-        </button>
-      </>}
-    </div>
+    {scratch && <div className="ink-actions">{saved}{actions}</div>}
     {target.question_id !== null && <Diagnosis key={output+ink.dataUpdatedAt} question={target.question_id}
-      canvas={canvas} disabled={!ink.data?.length || save.isPending || save.isError}/>}
+      canvas={canvas} aid={aid} disabled={!ink.data?.length || save.isPending || save.isError}/>}
   </div>
 }
 
-export function InkLayer({citation,children}: {citation?:Citation; children:ReactNode}) {
+export function InkLayer({citation,heading,children}: {citation?:Citation; heading?:ReactNode; children:ReactNode}) {
   const {space,staleSources} = useContext(Privacy)!
-  if (!citation || staleSources) return children
+  if (!citation || staleSources) return <>{heading}{children}</>
   const target = {document_id:citation.document_id ?? space, unit_index:citation.page, question_id:null}
-  return <Surface key={JSON.stringify(target)} target={target}>{children}</Surface>
+  return <Surface key={JSON.stringify(target)} target={target} heading={heading}>{children}</Surface>
 }
 
-export function Scratchpad({question}:{question:{id:string;prompt:string}}) {
+export function Scratchpad({question,aid}:{question:{id:string;prompt:string};aid?:Aid}) {
   const {t} = useLanguage()
   const [open,setOpen] = useState(false)
   const {staleSources} = useContext(Privacy)!
@@ -254,6 +278,6 @@ export function Scratchpad({question}:{question:{id:string;prompt:string}}) {
     <button type="button" className="ink-toggle" aria-expanded={open} onClick={()=>setOpen(!open)}>
       <NotebookPen aria-hidden/>{t('演算草稿纸','Scratchpad')}<ChevronDown aria-hidden/>
     </button>
-    {open && <Surface key={question.id} target={{question_id:question.id}}/>}
+    {open && <Surface key={question.id} target={{question_id:question.id}} aid={aid}/>}
   </div>
 }

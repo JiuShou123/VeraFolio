@@ -1,5 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import Database from '@tauri-apps/plugin-sql'
+import { VaultError } from './persistence'
 
 type Args = (string | number)[]
 
@@ -11,7 +12,7 @@ export interface LocalVaultPort {
 export async function openSQLite(): Promise<LocalVaultPort> {
   if (isTauri()) {
     // SQLx enables foreign keys on every pooled connection. Each write is one atomic statement.
-    await invoke('connect_vault').catch(reason => { throw new Error(String(reason)) })
+    await invoke('connect_vault').catch(reason => { throw VaultError.fromCode(reason) })
     const db = Database.get('sqlite:verafolio.db')
     return {
       execute: async (sql, args) => (await db.execute(sql, args)).rowsAffected,
@@ -23,8 +24,8 @@ export async function openSQLite(): Promise<LocalVaultPort> {
   // Asyncify cannot re-enter a suspended SQLite call. Serialize reads and writes across tabs.
   function query<T>(select: boolean, sql: string, args?: Args) {
     return navigator.locks.request('verafolio:sqlite', () => new Promise<T>((resolve, reject) => {
-      worker.onmessage = ({ data }) => data.error ? reject(data.error) : resolve(data.result)
-      worker.onerror = event => reject(new Error(event.message))
+      worker.onmessage = ({ data }) => 'error' in data ? reject(VaultError.fromCode(data.error)) : resolve(data.result)
+      worker.onerror = () => reject(new VaultError('unavailable'))
       worker.postMessage({ select, sql, args })
     }))
   }

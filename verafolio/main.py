@@ -1,3 +1,4 @@
+import asyncio
 from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -28,19 +29,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from .curated import (
-    CARDS,
-    DIAGRAM,
-    QUESTIONS,
-    SAMPLE_CANDIDATES,
-    SEED_COVERAGE,
-    STEPS,
-    TAIL_CARDS,
-    TAIL_DIAGRAM,
-    TAIL_STEPS,
-    Citation,
-    QueueDiagram,
-)
+from .curated import Citation, Curriculum, QueueDiagram
 from .domain import Domain, Drill, read_domain
 from .generated import GenerateQuiz, generate_quiz
 from .learning_ledger import Replay, SprintItem, SprintOverlay
@@ -87,8 +76,9 @@ from .quiz import (
 )
 from .sandbox import DockerSandboxAdapter, VerificationSandbox
 from .ink import register_ink
+from .sources import refresh_sources
 from .study import register_study
-from .sync import register_sync
+from .sync import compact_documents, register_sync
 from .tutor import consent_active, register_tutor, requests
 from .vault import (
     ConventionConflict,
@@ -99,7 +89,7 @@ from .vault import (
 )
 from .workflow import checkpointer
 
-CURATED_ID = UUID("00000000-0000-4000-8000-000000000408")
+LEGACY_COURSE = UUID("00000000-0000-4000-8000-000000000408")
 spaces = Table(
     "spaces",
     metadata,
@@ -185,6 +175,7 @@ class Question(TypedDict):
     prompt: str
     options: list[str]
     verification_status: NotRequired[str]
+    hints_used: NotRequired[int]
 
 
 class PausedQuiz(TypedDict):
@@ -204,6 +195,7 @@ class Workbench(SpaceSummary):
     walkthrough_confirmed: bool
     coverage: dict[str, list[str]]
     available_chapters: list[str]
+    quiz_topics: dict[str, list[str]]
     cards: list[Card]
     diagram: QueueDiagram | None = None
     questions: list[Question] = []
@@ -229,26 +221,32 @@ class Workbench(SpaceSummary):
         return self.material_space and (self.reading_only or bool(self.cards))
 
 
-async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> Workbench:
+async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm, curriculum) -> Workbench:
     if space is None:
         raise HTTPException(404, "学习空间不存在")
-    curated = space["id"] == CURATED_ID
+    curated = curriculum if curriculum and space["id"] == curriculum.space_id else None
     single = space["study_mode"] == "practice_one_by_one"
     quiz = single or space["study_mode"] == "direct_test" or space["walkthrough_confirmed"]
     conflict = await vault.convention_conflict(space["id"], connection=db)
-    cards = CARDS if curated and not quiz else []
-    bank = QUESTIONS
+    cards = curated.cards if curated and not quiz else []
+    bank = curated.questions if curated else []
     available_chapters = [space["chapter"]]
+    quiz_topics: dict[str, dict[str, None]] = {}
     if cards and conflict and conflict.active == "tail":
-        cards = [CARDS[0]] + [
+        cards = [curated.cards[0]] + [
             {**card, **tail, "citation": conflict.tail.model_dump()}
-            for card, tail in zip(CARDS[1:], TAIL_CARDS, strict=True)
+            for card, tail in zip(curated.cards[1:], curated.tail_cards, strict=True)
         ]
+    retired_draft = False
     if not curated:
         chapters = [chapter for unit in space["coverage"].values() for chapter in unit]
         names = Counter()
         for chapter, citation, topics in await vault.readings(space["id"], chapters, db):
-            formula = next((line for line in citation.passage.splitlines() if "=" in line), "")
+            quiz_topics.setdefault(chapter, {}).update(dict.fromkeys(topics or [chapter]))
+            markdown = citation.document.lower().endswith(".md")
+            formula = "" if markdown else next(
+                (line for line in citation.passage.splitlines() if "=" in line), ""
+            )
             label = citation.label
             if label == f"Page {citation.page}":
                 label = f"第 {citation.page} 页"
@@ -261,18 +259,22 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
                     "title": chapter,
                     "topic": topic,
                     "topics": topics,
-                    "body": citation.passage,
+                    "body": citation.page_text if markdown else citation.passage,
                     "formula": formula,
                     "citation": citation.model_dump(),
                 }
             )
-        available_chapters = list(dict.fromkeys(card["title"] for card in cards))
+        available_chapters = list(quiz_topics)
         selected = await db.scalar(select(drafts.c.questions).where(drafts.c.space_id == space["id"]))
+        if space["id"] == LEGACY_COURSE and selected and "document_id" not in selected[0]["citation"]:
+            retired_draft = True
+            quiz = False
+            space = {**space, "study_mode": "learn_then_test", "walkthrough_confirmed": False}
         if selected and selected[0].get("generated") and all(q["chapter"] in chapters for q in selected):
             bank = selected
         else:
             bank = await vault.question_bank(db, space["id"], cards)
-    review = await read_review(db, space["id"], conflict, bank)
+    review = await read_review(db, space["id"], conflict, bank, curated)
     if not curated and not (quiz and bank):
         space = {**space, **await reading_overlay(db, space["id"], cards, review)}
     elif quiz:
@@ -280,7 +282,7 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
     assessment = {}
     if bank and quiz and (not single or review.current_round):
         assessment = await current_quiz(db, space["id"], review)
-    pending = await pending_quiz(db, space["id"])
+    pending = None if retired_draft else await pending_quiz(db, space["id"])
     if pending and cards:
         cards = [
             {
@@ -292,8 +294,8 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
             for i, card in enumerate(cards, 1)
         ]
     diagram = None
-    if cards and cards[space["position"]].get("diagram_type") == "circular_queue":
-        diagram = TAIL_DIAGRAM if conflict and conflict.active == "tail" else DIAGRAM
+    if curated and cards and cards[space["position"]].get("diagram_type") == "circular_queue":
+        diagram = curated.tail_diagram if conflict and conflict.active == "tail" else curated.diagram
     state = Workbench(
         **space,
         domain=await read_domain(db, space["id"]),
@@ -302,6 +304,7 @@ async def load_workbench(db, space, vault: KnowledgeVault, candidates, llm) -> W
         material_space=not curated,
         reading_only=not bank,
         available_chapters=available_chapters,
+        quiz_topics={} if pending else {name: list(tags) for name, tags in quiz_topics.items()},
         review=review,
         quiz_pending=bool(pending),
         cards=cards,
@@ -360,7 +363,9 @@ def create_app(
     *,
     embedder: OpenAICompatibleEmbedder | None = None,
     qdrant=None,
-    candidates: list[dict] | None = None,
+    candidates: tuple[dict, ...] | list[dict] = (),
+    curriculum: Curriculum | None = None,
+    public_transport=None,
     sandbox: VerificationSandbox | None = None,
     verification_timeout_ms: int = 5000,
     llm=None,
@@ -371,14 +376,12 @@ def create_app(
         make_url(database_url).set(drivername="postgresql+psycopg"), hide_parameters=True
     )
     vault = KnowledgeVault(
-        engine, embedder or LexicalHashEmbedder(), llm.client if llm else None, qdrant
+        engine, embedder or LexicalHashEmbedder(), llm.client if llm else None, qdrant, public_transport
     )
     sandbox = sandbox or DockerSandboxAdapter()
     verify_variant = partial(sandbox.verify_variant, timeout_ms=verification_timeout_ms)
-    if candidates is None:
-        candidates = [dict(q, space_id=CURATED_ID, sample=True) for q in SAMPLE_CANDIDATES]
     workbench = partial(
-        load_workbench, vault=vault, candidates=[VariantQuestion(**q) for q in candidates], llm=llm
+        load_workbench, vault=vault, curriculum=curriculum, candidates=[VariantQuestion(**q) for q in candidates], llm=llm
     )
 
     @asynccontextmanager
@@ -392,20 +395,11 @@ def create_app(
                 await db.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
                 initialized = await db.run_sync(lambda conn: inspect(conn).has_table("spaces"))
                 await db.run_sync(spaces.metadata.create_all)
+                await compact_documents(db)
                 await vault.initialize(db)
-                if not initialized:
-                    seed = insert(spaces).values(
-                        id=CURATED_ID, subject="408", chapter="栈与队列", coverage=SEED_COVERAGE
-                    )
-                    await db.execute(seed.on_conflict_do_nothing())
-                else:
+                if initialized:
                     await db.execute(
                         text("ALTER TABLE spaces ADD COLUMN IF NOT EXISTS coverage json")
-                    )
-                    await db.execute(
-                        update(spaces)
-                        .where(spaces.c.id == CURATED_ID, spaces.c.coverage.is_(None))
-                        .values(coverage=SEED_COVERAGE)
                     )
                     await db.execute(
                         text(
@@ -413,8 +407,14 @@ def create_app(
                             "WHERE coverage IS NULL"
                         )
                     )
-            yield
+            async with asyncio.TaskGroup() as jobs:
+                source_job = jobs.create_task(refresh_sources(vault))
+                try:
+                    yield
+                finally:
+                    source_job.cancel()
         finally:
+            await vault.reranker.close()
             await engine.dispose()
 
     async def require_access(auth: Annotated[HTTPAuthorizationCredentials, Depends(HTTPBearer())]):
@@ -453,9 +453,20 @@ def create_app(
     @app.get("/api/spaces")
     async def list_spaces() -> list[SpaceSummary]:
         async with engine.connect() as db:
-            query = select(spaces.c.id, spaces.c.subject, spaces.c.chapter).order_by(
-                (spaces.c.id == CURATED_ID).desc(), spaces.c.subject, spaces.c.chapter, spaces.c.id
-            )
+            query = select(spaces.c.id, spaces.c.subject, spaces.c.chapter)
+            if curriculum:
+                query = query.order_by((spaces.c.id == curriculum.space_id).desc())
+            else:
+                query = query.where((spaces.c.id != LEGACY_COURSE) | text("""(
+                    spaces.position > 0 OR spaces.study_mode <> 'learn_then_test'
+                    OR EXISTS (SELECT FROM source_documents WHERE space_id=spaces.id)
+                    OR EXISTS (SELECT FROM study_records WHERE space_id=spaces.id)
+                    OR EXISTS (SELECT FROM quiz_drafts WHERE space_id=spaces.id)
+                    OR EXISTS (SELECT FROM submission_batches WHERE space_id=spaces.id)
+                    OR EXISTS (SELECT FROM practice_sessions WHERE space_id=spaces.id)
+                    OR EXISTS (SELECT FROM tutor_requests WHERE space_id=spaces.id)
+                )"""))
+            query = query.order_by(spaces.c.subject, spaces.c.chapter, spaces.c.id)
             return (await db.execute(query)).mappings().all()
 
     @app.post("/api/spaces", status_code=201)
@@ -542,9 +553,9 @@ def create_app(
         state = await read_space(space_id)
         if state.quiz_pending or not state.cards or position != state.position:
             raise HTTPException(404, "当前没有这一步讲解")
-        if space_id != CURATED_ID:
+        if not state.review.curriculum:
             return state.cards[position]["citation"]["page_text"]
-        steps = TAIL_STEPS if state.conflict and state.conflict.active == "tail" else STEPS
+        steps = curriculum.tail_steps if state.conflict and state.conflict.active == "tail" else curriculum.steps
         return steps[position]
 
     @app.get("/api/spaces/{space_id}/steps/{position}", response_class=EventSourceResponse)
@@ -571,7 +582,7 @@ def create_app(
             if not active or (await read_session(db, space_id, space_id)).get("sprint"):
                 raise HTTPException(409, "当前没有进行中的测验")
             conflict = await vault.convention_conflict(space_id, connection=db)
-            return await submit_batch(db, space_id, batch, conflict)
+            return await submit_batch(db, space_id, batch, conflict, curriculum if curriculum and curriculum.space_id == space_id else None)
 
     @app.post("/api/spaces/{space_id}/sprint")
     async def sprint(space_id: UUID, request: SprintRequest) -> SprintOverlay:

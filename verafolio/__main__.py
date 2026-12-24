@@ -1,17 +1,18 @@
 import asyncio
 import os
 from contextlib import AsyncExitStack
+from pathlib import Path
 
 import uvicorn
 from httpx import URL, AsyncClient
 
 from .main import create_app
-from .tutor import DeterministicFakeLLM, OpenAICompatibleLLM
+from .tutor import OpenAICompatibleLLM
 from .vault import OpenAICompatibleEmbedder
 
 
-async def serve(llm, embedder, qdrant):
-    app = create_app(
+async def serve(factory, llm, embedder, qdrant):
+    app = factory(
         os.environ["VERAFOLIO_DATABASE_URL"],
         llm=llm,
         embedder=embedder,
@@ -23,7 +24,7 @@ async def serve(llm, embedder, qdrant):
     await server.serve()
 
 
-async def main():
+async def main(factory=create_app, llm=None):
     async def provider(prefix, adapter):
         if not (url := os.getenv(prefix + "_BASE_URL")):
             return None
@@ -51,18 +52,22 @@ async def main():
                 trust_env=False,
             )
         )
-        if adapter is None:
+        if adapter in (None, AsyncClient):
             return client
+        if adapter is OpenAICompatibleLLM:
+            return adapter(client, os.environ[prefix + "_MODEL"],
+                           usage_path=Path.home() / ".verafolio" / "usage.sqlite3")
         return adapter(client, os.environ[prefix + "_MODEL"])
 
     async with AsyncExitStack() as stack:
-        if fake := os.getenv("VERAFOLIO_FAKE_LLM"):
-            if fake not in ("1", "fail_once"):
-                raise ValueError("VERAFOLIO_FAKE_LLM 仅支持 1 或 fail_once")
-            llm = DeterministicFakeLLM(fail_once=fake == "fail_once", delay=2.3)
-        else:
+        if llm is None:
             llm = await provider("VERAFOLIO_LLM", OpenAICompatibleLLM)
+            if llm:
+                for index in range(1, 5):
+                    if backup := await provider(f"VERAFOLIO_LLM_BACKUP_{index}", AsyncClient):
+                        llm.add_provider(backup)
         await serve(
+            factory,
             llm,
             await provider("VERAFOLIO_EMBEDDING", OpenAICompatibleEmbedder),
             await provider("VERAFOLIO_QDRANT", None),
@@ -70,4 +75,5 @@ async def main():
 
 
 # On Windows, psycopg needs a selector loop instead of the default proactor.
-asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)
+if __name__ == "__main__":
+    asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)

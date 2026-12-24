@@ -6,15 +6,15 @@
     root.theme = root.themeChoice === 'system' ? (system.matches ? 'dark' : 'light') : root.themeChoice
   }
   function choose(choice) {
-    if (!['system', 'light', 'dark'].includes(choice)) throw new Error('Invalid theme: ' + choice)
+    if (!['system', 'light', 'dark', 'cream', 'snow', 'glass'].includes(choice)) throw new Error('Invalid theme: ' + choice)
     root.themeChoice = choice
     apply()
   }
   try {
-    choose(localStorage.getItem('verafolio.theme') ?? localStorage.getItem('openmind.theme') ?? 'system')
+    choose(localStorage.getItem('verafolio.theme') ?? localStorage.getItem('openmind.theme') ?? 'light')
   } catch (error) {
     if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error
-    choose('system')
+    choose('light')
   }
   system.addEventListener('change', apply)
   window.addEventListener('verafolio:theme', event => choose(event.detail))

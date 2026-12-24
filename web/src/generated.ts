@@ -1,6 +1,48 @@
 import type { Card, QuizScope } from './api'
 import type { Workspace } from './localVault'
-import { digest } from './study'
+import { digest, fingerprint, sourceSpans } from './study'
+
+const number = /(?<![a-zA-Z0-9_.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?/
+
+function* quizLines(body: string) {
+  const other: string[] = []
+  for (const { role, text } of sourceSpans(body)) {
+    if (role !== 'text') continue
+    const line = text.replace(/[。！？!?.]+$/, '').trim()
+    if (Array.from(line).length < 2 || !/[\p{L}\p{N}]/u.test(line)) continue
+    if (line.includes('=')) {
+      for (const prior of other) yield { line: prior, quantity: null }
+      other.length = 0
+      yield { line, quantity: null }
+      continue
+    }
+    const quantity = /[$`]|\\[\[(]/.test(line) ? null : number.exec(line)
+    if (quantity && /\p{L}/u.test(line)) yield { line, quantity }
+    else other.push(line)
+  }
+  for (const line of other) yield { line, quantity: null }
+}
+
+function recall(line: string, quantity: RegExpExecArray | null, seed: number, english: boolean) {
+  let blank: string, term: string, proposal: string
+  if (quantity) {
+    term = quantity[0]
+    const end = quantity.index + term.length
+    const clause = line.slice(end).split(/[，；;]|,(?!\d)/, 1)[0]
+    blank = line.slice(0, quantity.index) + '____' + clause
+    const rest = line.slice(end + clause.length)
+    const alternative = Array.from(rest.matchAll(new RegExp(number, 'g')), m => m[0]).find(n => n !== term)
+    proposal = seed % 2 && alternative ? alternative : term
+  } else {
+    const phrase = /(?:是指|称为|等于|指向|表示|嵌入|是|为|公式|[：:，；/]|\s)\s*(\S.{1,47})$/u.exec(line)
+    if (!phrase) return { prompt: english ? `Does the source mention “${line}”?` : `原文提到了「${line}」吗？`, answer: '√' }
+    proposal = term = phrase[1]
+    blank = line.slice(0, -term.length) + '____'
+  }
+  const prompt = english ? `According to the source, does “${proposal}” fill the blank in “${blank}”?`
+    : `按原文，「${blank}」的空格应填「${proposal}」吗？`
+  return { prompt, answer: proposal === term ? '√' : '×' }
+}
 
 export async function generateQuiz(space: Workspace, cards: Card[], scope: QuizScope) {
   const { count, chapters, topics } = scope
@@ -15,29 +57,27 @@ export async function generateQuiz(space: Workspace, cards: Card[], scope: QuizS
     pages.some(c => c.citation!.document_id === q.citation.document_id && c.citation!.page === q.citation.page &&
       tags(c).includes(q.topic))).slice(0, count).map(q => q.id)
   for (const card of pages) {
+    if (ids.length === count) return ids
     const matches = tags(card).filter(t => topics.includes(t))
     if (!matches.length) continue
     const citation = card.citation!
-    for (const [line] of citation.page_text.matchAll(/[^\s。！？!?][^\n。！？!?]*?(?=[。！？!?]|\.(?:\s|$)|$)/gmu)) {
+    const version = await fingerprint(citation)
+    for (const { line, quantity } of quizLines(citation.page_text)) {
       if (ids.length === count) return ids
-      const chars = Array.from(line)
-      if (chars.length < 2) continue
       const topic = matches[ids.length % matches.length]
-      const key = await digest([citation.document_id, citation.page, line, topic, scope.output_language])
+      const arithmetic = /^(\d{1,8}\s*[-+*]\s*\d{1,8})\s*=\s*(-?\d{1,16})$/.exec(line)
+      const identity = [citation.document_id, citation.page, line]
+      const key = await digest([arithmetic ? 'arithmetic' : 'recall', ...identity, version, topic, scope.output_language])
       const id = 'generated-' + key
       if (ids.includes(id)) continue
       ids.push(id)
       if (space.questions.some(q => q.id === id)) continue
-      const seed = parseInt(key.slice(0, 2), 16)
-      const arithmetic = /^(\d{1,8}\s*[-+*]\s*\d{1,8})\s*=\s*(-?\d{1,16})$/.exec(line)
-      const first = chars.slice(0, chars.length / 2).join('')
-      const last = chars.slice(chars.length / 2).join('')
-      const proposal = seed % 2 ? first : last
-      const prompt = arithmetic ? arithmetic[1] + ' = ?' : scope.output_language === 'en-US'
-        ? 'Does “' + proposal + '” immediately follow “' + first + '”?'
-        : '原文中「' + first + '」之后紧接的是「' + proposal + '」吗？'
+      // Preserve arithmetic option order even when the source revision changes.
+      const order = arithmetic ? await digest([...identity, topic, scope.output_language]) : key
+      const seed = parseInt(order.slice(0, 2), 16)
+      const { prompt, answer } = arithmetic ? { prompt: arithmetic[1] + ' = ?', answer: 'ABCD'[seed % 4] }
+        : recall(line, quantity, seed, scope.output_language === 'en-US')
       const options = arithmetic ? [0,1,2,3].map(i => String(BigInt(arithmetic[2]) + BigInt(i - seed % 4))) : ['√', '×']
-      const answer = arithmetic ? 'ABCD'[seed % 4] : proposal === last ? '√' : '×'
       space.questions.push({ id, topic, prompt, options, answer, verification_status: 'unverified',
         explanation: line, citation: { ...citation, passage: line } })
     }

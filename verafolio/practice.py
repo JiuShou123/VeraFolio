@@ -9,7 +9,6 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy.dialects.postgresql import insert
 
-from .curated import ESTIMATES, VARIANTS
 from .learning_ledger import Attempt, SprintOverlay, parse_sheet, plan_sprint, replay, submit
 from .quiz import (
     Feedback,
@@ -45,7 +44,7 @@ class EndSprint(BaseModel, extra="forbid"):
 
 
 def practice_estimates(review):
-    return ESTIMATES if review.curated else {q["topic"]: 3 for q in review.bank}
+    return review.curriculum.estimates if review.curated else {q["topic"]: 3 for q in review.bank}
 
 
 async def preview_sprint(db, state, request):
@@ -188,9 +187,9 @@ PracticeAction = (
 )
 
 
-def original_question(saved, topic):
+def original_question(saved, topic, review):
     return saved.get("question") or next(
-        q for q in VARIANTS if q["id"] == saved["id"] and q["topic"] == topic
+        q for q in review.curriculum.variants if q["id"] == saved["id"] and q["topic"] == topic
     )
 
 
@@ -210,7 +209,7 @@ class PracticeCard(VariantOrigin):
     @classmethod
     def restore(cls, saved, review, topic):
         snapshot = review.snapshots.get((UUID(saved["batch_token"]), saved["id"]))
-        q = review.question(snapshot or original_question(saved, topic))
+        q = review.question(snapshot or original_question(saved, topic, review))
         card = cls(**(q | saved | {"hints": q["hints"][: saved["hints_used"]]}))
         if card.attempt:
             card.feedback = review.feedback(card.attempt, q)
@@ -440,7 +439,7 @@ async def practice(db, state, action, verify_variant):
         if card.topic not in eligible:
             raise HTTPException(409, "该考点不在本轮补弱队列中")
         key = page_key(state.cards[state.position]) if state.reading_materials else card.topic
-        raw = original_question(cards[key], card.topic)
+        raw = original_question(cards[key], card.topic, state.review)
         question = state.review.question(raw)
         if isinstance(action, SelectPractice):
             choices = "√×" if question["options"] == ["√", "×"] else "ABCD"

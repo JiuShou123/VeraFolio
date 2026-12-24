@@ -1,0 +1,21 @@
+import { expect, test } from '@playwright/test'
+
+test('fresh installations have no lessons and reopen only the space the learner created', async ({ page }) => {
+  await page.goto('/?demo=1')
+  const create = page.getByRole('button', { name: '新建空间', exact: true })
+  await create.click()
+  await expect(page.getByLabel('学科名称')).toHaveValue('')
+  await page.reload()
+  await create.click()
+  await expect(page.getByLabel('当前章节')).toHaveValue('')
+  await page.getByLabel('学科名称').fill('独立资料')
+  await page.getByLabel('当前章节').fill('手写记录')
+  await page.getByRole('button', {name:'创建并进入'}).click()
+  await expect(page.getByRole('heading', {name:'手写记录'})).toBeVisible()
+  await page.goto('/')
+  if (page.viewportSize()!.width < 1100) await page.getByRole('button', { name: '展开侧栏' }).click()
+  await page.getByRole('button', { name: '学习', exact: true }).click()
+  await page.getByRole('main').getByRole('button', { name: /手写记录/ }).click()
+  await expect(page.getByRole('heading', {name:'手写记录'})).toBeVisible()
+  await expect(page.locator('body')).not.toContainText(/栈与队列|循环队列示例|自编样题/)
+})

@@ -1,12 +1,59 @@
 import { expect, test } from '@playwright/test'
-import { openRightTab } from './nav'
+import { programs } from './tracePrograms'
+import { openPane, openRightTab, openSettings } from './nav'
+
+test('the keyboard stays on playback when stepping past either end', async ({ page }) => {
+  await page.goto('/')
+  await openRightTab(page, 'AI 解析与图解')
+  await page.getByText('代码执行轨迹图', { exact: true }).press('Enter')
+  await page.getByLabel('源代码', { exact: true }).fill(programs.list)
+  await page.getByLabel('整数输入').fill('3, 5')
+  await page.getByRole('button', { name: '运行代码' }).press('Enter')
+  const playback = page.getByRole('navigation', { name: '单步执行' })
+  await expect(playback).toBeFocused()
+  await expect(playback).toBeInViewport({ ratio: 1 })
+  for (const [key, step] of [['End', 5], ['ArrowRight', 5], ['ArrowLeft', 4], ['Home', 1], ['ArrowRight', 2]] as const) {
+    await page.keyboard.press(key)
+    await expect(playback).toContainText(`步骤 ${step}/5`)
+  }
+  for (const button of await playback.getByRole('button').all()) {
+    const box = (await button.boundingBox())!
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44)
+  }
+})
+
+test('long values stay readable in the English trace and fit the active pane', async ({ page }) => {
+  await page.goto('/')
+  await openSettings(page)
+  await page.getByLabel('界面语言').selectOption('en-US')
+  await page.keyboard.press('Escape')
+  await openPane(page, 'Insights')
+  await page.getByText('Execution trace', { exact: true }).click()
+  const source = page.getByLabel('Source code', { exact: true })
+  const run = page.getByRole('button', { name: 'Run code' })
+  await expect(source).toHaveCSS('line-height', '22.75px')
+  await source.fill(programs.list)
+  await page.getByLabel('Integer input').fill('-2147483648, 2147483647')
+  await run.click()
+  const snapshot = page.getByRole('region', { name: 'Execution snapshot' })
+  await expect(snapshot.getByRole('navigation', { name: 'Playback' })).toBeFocused()
+  await page.keyboard.press('End')
+  await expect(snapshot).toContainText('Step 5/5')
+  await expect(snapshot.locator('code').filter({ hasText: 'n1 · -2147483648' })).toBeVisible()
+  await expect(snapshot.locator('code').filter({ hasText: 'n2 · 2147483647' })).toBeVisible()
+  await expect(snapshot.getByRole('img', { name: 'Heap nodes and pointers' })).toBeInViewport()
+  expect(await snapshot.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+})
 
 test('step through a link, sketch a prediction and inspect the mismatch', async ({ page }, info) => {
   await page.goto('/')
-  await openRightTab(page, '证据与图示')
+  await openRightTab(page, 'AI 解析与图解')
   const trace = page.getByText('代码执行轨迹图', { exact: true })
-  await expect(page.getByRole('tabpanel', { name: '证据与图示' })).not.toContainText('示例程序')
+  await expect(page.getByRole('tabpanel', { name: 'AI 解析与图解' })).not.toContainText('示例程序')
   await trace.click()
+  await page.getByLabel('源代码', { exact: true }).fill(programs.list)
+  await page.getByLabel('整数输入').fill('3 5 8')
+  await page.getByRole('button', { name: '运行代码' }).click()
   const frame = page.getByRole('region', { name: '执行快照' })
   const next = frame.getByRole('button', { name: '下一步' })
   await next.press('ArrowRight')

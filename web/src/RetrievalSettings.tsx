@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { EmbeddingApproval, request } from './api'
 import { useLanguage } from './language'
@@ -31,20 +31,33 @@ export function RetrievalSettings({ space, data }: { space: string; data: Retrie
     },
   })
   const { active, target, count, index_health, external } = data
-  const fingerprint = (value: Fingerprint) =>
-    [value.backend === 'sqlite' ? 'LocalSqliteVec' : value.backend, value.model, value.dimension, value.endpoint, value.store_endpoint].filter(Boolean).join(' · ')
+  const fingerprint = (value: Fingerprint) => [
+    value.backend === 'sqlite' ? 'LocalSqliteVec' : value.backend, value.model,
+    t(`${value.dimension} 维`, `${value.dimension}D`),
+    value.provider !== 'local' && value.endpoint, value.store_endpoint,
+  ].filter(Boolean).join(' · ')
   const pending = index_health === 'needs_reindex'
   const preview = update.error instanceof EmbeddingApproval && update.error.preview
+  const previewHeading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (preview) {
+      previewHeading.current!.focus({ preventScroll: true })
+      previewHeading.current!.scrollIntoView({ block: 'start' })
+    }
+  }, [preview])
   const heading = t('检索索引', 'Search index')
   return (
-    <section aria-label={heading} className="wrap-anywhere">
-      <h3>{heading}</h3>
+    <section aria-label={heading} className="om-index">
+      <div className="om-section-header">
+        <h2>{heading}</h2>
+        <span className={'om-badge om-badge-' + (pending ? 'warn' : 'ok')}>
+          {pending ? t('需要重建索引', 'Rebuild needed') : t('索引就绪', 'Index ready')}
+        </span>
+      </div>
+      <p>{t(`共 ${count} 份资料`, count === 1 ? '1 source' : `${count} sources`)}</p>
       <p>{t('当前索引', 'Current index')} · {fingerprint(active)}</p>
-      <p>{t(`共 ${count} 份资料`, `${count} sources`)} <span className={'om-badge om-badge-' + (pending ? 'warn' : 'ok')}>
-        {pending ? t('需要重建索引', 'Rebuild needed') : t('索引就绪', 'Index ready')}
-      </span></p>
       {pending && <p>{t('目标索引', 'Next index')} · {fingerprint(target)}</p>}
-      <form key={fingerprint(target)} onChange={() => update.reset()} onSubmit={event => {
+      <form key={JSON.stringify(target)} onChange={() => update.reset()} onSubmit={event => {
         event.preventDefault()
         update.mutate(event.currentTarget)
       }}>
@@ -59,7 +72,7 @@ export function RetrievalSettings({ space, data }: { space: string; data: Retrie
             <label>{t('向量提供方', 'Embedding provider')}
               <select name="provider" defaultValue={target.provider}>
                 <option value="local">{t('本地词项向量', 'Local lexical vectors')}</option>
-                <option value="openai" disabled={!external}>{external?.model ?? 'OpenAI-compatible'}</option>
+                <option value="openai" disabled={!external}>{external?.model ?? t('兼容 OpenAI 的服务', 'OpenAI-compatible')}</option>
               </select>
             </label>
             {(backend ?? target.backend) === 'qdrant' && !server && <>
@@ -70,17 +83,24 @@ export function RetrievalSettings({ space, data }: { space: string; data: Retrie
             </>}
           </div>
           {server && <p className="om-muted-note">{data.qdrant ?? t('可在服务器配置 Qdrant 地址。', 'Configure a Qdrant URL on the hub.')}</p>}
-          <button>{t('应用检索设置', 'Apply search settings')}</button>
-          {pending && !preview && <button type="button" className="primary" onClick={() => update.mutate({})}>{t('重建索引', 'Rebuild index')}</button>}
+          <div className="flex gap-2 flex-wrap">
+            <button className="om-apply-index">{t('应用检索设置', 'Apply search settings')}</button>
+            {pending && !preview && <button type="button" className="om-settings-submit" onClick={() => update.mutate({})}>{t('重建索引', 'Rebuild index')}</button>}
+          </div>
         </fieldset>
       </form>
-      {preview ? <div className="detail">
-        <p>{t('外发预览', 'Request preview')} · {preview.provider} · {preview.model}</p>
+      {preview ? <section className="om-index-preview" aria-labelledby="om-index-preview-title">
+        <h3 id="om-index-preview-title" tabIndex={-1} ref={previewHeading}>{t('外发预览', 'Request preview')}</h3>
+        <p>{preview.provider} · {preview.model}</p>
         {preview.passages.map((text,i) => <blockquote key={i}>{text}</blockquote>)}
-        <button onClick={() => update.reset()}>{t('取消外发', 'Cancel')}</button>
-        <button className="primary" onClick={() => update.mutate({ embedding_consent: preview })}>{t('授权并重建', 'Approve and rebuild')}</button>
-      </div> : update.isError && <p role="alert">{t('操作失败，旧索引已保留。请检查服务地址和模型维度。', 'Update failed. Previous index retained. Check the endpoint and dimensions.')}</p>}
-      {update.isPending && <p>{t('正在更新索引…', 'Updating index…')}</p>}
+        <div className="flex gap-2 flex-wrap">
+          <button onClick={() => update.reset()}>{t('取消外发', 'Cancel')}</button>
+          <button className="om-settings-submit" onClick={() => update.mutate({ embedding_consent: preview })}>{t('授权并重建', 'Approve and rebuild')}</button>
+        </div>
+      </section> : update.isError && <p role="alert">{t('操作失败，旧索引已保留。请检查服务地址和模型维度。', 'Update failed. Previous index retained. Check the endpoint and dimensions.')}</p>}
+      {update.isPending && <p role="status">{t('正在更新索引…', 'Updating index…')}</p>}
+      {update.isSuccess && <p role="status">{update.variables instanceof HTMLFormElement
+        ? t('已应用检索设置。', 'Search settings applied.') : t('已重建索引。', 'Index rebuilt.')}</p>}
     </section>
   )
 }

@@ -2,7 +2,7 @@ import { zipSync, strToU8, strFromU8 } from 'fflate'
 import type { LocalVaultPort } from './sqlite'
 import { Archive } from './parseDocument'
 import { mergeSync, project, type SyncEnvelope } from './syncEngine'
-import { decode, digest, encode, mergeArchive } from './syncVault'
+import { decode, digest, encode, readBlob, mergeArchive } from './syncVault'
 
 const format = 'verafolio-1'
 
@@ -31,8 +31,7 @@ export async function backup(db:LocalVaultPort, ids:string[]) {
   }
   let size = history.length + manifest.length + 64
   for (const hash of new Set(events.flatMap(e => e.blob_hashes))) {
-    const [row] = await db.select<{data:string}>('SELECT data FROM sync_blobs WHERE hash=?',[hash])
-    const bytes = decode(row.data)
+    const bytes = decode(await readBlob(db, hash))
     if (await digest(bytes.buffer) !== hash) throw new Error('SHA-256 mismatch')
     files['blobs/'+hash] = bytes
     size += bytes.length

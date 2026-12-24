@@ -1,4 +1,4 @@
-import { databaseName } from './persistence'
+import { databaseName, VaultError } from './persistence'
 import type { Workbench } from './api'
 
 type LocalDraft = { space: Workbench; pending: boolean }
@@ -43,9 +43,14 @@ export async function transaction<T>(
 export const webOrigin = location.hostname === 'tauri.localhost' || location.protocol === 'tauri:'
   ? ''
   : location.origin
-const saved = await transaction<string>('settings', 'readonly', (store) => store.get('server')).catch(() => null)
-export const storageUnavailable = saved === null
-export let server = saved ?? ''
+const saved = await transaction<string>('settings', 'readonly', (store) => store.get('server'))
+  .then(address => ({ address: address ?? '', issue: undefined }), (error: unknown) => {
+    if (error instanceof VaultError || error instanceof DOMException) return { address: '', issue: error }
+    throw error
+  })
+export const storageUnavailable = !!saved.issue
+export const profileConflict = saved.issue instanceof VaultError && saved.issue.code === 'multiple_databases'
+export let server = saved.address
 const sessionPrefix = storageUnavailable ? '' : (await profile).name + ':'
 let temporaryToken = ''
 

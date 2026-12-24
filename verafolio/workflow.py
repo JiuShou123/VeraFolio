@@ -7,6 +7,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 from langsmith import tracing_context
+from sqlalchemy import text
 
 
 class TutorState(TypedDict, total=False):
@@ -65,6 +66,13 @@ async def checkpoint_quiz(db, space_id, batch_token, *, confirm=False):
             result = await graph.ainvoke(Command(resume=token), config)
             if not result.get("submitted"):
                 raise HTTPException(409, "交卷未完成，请重试")
+
+
+async def try_generation_lock(db, space_id):
+    return await db.scalar(
+        text("SELECT pg_try_advisory_xact_lock(hashtextextended(:thread, 0))"),
+        {"thread": "tutor/" + str(space_id)},
+    )
 
 
 async def generation(db, space_id, stream, variant):

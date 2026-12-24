@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import insert
 
 from .quiz import drafts
-from .study import digest
+from .study import digest, fingerprint, source_spans
 
 
 class Scope(BaseModel, extra="forbid"):
@@ -19,6 +19,51 @@ class Scope(BaseModel, extra="forbid"):
 
 class GenerateQuiz(BaseModel, extra="forbid"):
     generate_quiz: Scope
+
+
+NUMBER = re.compile(r"(?<![a-zA-Z0-9_.])[-+]?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?")
+
+
+def quiz_lines(body):
+    other = []
+    for role, _, text in source_spans(body):
+        if role != "text":
+            continue
+        line = text.rstrip("。！？!?.").strip()
+        if len(line) < 2 or not any(c.isalnum() for c in line):
+            continue
+        if "=" in line:
+            for prior in other:
+                yield prior, None
+            other.clear()
+            yield line, None
+            continue
+        quantity = None if re.search(r"[$`]|\\[\[(]", line) else NUMBER.search(line)
+        if quantity and any(c.isalpha() for c in line):
+            yield line, quantity
+        else:
+            other.append(line)
+    for line in other:
+        yield line, None
+
+
+def recall(line, quantity, seed, english):
+    if quantity:
+        end = quantity.end()
+        clause = re.split(r"[，；;]|,(?![0-9])", line[end:], maxsplit=1)[0]
+        blank = line[:quantity.start()] + "____" + clause
+        term = quantity[0]
+        alternative = next((n[0] for n in NUMBER.finditer(line, end + len(clause)) if n[0] != term), term)
+        proposal = alternative if seed % 2 else term
+    else:
+        phrase = re.search(r"(?:是指|称为|等于|指向|表示|嵌入|是|为|公式|[：:，；/]|\s)\s*(\S.{1,47})$", line)
+        if not phrase:
+            return (f'Does the source mention “{line}”?' if english else f"原文提到了「{line}」吗？"), "√"
+        proposal = term = phrase[1]
+        blank = line[:phrase.start(1)] + "____"
+    prompt = (f'According to the source, does “{proposal}” fill the blank in “{blank}”?'
+              if english else f"按原文，「{blank}」的空格应填「{proposal}」吗？")
+    return prompt, "√" if proposal == term else "×"
 
 
 async def generate_quiz(db, vault, state, scope, verify):
@@ -40,19 +85,24 @@ async def generate_quiz(db, vault, state, scope, verify):
     ][:scope.count]
     english = scope.output_language == "en-US"
     for chapter, source, topics in pages:
+        if len(questions) == scope.count:
+            break
         matches = [topic for topic in topics or [chapter] if topic in scope.topics]
         if not matches:
             continue
-        for line in re.findall(r"[^\s。！？!?][^\n。！？!?]*?(?=[。！？!?]|\.(?:\s|$)|$)", source.page_text, re.M):
+        version = fingerprint(source.model_dump())
+        for line, quantity in quiz_lines(source.page_text):
             if len(questions) == scope.count:
                 break
-            if len(line) < 2:
-                continue
-            key = digest([str(source.document_id), source.page, line])
+            topic = matches[len(questions) % len(matches)]
+            expression = re.fullmatch(r"(\d{1,8}\s*[-+*]\s*\d{1,8})\s*=\s*(-?\d{1,16})", line)
+            identity = [str(source.document_id), source.page, line]
+            key = digest(["arithmetic" if expression else "recall", *identity, version, topic, scope.output_language])
             if any(q["id"] == "generated-" + key for q in questions):
                 continue
-            seed = int(key[:2], 16)
-            expression = re.fullmatch(r"(\d{1,8}\s*[-+*]\s*\d{1,8})\s*=\s*(-?\d{1,16})", line)
+            # Preserve arithmetic option order even when the source revision changes.
+            order = digest(identity) if expression else key
+            seed = int(order[:2], 16)
             if expression:
                 lhs, rhs = expression.groups()
                 prompt = lhs + " = ?"
@@ -60,16 +110,11 @@ async def generate_quiz(db, vault, state, scope, verify):
                 answer = "ABCD"[seed % 4]
                 status = await asyncio.to_thread(verify, f"print({lhs})", options[seed % 4])
             else:
-                cut = len(line) // 2
-                first, last = line[:cut], line[cut:]
-                proposal = first if seed % 2 else last
-                prompt = (f'Does “{proposal}” immediately follow “{first}”?' if english
-                          else f"原文中「{first}」之后紧接的是「{proposal}」吗？")
+                prompt, answer = recall(line, quantity, seed, english)
                 options = ["√", "×"]
-                answer = "√" if proposal == last else "×"
                 status = "unverified"
             questions.append(dict(
-                id="generated-" + key, chapter=chapter, topic=matches[len(questions) % len(matches)],
+                id="generated-" + key, chapter=chapter, topic=topic,
                 prompt=prompt, options=options, answer=answer, generated=True,
                 hints=["核对题目条件。", "按原文逐项检查。"],
                 verification_status=status, explanation=line,

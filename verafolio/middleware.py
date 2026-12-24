@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, FiniteFloat, TypeAdapter
 from sqlalchemy import Column, ForeignKey, Table, Text, Uuid, select
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
+from .podcast import available
 from .quiz import metadata
 from .sandbox import TraceFrame, VerificationSandbox
 from .vault import OpenAICompatibleEmbedder, OutboundConsent
@@ -38,10 +39,17 @@ class Rebuild(BaseModel, extra="forbid"):
     embedding_consent: OutboundConsent | None = None
 
 
+class Destination(BaseModel, extra="forbid", frozen=True):
+    provider: str
+    model: ModelName
+
+
 class Models(BaseModel, extra="forbid", str_strip_whitespace=True):
     main: ModelName
     task: ModelName
     embedding: ModelName | None = None
+    recovery: Literal["prompt", "stop", "increase_output_budget"] = "prompt"
+    backups: list[Destination] = Field(default_factory=list, max_length=4)
 
 
 async def managed_models(db, space_id, llm):
@@ -122,7 +130,10 @@ def register_middleware(app, vault, spaces, llm, verify_variant, sandbox: Verifi
             remote = (
                 index["active"]["provider"] == "openai" or index["active"]["backend"] == "qdrant"
             )
-        verified = await asyncio.to_thread(verify_variant, "print(1 + 1)", "2")
+        verified, audio = await asyncio.gather(
+            asyncio.to_thread(verify_variant, "print(1 + 1)", "2"),
+            asyncio.to_thread(available),
+        )
         native = "blocked"
         if verified == "rule_verified":
             async with trace_lock:
@@ -133,8 +144,10 @@ def register_middleware(app, vault, spaces, llm, verify_variant, sandbox: Verifi
                     native = "blocked"
         return {
             "provider": llm.provider if llm else None,
-            "models": models,
+            "models": models.model_dump(exclude_defaults=True) if models else None,
+            "providers": list(llm.clients) if llm and llm.client else [],
             "editable": llm is not None and llm.client is not None,
+            "audio_languages": sorted(audio) if audio else [],
             "readiness": {
                 "reading": "ready",
                 "vector": "ready"
@@ -145,6 +158,7 @@ def register_middleware(app, vault, spaces, llm, verify_variant, sandbox: Verifi
                 "sandbox": "ready" if verified == "rule_verified" else "blocked",
                 "native": native,
                 "sync": "blocked",
+                "audio": "ready" if audio else "local_fallback",
             },
         }
 
@@ -155,6 +169,12 @@ def register_middleware(app, vault, spaces, llm, verify_variant, sandbox: Verifi
         async with vault.engine.connect() as db:
             await require_space(db, space_id)
         # Never forward the hub credential to a client-supplied endpoint.
+        if len(set(models.backups)) != len(models.backups):
+            raise HTTPException(422, "备用模型不能重复。")
+        for backup in models.backups:
+            if backup.provider not in llm.clients:
+                raise HTTPException(422, "请先在服务器配置备用服务。")
+            await probe(llm.clients[backup.provider], Models(main=backup.model, task=backup.model))
         dimension = await probe(llm.client, models)
         values = {"provider": llm.provider, "models": models.model_dump()}
         async with vault.engine.begin() as db:
@@ -169,7 +189,7 @@ def register_middleware(app, vault, spaces, llm, verify_variant, sandbox: Verifi
             )
             save = insert(assignments).values(space_id=space_id, **values)
             await db.execute(save.on_conflict_do_update(index_elements=["space_id"], set_=values))
-        return models
+        return models.model_dump(exclude_defaults=True)
 
     retrieval = "/api/spaces/{space_id}/retrieval"
 

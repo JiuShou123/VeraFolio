@@ -1,5 +1,6 @@
 import { unzipSync, type Unzipped } from 'fflate'
 import { digest } from './syncVault'
+import { textUnits } from './markdown'
 
 type Stage = (name: 'parsing' | 'extracting') => Promise<void>
 type Figure = { hash: string; data_url: string }
@@ -228,41 +229,135 @@ function mindmap(data: Bytes, extension: string) {
 
 type PdfImage = { width: number; height: number; bitmap?: ImageBitmap; data: Bytes }
 
-async function pdf(data: Bytes, stage: Stage) {
+async function pdfTask(data: Bytes) {
   const { getDocument, GlobalWorkerOptions, OPS } = await import('pdfjs-dist')
   GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default
   const base = new URL(import.meta.env.DEV ? '/node_modules/pdfjs-dist/' : '/pdfjs/', document.baseURI).href
   const task = getDocument({ data, stopAtErrors: true, isOffscreenCanvasSupported: true,
     cMapUrl: base + 'cmaps/', standardFontDataUrl: base + 'standard_fonts/', wasmUrl: base + 'wasm/' })
+  return { task, OPS }
+}
+
+export async function pagePreview(data: Bytes, number: number) {
+  const { task } = await pdfTask(data)
+  try {
+    const page = await (await task.promise).getPage(number)
+    const viewport = page.getViewport({scale:1})
+    const { width, height } = viewport
+    if (width * height > 1_500_000 || Math.max(width,height) > 4000) return
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    await page.render({canvas, viewport}).promise
+    const png = canvas.toDataURL()
+    if (png.length <= 1_333_350) return png
+  } catch (error) {
+    if (!(error instanceof Error)) throw error
+    return undefined // A failed optional preview leaves the indexed text readable.
+  } finally {
+    await task.destroy()
+  }
+}
+
+async function* pdfImages(page: import('pdfjs-dist').PDFPageProxy, OPS: typeof import('pdfjs-dist').OPS) {
+  let matrix = new DOMMatrix(page.getViewport({ scale: 1 }).transform)
+  const stack: DOMMatrix[] = []
+  const { fnArray, argsArray } = await page.getOperatorList()
+  for (const [i, op] of fnArray.entries()) {
+    const args = argsArray[i]
+    if (op === OPS.save || op === OPS.paintFormXObjectBegin) {
+      stack.push(matrix)
+      if (op === OPS.paintFormXObjectBegin && args[0]) matrix = matrix.multiply(new DOMMatrix(args[0]))
+    } else if (op === OPS.restore || op === OPS.paintFormXObjectEnd) {
+      matrix = stack.pop()!
+    } else if (op === OPS.transform) matrix = matrix.multiply(new DOMMatrix(args))
+    let image: PdfImage
+    if (op === OPS.paintImageXObject || op === OPS.paintImageXObjectRepeat) {
+      const id = argsArray[i][0]
+      const pool = id.startsWith('g_') ? page.commonObjs : page.objs
+      image = await new Promise<PdfImage>((resolve, reject) => pool.get(id, resolve, reject))
+    } else if (op === OPS.paintInlineImageXObject) image = argsArray[i][0]
+    else continue
+    if (!image) throw new Error(invalid)
+    const { width, height, bitmap } = image
+    const canvas = new OffscreenCanvas(width, height)
+    const ctx = canvas.getContext('2d')!
+    if (bitmap) ctx.drawImage(bitmap, 0, 0)
+    else ctx.putImageData(new ImageData(new Uint8ClampedArray(image.data), width, height), 0, 0)
+    const png = await canvas.convertToBlob()
+    const extracted = await figure(new Uint8Array(await png.arrayBuffer()), png.type)
+    const placement = op === OPS.paintImageXObjectRepeat
+      ? matrix.multiply(new DOMMatrix([args[1], 0, 0, args[2], args[3][0], args[3][1]]))
+      : matrix
+    yield { extracted, placement }
+  }
+}
+
+export async function pdfCrop(data: Bytes, number: number, hash: string) {
+  const { task, OPS } = await pdfTask(data)
+  try {
+    const page = await (await task.promise).getPage(number)
+    const { width, height } = page.getViewport({ scale: 1 })
+    for await (const { extracted, placement } of pdfImages(page, OPS)) {
+      if (hash !== extracted.hash) continue
+      const xs = [], ys = []
+      for (const x of [0, 1]) for (const y of [0, 1]) {
+        const point = placement.transformPoint({ x, y })
+        xs.push(point.x / width)
+        ys.push(point.y / height)
+      }
+      const box = [Math.max(0, Math.min(...xs)), Math.max(0, Math.min(...ys)),
+        Math.min(1, Math.max(...xs)), Math.min(1, Math.max(...ys))]
+      const [left, top, right, bottom] = box
+      if (left >= right || top >= bottom) throw new Error(invalid)
+      if (!left && !top && right === 1 && bottom === 1) return { box: null, src: extracted.data_url }
+      const w = (right - left) * width, h = (bottom - top) * height
+      const scale = Math.min(4096 / Math.max(w,h), 2048 / Math.min(w,h))
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.ceil(w * scale)
+      canvas.height = Math.ceil(h * scale)
+      const viewport = page.getViewport({ scale, offsetX: -left * width * scale, offsetY: -top * height * scale })
+      await page.render({ canvas, viewport }).promise
+      return { box, src: canvas.toDataURL() }
+    }
+    throw new Error(invalid)
+  } finally {
+    await task.destroy()
+  }
+}
+
+async function pdf(data: Bytes, stage: Stage) {
+  const { task, OPS } = await pdfTask(data)
   const units: Unit[] = []
   try {
     const document = await task.promise
+    const outline = await document.getOutline()
+    const headings = new Map<number,string>()
+    async function index(items: typeof outline, prefix: string) {
+      for (const item of items) {
+        const title = (prefix + item.title.trim().slice(0,100)).slice(-320)
+        const destination = typeof item.dest === 'string' ? await document.getDestination(item.dest) : item.dest
+        if (destination?.length) {
+          const ref = destination[0]
+          const page = Number.isInteger(ref) ? ref : await document.getPageIndex(ref)
+          headings.set(page + 1, title)
+        }
+        await index(item.items, title + ' / ')
+      }
+    }
+    if (outline) await index(outline, '')
+    let title = ''
     for (let n = 1; n <= document.numPages; n++) {
       const page = await document.getPage(n)
       const { items } = await page.getTextContent()
       const text = items.map(item => 'str' in item ? item.str + (item.hasEOL ? '\n' : '') : '').join('')
-      units.push({ text: text.trim(), label: 'Page ' + n, figures: [] })
+      if (headings.has(n)) title = headings.get(n)!
+      units.push({ text: text.trim(), label: 'Page ' + n + (title ? ' · ' + title : ''), figures: [] })
     }
     await stage('extracting')
     for (const [index, unit] of units.entries()) {
       const page = await document.getPage(index + 1)
-      const { fnArray, argsArray } = await page.getOperatorList()
-      for (const [i, op] of fnArray.entries()) {
-        let image: PdfImage
-        if (op === OPS.paintImageXObject || op === OPS.paintImageXObjectRepeat) {
-          const id = argsArray[i][0]
-          const pool = id.startsWith('g_') ? page.commonObjs : page.objs
-          image = await new Promise<PdfImage>((resolve, reject) => pool.get(id, resolve, reject))
-        } else if (op === OPS.paintInlineImageXObject) image = argsArray[i][0]
-        else continue
-        if (!image) throw new Error(invalid)
-        const { width, height, bitmap } = image
-        const canvas = new OffscreenCanvas(width, height)
-        const ctx = canvas.getContext('2d')!
-        if (bitmap) ctx.drawImage(bitmap, 0, 0)
-        else ctx.putImageData(new ImageData(new Uint8ClampedArray(image.data), width, height), 0, 0)
-        const png = await canvas.convertToBlob()
-        const extracted = await figure(new Uint8Array(await png.arrayBuffer()), png.type)
+      for await (const { extracted } of pdfImages(page, OPS)) {
         if (!unit.figures.some(f => f.hash === extracted.hash)) unit.figures.push(extracted)
       }
       page.cleanup()
@@ -278,13 +373,11 @@ export async function parseDocument(file: File, stage: Stage) {
   await stage('parsing')
   const extension = file.name.split('.').at(-1)!.toLowerCase()
   const topics: string[] = []
-  const units: Unit[] = []
+  let units: Unit[] = []
   if (extension === 'md') {
-    const text = utf8.decode(data).trim()
-    if (!text || text.includes('\0')) throw new Error('请提供含有正文的 UTF-8 文本。')
-    for (const paragraph of text.split(/\f|\r?\n[ \t]*\r?\n/)) {
-      if (paragraph.trim()) units.push({ text: paragraph.trim(), label: 'Page ' + (units.length + 1), figures: [] })
-    }
+    const text = utf8.decode(data)
+    if (!text.trim() || text.includes('\0')) throw new Error('请提供含有正文的 UTF-8 文本。')
+    units = textUnits(text, file.name)
     await stage('extracting')
   } else if (['xmind', 'mm', 'opml'].includes(extension)) {
     units.push(...mindmap(data, extension))

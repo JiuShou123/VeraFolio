@@ -1,35 +1,49 @@
+import { curriculum } from './curriculum.ts'
+import { lessonText } from './lessonText'
+import { MediaStudy } from './MediaStudy'
 import { ExecutionTraceDiagram } from './ExecutionTraceDiagram'
 import { InkLayer } from './Ink'
 import { onlineManager, QueryClient, QueryClientProvider, useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
-import { createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
+import { createRootRoute, createRoute, createRouter, RouterProvider, useLocation } from '@tanstack/react-router'
 import {
   ArrowLeft,
   ArrowRight,
+  ChartNoAxesCombined,
+  ChevronsLeft,
+  ChevronsRight,
   BookOpen,
+  CalendarCheck,
+  ChevronRight,
+  LayoutGrid,
+  FolderClosed,
   Layers,
+  ListChecks,
   NotebookText,
   ChevronDown,
   ChevronUp,
   CircleCheck,
   CircleDashed,
+  Ellipsis,
   List,
-  PanelLeft,
   PanelRight,
   Plus,
   X,
   Zap,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AccessDenied, request, type Action, type Citation, type Space, type Workbench } from './api'
 import { useSyncBadge } from './syncStatus'
-import { HubSync } from './HubSync'
+import { Brand, Home } from './Home'
 import { Connection } from './Connection'
+import { diagnostic } from './filePrivacy'
+import { vaultRecovery } from './persistence'
 import { Conventions } from './Conventions'
 import {
   localDraft,
   localReview,
   practiceSelection,
+  profileConflict,
   removeDrafts,
   retainQuestions,
   server,
@@ -37,9 +51,13 @@ import {
   webOrigin,
 } from './storage'
 import { VisualPractice } from './VisualPractice'
-import { Materials, QuestionEntry, Remove } from './Materials'
-import { CitedPage, Figures, locator, Reading, SourceReview } from './Reading'
+import { KnowledgeFrontier } from './ResearchPanel'
+import { useSourceUpdates } from './LinkedSources'
+import { Materials, QuestionEntry } from './Materials'
+import { ReaderDisplayControls, ReaderPage } from './ReaderDisplay'
+import { CitedPage, Figures, locator, Reading, readingTitle, SourceReview } from './Reading'
 import { Selectable } from './Selection'
+import { Planner } from './Planner'
 import { Flashcards } from './Flashcards'
 import { Generate } from './Generate'
 import { DomainPack, PackPicker } from './packs/DomainPack'
@@ -48,11 +66,12 @@ import { Summary } from './StudySummary'
 import { Quiz } from './Quiz'
 import { masteryBadgeClass, masteryLabel, PersonalHistory, ResultsLedger, ResultsReview } from './Results'
 import { Practice } from './Practice'
-import { Sprint, SprintClock } from './Sprint'
-import { Queue } from './Queue'
+import { Sprint, SprintClock, sprintReason } from './Sprint'
+import { Insights } from './Insights'
 import { Consent, Tutor, WidgetText } from './Tutor'
 import { Privacy } from './Privacy'
 import './quiz.css'
+import './StudyTasks.css'
 import { LanguageProvider, useLanguage } from './language'
 import { MemoryEditor, Brief } from './LearnerMemory'
 import { useSettings } from './Settings'
@@ -63,23 +82,29 @@ const route = createRoute({
   getParentRoute: () => root,
   path: '/',
   validateSearch: (search: Record<string, unknown>) => ({
+    source: typeof search.source === 'string' && /^[\w-]+\/pages\/[1-9]\d*$/.test(search.source) ? search.source : undefined,
     space: typeof search.space === 'string' ? search.space : undefined,
   }),
   component: App,
 })
 const router = createRouter({ routeTree: root.addChildren([route]) })
 
+type StudyTask = 'study-tools' | 'study-summary' | 'flashcards' | 'custom-quiz' | 'study-plan'
+declare module '@tanstack/react-router' {
+  interface HistoryState { studyTask?: StudyTask }
+}
+
 const rightTabs = [
-  { id: 'evidence', label: ['证据与图示', 'Evidence'] },
-  { id: 'ledger', label: ['掌握账本', 'Mastery'] },
-  { id: 'privacy', label: ['模型与隐私', 'Privacy'] },
+  { id: 'evidence', label: ['AI 解析与图解', 'AI Insights'] },
+  { id: 'ledger', label: ['掌握进度', 'Mastery'] },
+  { id: 'privacy', label: ['记忆与同步', 'Memory & Sync'] },
 ] as const
 type RightTab = (typeof rightTabs)[number]['id']
 
 const mobilePanes = [
-  { id: 'left', label: ['资料与目录', 'Sources'] },
-  { id: 'center', label: ['学习主区', 'Study'] },
-  { id: 'right', label: ['证据与账本', 'Review'] },
+  { id: 'left', icon: FolderClosed, short: '资料', label: ['资料与目录', 'Sources'] },
+  { id: 'center', icon: BookOpen, short: '学习', label: ['学习主区', 'Study'] },
+  { id: 'right', icon: ChartNoAxesCombined, short: '解析', label: ['解析与进度', 'Insights'] },
 ] as const
 type MobilePane = (typeof mobilePanes)[number]['id']
 
@@ -103,7 +128,8 @@ function ScopeEditor({
   pending: boolean
   study: (action: Action) => void
 }) {
-  const { t } = useLanguage()
+  const { t, ui } = useLanguage()
+  const lesson = lessonText(space.id, ui)
   const [units, setUnits] = useState(() =>
     Object.entries(space.coverage).map(([name, chapters]) => ({ name, chapters: chapters.join('\n') })),
   )
@@ -131,7 +157,7 @@ function ScopeEditor({
           study({ coverage })
         }}
       >
-        <p className="om-muted-note">{t(`每行一章，需保留当前章节「${space.chapter}」。章节留空表示暂未覆盖。`, `Enter one chapter per line. Keep “${space.chapter}” in scope. Leave a unit blank to exclude it.`)}</p>
+        <p className="om-muted-note">{t(`每行一章，需保留当前章节「${space.chapter}」。章节留空表示暂未覆盖。`, `Enter one chapter per line. Keep “${lesson(space.chapter)}” in scope. Leave a unit blank to exclude it.`)}</p>
         {units.map((unit, i) => (
           <fieldset key={i}>
             <label>
@@ -208,11 +234,11 @@ function SpaceCreateForm({ onCancel }: { onCancel?: () => void }) {
     >
       <label>
         {t('学科名称', 'Subject')}
-        <input name="subject" placeholder={t('例如 数学一', 'e.g. Calculus')} required maxLength={32} pattern=".*\S.*" />
+        <input name="subject" required maxLength={32} pattern=".*\S.*" />
       </label>
       <label>
         {t('当前章节', 'Current chapter')}
-        <input name="chapter" placeholder={t('例如 极限', 'e.g. Limits')} required maxLength={80} pattern=".*\S.*" />
+        <input name="chapter" required maxLength={80} pattern=".*\S.*" />
       </label>
       <PackPicker />
       <div className="flex flex-wrap gap-2">
@@ -227,7 +253,7 @@ function SpaceCreateForm({ onCancel }: { onCancel?: () => void }) {
       </div>
       {create.error && (
         <p role="alert" className="w-full">
-          {create.error.message}
+          {diagnostic(create.error.message)}
         </p>
       )}
     </form>
@@ -253,20 +279,38 @@ function Chapter({
   offlineError: Error | null
 }) {
   const { t, ui } = useLanguage()
+  const lesson = lessonText(space.id, ui)
   const navigate = route.useNavigate()
   const isDesktop = useIsDesktop()
-  const settings = useSettings(space,catalog)
-  const modes = {
-    learn_then_test: t('先学后测', 'Learn first'),
-    direct_test: t('直接测', 'Quiz now'),
-    practice_one_by_one: t('逐题练', 'Practice'),
-  }
+  const settings = useSettings(catalog, { space, refreshHistory: () => refreshWorkspace('history') })
+  const settingsOpen = !!settings.drawer
+  const modes = [
+    ['learn_then_test', t('先学后测', 'Learn first')],
+    ['direct_test', t('直接测', 'Quiz now')],
+    ['practice_one_by_one', t('逐题练', 'Practice')],
+  ] as const
   const [sourceRefresh, setSourceRefresh] = useState<'pending' | 'history' | 'materials'>()
-  const [review, setReview] = useState<{ path: string; quiz: boolean | 'visual' }>()
-  const [showSummary, setShowSummary] = useState(false)
-  const [showDeck, setShowDeck] = useState(false)
+  const sourceParam = route.useSearch().source
+  const initialSource = sourceParam && '/' + space.id + '/documents/' + sourceParam
+  const [review, setReview] = useState<{ path: string; quiz: boolean | 'visual' | 'media' } | undefined>(() =>
+    initialSource && !space.quiz_pending && !space.draft && !space.sprint
+      ? { path: initialSource, quiz: false } : undefined)
+  useEffect(() => {
+    if (initialSource && review?.path !== initialSource)
+      void navigate({ search: { space: space.id }, replace: true })
+  }, [initialSource, review?.path, space.id, navigate])
+  const task = useLocation({ select: location => location.state.studyTask })
+  const [reviewQueue, setReviewQueue] = useState<string[]>([])
+  function openTask(studyTask: StudyTask) {
+    if (task === studyTask) return jumpToCenter(studyTask)
+    void navigate({ search: true, state: { studyTask }, replace: !!task, resetScroll: false })
+  }
+  function closeTask() {
+    if (router.state.location.state.studyTask === task) router.history.back()
+  }
   async function refreshWorkspace(change: 'history' | 'materials', document?: string, excluded?: number[]) {
     // A failed refetch keeps React Query's previous data, including withdrawn passages.
+    if (task === 'study-plan') closeTask()
     setSourceRefresh('pending')
     setReview(undefined)
     try {
@@ -305,15 +349,29 @@ function Chapter({
           : space.material_space && cards[position]
             ? 'reading'
             : 'walkthrough'
-  const defaultTab = stageKey === 'draft' || stageKey === 'walkthrough' ? 'evidence' : 'ledger'
+  const defaultTab = stageKey === 'draft' || stageKey === 'walkthrough' || stageKey === 'reading' ? 'evidence' : 'ledger'
   const showPracticeQueue = !readingMaterials && (stageKey === 'practice' || stageKey === 'sprint')
   const result = stageKey === 'result' ? space.result : null
   const showSources = stageKey !== 'sprint' && stageKey !== 'draft'
   const showReading = showSources && !result && !space.practice && !review
+  const allowTasks = showSources && !sourceRefresh && !space.quiz_pending
+  const toolsTitle = t('学习工具', 'Study tools')
+  const [readingChapter, setReadingChapter] = useState(false)
+  const hasPack = !!space.domain.pack && allowTasks && !result && !space.practice && !showPracticeQueue
+  const showPack = hasPack && !review && !readingChapter
+  const available = {
+    'study-tools': allowTasks,
+    'study-summary': allowTasks && showReading,
+    'custom-quiz': allowTasks && space.material_space && Object.keys(space.quiz_topics).length > 0,
+    flashcards: allowTasks,
+    'study-plan': allowTasks && !server && !space.practice,
+  }
+  const taskOpen = !!task && available[task]
 
   const [leftCollapsed, setLeftCollapsed] = useState(false)
   const [rightCollapsed, setRightCollapsed] = useState(false)
-  const [activeTopPanel, setActiveTopPanel] = useState<'scope' | 'create' | 'sprint' | null>(null)
+  const [activeTopPanel, setActiveTopPanel] = useState<'actions' | 'scope' | 'create' | 'sprint' | null>(null)
+  const moreActions = useRef<HTMLButtonElement>(null)
   const [rightTab, setRightTab] = useState<RightTab>(defaultTab)
   const [mobilePane, setMobilePane] = useState<MobilePane>('center')
   const [progressHost, setProgressHost] = useState<HTMLDivElement | null>(null)
@@ -324,34 +382,79 @@ function Chapter({
   const [online, setOnline] = useState(onlineManager.isOnline())
   useEffect(() => onlineManager.subscribe(setOnline), [])
   const [focusSummary, setFocusSummary] = useState(false)
-  const [scrollTarget, setScrollTarget] = useState<string | null>(null)
+  const [scrollTarget, setScrollTarget] = useState<string | { focusTools: boolean } | null>(null)
+  const nextTarget = useRef<string>(undefined)
   const rightTabRefs = useRef<(HTMLButtonElement | null)[]>([])
   const sprintBarRef = useRef<HTMLElement>(null)
   const prevStage = useRef(stageKey)
+  const previousTask = useRef<StudyTask>(undefined)
+  const readingOffset = useRef(0)
+  const center = useRef<HTMLElement>(null)
 
   const creatingSpace = activeTopPanel === 'create'
   const creating = useIsMutating({ mutationKey: createSpaceKey }) > 0
   const scopeOpen = activeTopPanel === 'scope'
   const sprintOpen = activeTopPanel === 'sprint'
   const toggleTopPanel = (panel: 'scope' | 'create' | 'sprint') =>
-    setActiveTopPanel((current) => (current === panel ? null : panel))
+    setActiveTopPanel((current) => (current !== panel ? panel : isDesktop ? null : 'actions'))
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (prevStage.current === stageKey) return
+    if (stageKey === 'draft') {
+      setMobilePane('center')
+      setScrollTarget('om-pane-center')
+    } else if (prevStage.current === 'draft' && showReading) {
+      setMobilePane('center')
+      setScrollTarget({ focusTools: false })
+    }
+    if (stageKey === 'draft' || prevStage.current === 'draft') setActiveTopPanel(null)
     prevStage.current = stageKey
     setRightTab(defaultTab)
-  }, [stageKey, defaultTab])
+  }, [stageKey, defaultTab, showReading])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const previous = previousTask.current
+    previousTask.current = task
+    if (previous === 'study-plan') setReviewQueue([])
+    if (task && !taskOpen) {
+      void navigate({ search: true, replace: true, resetScroll: false })
+    } else if (task) {
+      setMobilePane('center')
+      setScrollTarget(task)
+    } else if (previous && allowTasks) {
+      setMobilePane('center')
+      setScrollTarget(nextTarget.current ?? { focusTools: true })
+    }
+    nextTarget.current = undefined
+  }, [task])
+
+  useLayoutEffect(() => {
     if (!scrollTarget || (!isDesktop && mobilePane !== 'center')) return
-    const target = document.getElementById(scrollTarget)
-    target?.focus({ preventScroll: true })
-    target?.scrollIntoView({ block: 'start' })
+    const pane = center.current!
+    if (typeof scrollTarget !== 'string') {
+      pane.scrollTop = readingOffset.current
+      const trigger = isDesktop && !leftCollapsed && scrollTarget.focusTools && document.getElementById('open-study-tools')
+      const target = trigger || pane
+      target.focus({ preventScroll: true })
+    } else if (scrollTarget === task || scrollTarget === 'om-pane-center') {
+      pane.scrollTop = 0
+      const target = document.getElementById(scrollTarget) ?? pane
+      target.focus({ preventScroll: true })
+    } else {
+      const target = document.getElementById(scrollTarget)
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: 'start' })
+    }
     setScrollTarget(null)
-  }, [scrollTarget, mobilePane, isDesktop])
+  }, [scrollTarget, mobilePane, isDesktop, task, leftCollapsed])
 
   function jumpToCenter(targetId?: string, event?: React.MouseEvent) {
     setMobilePane('center')
+    if (task && targetId !== task) {
+      event?.preventDefault()
+      nextTarget.current = targetId
+      return closeTask()
+    }
     if (targetId && (!event || !isDesktop)) {
       event?.preventDefault()
       setScrollTarget(targetId)
@@ -359,10 +462,11 @@ function Chapter({
   }
 
   useEffect(() => {
+    if (!isDesktop || settingsOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!isDesktop || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
       const target = event.target as HTMLElement | null
-      if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return
+      if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable || target.closest('dialog'))) return
       const key = event.key.toLowerCase()
       if (key === 'b') {
         event.preventDefault()
@@ -374,13 +478,14 @@ function Chapter({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isDesktop])
+  }, [isDesktop, settingsOpen])
 
-  const { mutate, isPending, error } = useMutation({
+  const { mutate, isPending, error: studyError, variables } = useMutation({
     mutationKey: ['study', space.id],
     networkMode: 'always',
     onMutate: async (action: Action) => {
       setReview(undefined)
+      if (hasPack && 'position' in action) setReadingChapter(true)
       if ('selection' in action) {
         await practiceSelection(space.id, action.practice_token, action.selection).catch(() => {
           throw new Error(t('本机存储不可用。请保留页面并重试。', 'Local storage unavailable. Keep the page open and retry.'))
@@ -400,15 +505,19 @@ function Chapter({
       return updated
     },
     onSuccess: (_, action) => {
-      setShowDeck(false)
-      if ('start_sprint' in action)
-        setActiveTopPanel((panel) => (panel === 'sprint' ? null : panel))
+      if (task) jumpToCenter('om-pane-center')
+      if ('start_sprint' in action || 'end_sprint' in action || 'study_mode' in action) {
+        setActiveTopPanel(null)
+        if (!isDesktop && !task && !space.draft) setScrollTarget('om-pane-center')
+      }
     },
     onError: (_, action) => {
       if ('start_sprint' in action) void client.invalidateQueries({ queryKey: ['space', space.id] })
     },
   })
 
+  const quizError = studyError && 'generate_quiz' in variables ? studyError : null
+  const error = quizError ? null : studyError
   const sources = cards.map(({ citation }) => [citation?.document_id, citation?.page])
   const prefill = useRef<(text: string) => void>(null)
   const showTutor = showReading && !space.quiz_pending && space.tutor_available
@@ -447,24 +556,25 @@ function Chapter({
 
   const source = useQuery({
     queryKey: ['unit', review?.path], queryFn: () => request<Citation>(review!.path),
-    enabled: !!review && review.quiz !== 'visual' && showSources && !space.quiz_pending, gcTime: 0,
+    enabled: !!review && typeof review.quiz === 'boolean' && showSources && !space.quiz_pending, gcTime: 0,
   })
   const citation = review && !review.quiz && showSources && !source.error ? source.data :
-    showReading || (space.material_space && space.sprint && !space.practice) ? card?.citation : null
-  const diagram = showReading && card?.diagram_type === 'circular_queue' ? space.diagram : null
+    (showReading && !showPack) || (space.material_space && space.sprint && !space.practice) ? card?.citation : null
+  const diagram = showReading && !showPack && card?.diagram_type === 'circular_queue' ? space.diagram : null
   const deferred = space.sprint && (
     <>
       <h3 className="om-sprint-deferred">{t('本轮未覆盖', 'Outside this round')}</h3>
       {space.sprint.deferred.map(({ topic, reason }) => (
         <p key={topic} className="om-muted-note">
-          {topic} · {reason}
+          {lesson(topic)} · {sprintReason(reason, ui)}
         </p>
       ))}
     </>
   )
 
+  const sourceNote = useRef<HTMLDetailsElement>(null)
   const rightPane = (
-    <aside key="right" id="om-pane-right" className="om-pane-right" aria-label={t('证据与账本', 'Review')}>
+    <aside key="right" id="om-pane-right" className="om-pane-right" aria-label={t('解析与进度', 'Insights')}>
       {quizDock && <div ref={setSheetHost} className="om-quiz-sheet-host" />}
       <div className="om-right-tabs" role="tablist" aria-label={t('右栏功能切换', 'Review tabs')}>
         {rightTabs.map((tab, idx) => (
@@ -473,7 +583,6 @@ function Chapter({
             ref={(el) => {
               rightTabRefs.current[idx] = el
             }}
-            aria-label={tab.id === 'privacy' && !server ? t('同步与记忆 · 模型与隐私','Sync and memory · Privacy') : undefined}
             id={'om-rtab-' + tab.id}
             type="button"
             role="tab"
@@ -484,7 +593,7 @@ function Chapter({
             onClick={() => setRightTab(tab.id)}
             onKeyDown={(e) => onTabKeyDown(e, idx)}
           >
-            {tab.id === 'privacy' && !server ? t('同步与记忆','Sync & memory') : t(tab.label[0], tab.label[1])}
+            {t(tab.label[0], tab.label[1])}
           </button>
         ))}
       </div>
@@ -498,49 +607,48 @@ function Chapter({
         className="om-right-body"
       >
         {stageKey === 'draft' ? (
-          <div className="om-panel-card">
-            <span className="om-section-title">{t('测验作答中', 'Quiz in progress')}</span>
-            <p className="om-muted-note">
-              {isDesktop
-                ? t('测验进行中已隐藏原文证据与交互图示，请在上方答题卡核对并确认交卷。', 'Citations and diagrams are hidden during the quiz. Check your answers and submit above.')
-                : t('测验进行中已隐藏原文证据与交互图示。请切回「学习主区」完成批量答题卡。', 'Citations and diagrams are hidden during the quiz. Return to Study to complete your answer sheet.')}
-            </p>
-          </div>
+          <p className="om-muted-note">{t('交卷后可查看原文和解析。', 'Sources and explanations are available after submission.')}</p>
         ) : space.quiz_pending ? (
           <div className="om-panel-card">
             <span className="om-section-title">{t('统测尚未交卷', 'Quiz pending')}</span>
-            <p className="om-muted-note">{t('交卷前暂不展示原文证据与交互图示。', 'Citations and diagrams are hidden until submission.')}</p>
+            <p className="om-muted-note">{t('交卷前暂不展示原文、解析与交互图示。', 'Sources, explanations and diagrams are hidden until submission.')}</p>
           </div>
         ) : (
           <>
+            {citation && citation.passage.trim() && <Insights
+              configure={settings.configure}
+              key={[space.id, citation.document_id, citation.page, space.position, review?.path, space.conflict?.active].join(':')}
+              citation={citation} topicIndex={review || space.material_space ? 0 : space.position + 1}
+              topic={review || space.material_space ? '' : card!.topic}
+            />}
             {citation && (
-              <div className="om-evidence">
-                <div className="om-section-header">
-                  <h2 className="om-section-title"><BookOpen aria-hidden /> {t('原文引用证据', 'Source citation')}</h2>
-                  <span className="om-badge om-badge-ok">{locator(t, citation)}</span>
-                </div>
-                <p className="om-muted-note">{citation.document}</p>
+              <details key={space.position + ':' + review?.path} ref={sourceNote} className="om-citation">
+                <summary>
+                  <BookOpen aria-hidden />
+                  {t('查看原文出处', 'View source')} · {t(`第 ${citation.page} 页`, `Page ${citation.page}`)}
+                  <ChevronDown aria-hidden />
+                </summary>
+                <p className="om-muted-note">{citation.document_id ? citation.document : lesson(citation.document)}</p>
                 <Selectable citation={citation}>
                   <blockquote className="om-cite-quote">
                     <CitedPage citation={citation} />
                   </blockquote>
                 </Selectable>
                 <Figures citation={citation} />
-              </div>
+              </details>
             )}
-            {rightTab === 'evidence' && diagram && (
-              <Queue key={space.conflict?.active} {...diagram} />
-            )}
+            {curriculum && diagram && <curriculum.Panel key={space.position}
+              diagram={diagram} visible={rightTab === 'evidence'} active={space.conflict?.active} />}
             <ExecutionTraceDiagram key={space.id} space={space.id} />
-            {!citation && !diagram && (
+            {!citation && !diagram && (review?.quiz === 'media' || result || space.practice) && (
               <div className="om-panel-card">
-                <span className="om-section-title">{t('原文证据', 'Citation')}</span>
+                <span className="om-section-title">{t('原文出处', 'Citation')}</span>
                 <p className="om-muted-note">
-                  {result
-                    ? t('可在逐题回顾中点击「回到原文」查看各题出处。', 'Choose “View source” when reviewing an answer to see its citation.')
-                    : space.practice
-                      ? t('提交本题后可在练习卡内查看原文证据。', 'Submit your answer to see its citation.')
-                      : t('当前章节暂无可展示的原文证据，可在左侧导入学习资料。', 'No citations for this chapter. Import materials in Sources.')}
+                  {review?.quiz === 'media'
+                    ? t('选择字幕或笔记可定位到对应时间。', 'Select a caption or note to jump to its timestamp.')
+                    : result
+                      ? t('可在逐题回顾中点击「回到原文」查看各题出处。', 'Choose “View source” when reviewing an answer to see its citation.')
+                      : t('提交本题后可在练习卡内查看原文出处。', 'Submit your answer to see its citation.')}
                 </p>
               </div>
             )}
@@ -573,7 +681,7 @@ function Chapter({
         )}
         {sourceRefresh ? null : stageKey === 'draft' ? (
           <div className="om-panel-card">
-            <span className="om-section-title">{t('掌握账本', 'Mastery ledger')}</span>
+            <span className="om-section-title">{t('掌握进度', 'Mastery')}</span>
             <p className="om-muted-note">
               {t('交卷后，系统将重放作答记录，更新考点掌握状态与补弱队列。', 'After submission, your attempts update topic mastery and the review queue.')}
             </p>
@@ -584,6 +692,7 @@ function Chapter({
             result={result}
             pending={isPending}
             study={mutate}
+            showPreview={!isDesktop && mobilePane === 'right' && rightTab === 'ledger'}
             autoFocusSummary={focusSummary}
             onSummaryFocused={() => setFocusSummary(false)}
             onJumpToCenter={jumpToCenter}
@@ -596,17 +705,17 @@ function Chapter({
                 className="flex-col items-start text-left"
                 key={topic}
                 disabled={isPending || space.sprint_done.includes(topic)}
-                aria-label={t('练习 · ', 'Practice · ') + topic}
+                aria-label={t('练习 · ', 'Practice · ') + lesson(topic)}
                 onClick={() => {
                   setMobilePane('center')
                   mutate({ practice: topic, round_token: space.practice?.round_token ?? space.id })
                 }}
               >
                 <span>
-                  {topic} · {minutes} {t('分钟', 'min')}
+                  {lesson(topic)} · {minutes} {t('分钟', 'min')}
                 </span>
                 <small className="text-[var(--ink-muted)]">
-                  {space.sprint_done.includes(topic) ? t('已记录', 'Recorded') : reason}
+                  {space.sprint_done.includes(topic) ? t('已记录', 'Recorded') : sprintReason(reason, ui)}
                 </small>
               </button>
             ))}
@@ -619,7 +728,7 @@ function Chapter({
                   mutate({ practice: topic, round_token: space.id })
                 }}
               >
-                {t('AI 变式 ·', 'AI variant ·')} {topic}
+                {t('AI 变式 ·', 'AI variant ·')} {lesson(topic)}
               </button>
             ))}
             {space.sprint && space.sprint.review_minutes > 0 && (
@@ -643,7 +752,7 @@ function Chapter({
         ) : (
           <div className="om-panel-card">
             <div className="om-section-header">
-              <span className="om-section-title">{t('掌握账本', 'Mastery ledger')}</span>
+              <span className="om-section-title">{t('掌握进度', 'Mastery')}</span>
               <span className="om-badge">{t('待测验', 'Quiz pending')}</span>
             </div>
             <p className="om-muted-note">
@@ -663,6 +772,8 @@ function Chapter({
             )}
           </div>
         )}
+        {!space.quiz_pending && !sourceRefresh && !space.practice && space.cards.length>0 &&
+          <KnowledgeFrontier space={space.id} key={JSON.stringify([space.id,space.coverage,sources,space.personal_summary?.mastery])}/>}
       </div>
 
       <div
@@ -682,22 +793,65 @@ function Chapter({
             <span className={backendBadge.tone}>{backendBadge.label}</span>
           </div>
           {rightTab === 'privacy' && <div ref={setSyncHost} className="contents" />}
-          <Connection open />
+          <Connection />
         </section>
       </div>
     </aside>
   )
 
   const centerPane = (
-    <section key="center" className="om-pane-center om-scroll-pane" aria-label={t('学习主区', 'Study')}>
-      <div className="om-focus-inner">
+    <section key="center" id="om-pane-center" className="om-pane-center om-scroll-pane" ref={center}
+      onScroll={event => {
+        if (!task && allowTasks && event.currentTarget.clientHeight) readingOffset.current = event.currentTarget.scrollTop
+      }}
+      aria-label={t('学习主区', 'Study')} tabIndex={-1}>
+      <ReaderPage>
+        {taskOpen && task === 'study-tools' && (
+          <section className="study-task" id="study-tools" aria-label={toolsTitle} tabIndex={-1}>
+            <header>
+              <button aria-label={t('返回学习', 'Back to study')} onClick={closeTask}><ArrowLeft aria-hidden /></button>
+              <h1>{toolsTitle}</h1>
+            </header>
+            <div className="study-tools-grid">
+              {([
+                ['study-summary', NotebookText, t('资料信息汇总', 'Study summary'),
+                  t('按大纲整理原文，制作复习播客。', 'Organize passages and make a review podcast.')],
+                ['custom-quiz', ListChecks, t('按需组卷', 'Custom quiz'),
+                  t('选好章节、考点和题数，开始测验。', 'Pick chapters, topics and a question count.')],
+                ['flashcards', Layers, t('生成闪卡', 'Create flashcards'),
+                  t('编辑问答卡和填空卡，导出到 Anki。', 'Edit prompts and answers, then export to Anki.')],
+                ['study-plan', CalendarCheck, t('错题本与计划', 'Mistakes and plan'),
+                  t('重练错题，在看板和日历里安排复习。', 'Retry mistakes and plan reviews on a board or calendar.')],
+              ] as const).map(([id, Icon, name, hint]) => available[id] && (
+                <button key={id} aria-labelledby={id + '-name'} aria-describedby={id + '-hint'} onClick={() => openTask(id)}>
+                  <Icon aria-hidden />
+                  <strong id={id + '-name'}>{name}</strong>
+                  <span id={id + '-hint'}>{hint}</span>
+                  <ChevronRight aria-hidden />
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+        {available['study-plan'] && <div className="contents" hidden={taskOpen && task !== 'study-plan'}>
+          <Planner key={space.id} space={space.id} queue={task === 'study-plan' ? reviewQueue : null}
+            setQueue={queue => {
+              if (queue === null) return closeTask()
+              setReviewQueue(queue)
+              if (task !== 'study-plan') openTask('study-plan')
+            }} />
+        </div>}
+        {available.flashcards && <Flashcards space={space} active={task === 'flashcards'} close={closeTask} />}
+        {available['study-summary'] && <Summary space={space} active={task === 'study-summary'} close={closeTask} />}
+        {available['custom-quiz'] && <Generate space={space} active={task === 'custom-quiz'} close={closeTask}
+          pending={isPending} error={quizError} start={generate_quiz => mutate({ generate_quiz })} />}
+        <div className="contents" hidden={taskOpen}>
         {!server && !sourceRefresh && !space.practice && <Brief space={space} />}
-        {space.domain.pack && showReading && !sourceRefresh && !space.quiz_pending &&
-          <DomainPack key={space.id + space.domain.pack} space={space} />}
-        {showDeck && showSources && !sourceRefresh && !space.quiz_pending &&
-          <Flashcards space={space} close={() => setShowDeck(false)} />}
-        {showSummary && showReading && !sourceRefresh && !space.quiz_pending &&
-          <Summary space={space} close={() => setShowSummary(false)} />}
+        {hasPack && <div className="contents" hidden={!!review}>
+          <DomainPack key={space.id + space.domain.pack} space={space}
+            reading={readingChapter} onRead={setReadingChapter} />
+        </div>}
+        <div className="contents" hidden={showPack}>
         {space.draft && (
           <Quiz
             key={space.draft.batch_token}
@@ -715,8 +869,11 @@ function Chapter({
           />
         )}
         {sourceRefresh && !space.practice ? null : review && showSources ? (
+          review.quiz === 'media' ? <MediaStudy key={review.path} path={review.path} close={()=>setReview(undefined)} /> :
           review.quiz === 'visual' ? <VisualPractice key={review.path} space={space.id} path={review.path} close={() => setReview(undefined)} /> :
-          <SourceReview key={review.path + review.quiz} source={source} quiz={review.quiz} close={() => setReview(undefined)} />
+          <SourceReview sourceNote={sourceNote} key={review.path + review.quiz} source={source} quiz={review.quiz}
+            close={() => setReview(undefined)}
+            renderMarkdown={unit => <WidgetText space={space} text={unit.page_text} citation={unit} field="source" />} />
         ) : result ? (
           <ResultsReview space={space} result={result} pending={isPending} study={mutate} />
         ) : space.practice || showPracticeQueue ? (
@@ -733,7 +890,7 @@ function Chapter({
               <div className="om-card-header">
                 <div>
                   <div className="eyebrow">{t('逐题练 · 待选题', 'Practice · Choose a question')}</div>
-                  <h1>{space.chapter}</h1>
+                  <h1>{lesson(space.chapter)}</h1>
                 </div>
               </div>
               <p>{t('当前考点已核验题池已完成，可选择以下 AI 变式继续练习。', 'You finished the verified questions. Choose an AI variant to keep practicing.')}</p>
@@ -745,7 +902,7 @@ function Chapter({
                     disabled={isPending}
                     onClick={() => mutate({ practice: topic, round_token: space.id })}
                   >
-                    {t('开始 AI 变式 ·', 'Start AI variant ·')} {topic}
+                    {t('开始 AI 变式 ·', 'Start AI variant ·')} {lesson(topic)}
                   </button>
                 ))}
               </div>
@@ -755,25 +912,35 @@ function Chapter({
           <article className="om-card" aria-label={t('学习区', 'Study area')}>
             {space.conflict && <Conventions conflict={space.conflict} pending={isPending} study={mutate} />}
             {!card && !questions.length && (
-              <>
-                <h1>{space.chapter}</h1>
-                <p>{space.study_mode === 'learn_then_test' ? t('本章暂无讲解卡', 'No lessons yet') : t('本章暂无题目', 'No questions yet')}</p>
-              </>
+              <div className="om-empty-chapter">
+                <BookOpen aria-hidden />
+                <h1>{lesson(space.chapter)}</h1>
+                <p className="om-muted-note">
+                  {space.study_mode === 'learn_then_test' ? t('本章暂无讲解卡', 'No lessons yet') : t('本章暂无题目', 'No questions yet')}
+                  {showSources && isDesktop && !leftCollapsed && t('，请从左侧「导入资料」开始。', '. Choose Import materials on the left to start.')}
+                </p>
+                {showSources && (!isDesktop || leftCollapsed) && (
+                  <a href="#om-pane-left" onClick={() => {
+                    setLeftCollapsed(false)
+                    setMobilePane('left')
+                  }}>
+                    {t('前往资料', 'Go to Sources')} <ArrowRight aria-hidden />
+                  </a>
+                )}
+              </div>
             )}
             {card && (
               <>
-                <div className="om-reading-title">
-                  <h1 aria-live="polite">{card.title}</h1>
-                  <span>{space.material_space ? t('资料回看', 'Source review') : t('本章精读', 'Chapter reading')}</span>
-                </div>
-                <InkLayer citation={space.quiz_pending ? undefined : card.citation}>
-                  <WidgetText text={card.body} space={space} onPrompt={showTutor ? text => prefill.current!(text) : undefined}
+                <InkLayer heading={<><h1 aria-live="polite">{space.material_space && card.citation && !space.quiz_pending
+                  ? readingTitle(t, card.citation) : lesson(card.title)}</h1><ReaderDisplayControls /></>}
+                  citation={space.quiz_pending ? undefined : card.citation}>
+                  <WidgetText text={lesson(card.body)} space={space} onPrompt={showTutor ? text => prefill.current!(text) : undefined}
                     citation={space.quiz_pending ? undefined : card.citation} field={space.material_space ? 'source' : 'body'} />
                 </InkLayer>
                 {card.citation && !space.quiz_pending && <Figures citation={card.citation} />}
                 {card.comparison ? (
                   <table className="comparison">
-                    <caption>{card.formula}</caption>
+                    <caption>{lesson(card.formula)}</caption>
                     <thead>
                       <tr>
                         <th>{t('结构', 'Structure')}</th>
@@ -784,8 +951,8 @@ function Chapter({
                     <tbody>
                       {card.comparison.map(([name, rule, order]) => (
                         <tr key={name}>
-                          <th scope="row">{name}</th>
-                          <td>{rule}</td>
+                          <th scope="row">{lesson(name)}</th>
+                          <td>{lesson(rule)}</td>
                           <td>
                             {[...order].map((letter) => (
                               <span key={letter}>{letter}</span>
@@ -807,6 +974,7 @@ function Chapter({
                 {card.citation && (
                   <Reading
                     key={card.topic + '-' + space.conflict?.active}
+                    sourceNote={sourceNote}
                     citation={card.citation}
                     url={space.material_space ? undefined : `/${space.id}/steps/${position}`}
                   />
@@ -837,6 +1005,11 @@ function Chapter({
                   ) : (
                     server && space.tutor_available && <Tutor key={card.topic} space={space} topic={card.topic} />
                   )
+                )}
+                {!isDesktop && !space.reading_only && !space.quiz_pending && !space.sprint && position < cards.length - 1 && (
+                  <button className="self-start" disabled={isPending} onClick={() => mutate({ study_mode: 'direct_test' })}>
+                    {t('直接开始本章测验', 'Start chapter quiz')} <ArrowRight aria-hidden />
+                  </button>
                 )}
                 <nav className="om-card-footer" aria-label={t('讲解卡', 'Lesson cards')}>
                   <button
@@ -883,8 +1056,96 @@ function Chapter({
             <Tutor space={space} prefill={prefill} />
           </div>
         )}
-      </div>
+        </div>
+        </div>
+      </ReaderPage>
     </section>
+  )
+
+  const title = space.subject + ' · ' + lesson(space.chapter)
+  const status = <span className={'om-sync-badge ' + backendBadge.tone} aria-live="polite">{backendBadge.label}</span>
+  const syncFailed = backendBadge.tone === 'om-badge om-badge-err'
+  const modePicker = (
+    <div className="om-segmented" role="group" aria-label={t('学习模式', 'Study mode')}>
+      {modes.map(([mode, label]) => (
+        <button
+          type="button"
+          key={mode}
+          aria-label={label}
+          aria-pressed={mode === space.study_mode}
+          disabled={isPending || !!space.sprint}
+          onClick={() => {
+            setMobilePane('center')
+            mutate({ study_mode: mode })
+          }}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+  const addLabel = creatingSpace ? t('取消新建', 'Cancel creation') : t('新建空间', 'New space')
+  const addSpace = (
+    <button
+      type="button"
+      className="om-space-add"
+      aria-label={addLabel}
+      title={addLabel}
+      disabled={creating}
+      aria-expanded={creatingSpace}
+      onClick={() => toggleTopPanel('create')}
+    >
+      {creatingSpace ? <X aria-hidden /> : <Plus aria-hidden />}
+      {!isDesktop && addLabel}
+    </button>
+  )
+  const spaceBar = (
+    <div className="om-topbar-left">
+      <div className="om-home-row">
+        <a href="/" aria-label={t('返回首页', 'Back to home')} title={t('返回首页', 'Back to home')}><Brand /></a>
+        <button
+          type="button"
+          className="om-icon-btn om-desktop-only"
+          aria-label={t('折叠左栏', 'Toggle sources')}
+          aria-expanded={!leftCollapsed}
+          aria-controls="om-pane-left"
+          title={t('折叠/展开左栏 (Ctrl+B)', 'Toggle sources (Ctrl+B)')}
+          onClick={() => setLeftCollapsed((v) => !v)}
+        >
+          {leftCollapsed ? <ChevronsRight aria-hidden /> : <ChevronsLeft aria-hidden />}
+        </button>
+      </div>
+      <div className="om-space-wrap">
+        <BookOpen className="om-desktop-only" aria-hidden />
+        <select
+          className="om-space-select"
+          aria-label={t('切换学习空间', 'Switch space')}
+          title={title}
+          disabled={creating}
+          value={space.id}
+          onChange={(e) => void navigate({ search: { space: e.target.value } })}
+        >
+          {catalog.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.id === space.id && space.domain.pack && t(...packs.get(space.domain.pack)!.name) + ' · '}
+              {item.subject} · {lessonText(item.id, ui)(item.chapter)}
+            </option>
+          ))}
+        </select>
+        {!isDesktop ? (
+          <button
+            ref={moreActions}
+            className="om-icon-btn"
+            aria-label={t('更多学习操作', 'More study actions')}
+            aria-expanded={!!activeTopPanel}
+            aria-controls="om-study-actions"
+            onClick={() => setActiveTopPanel(activeTopPanel ? null : 'actions')}
+          >
+            {activeTopPanel ? <X aria-hidden /> : <Ellipsis aria-hidden />}
+          </button>
+        ) : addSpace}
+      </div>
+    </div>
   )
 
   return (
@@ -894,60 +1155,26 @@ function Chapter({
       preview: previewHost, previewToken, setPreviewToken,
       sync: syncHost, offline, staleSources: !!sourceRefresh, jumpToCenter,
     }}>
-      <div className="om-topbar-wrap">
+      {settingsOpen && (
+        <header className="om-settings-banner">
+          <Brand />
+          <span className="om-current-space" title={title}>{title}</span>
+          {status}
+        </header>
+      )}
+      <div className="om-topbar-wrap" hidden={settingsOpen} onKeyDown={event => {
+        if (!isDesktop && activeTopPanel && event.key === 'Escape') {
+          setActiveTopPanel(null)
+          moreActions.current!.focus()
+        }
+      }}>
         <div className="om-topbar">
-          <div className="om-topbar-left">
-            <button
-              type="button"
-              className="om-icon-btn om-desktop-only"
-              aria-label={t('折叠左栏', 'Toggle sources')}
-              aria-expanded={!leftCollapsed}
-              aria-controls="om-pane-left"
-              title={t('折叠/展开左栏 (Ctrl+B)', 'Toggle sources (Ctrl+B)')}
-              onClick={() => setLeftCollapsed((v) => !v)}
-            >
-              <PanelLeft aria-hidden />
-            </button>
-            <div className="om-brand">
-              <img src="/brand/color-logo.svg" alt="" width="32" height="32" />
-              <span className="om-word">
-                <img src="/brand/topbar-word.svg" alt="VeraFolio" width="90" height="29" />
-                <img src="/brand/dark-word.svg" alt="VeraFolio" width="120" height="29" />
-              </span>
-              {ui === 'zh-CN' && <span>知隅</span>}
-            </div>
-            <div className="om-space-wrap">
-              <select
-                className="om-space-select"
-                aria-label={t('切换学习空间', 'Switch space')}
-                disabled={creating}
-                value={space.id}
-                onChange={(e) => void navigate({ search: { space: e.target.value } })}
-              >
-                {catalog.map((item) => (
-                  <option key={item.id} value={item.id}>
-                      {item.id === space.id && space.domain.pack && t(...packs.get(space.domain.pack)!.name) + ' · '}
-                    {item.subject} · {item.chapter}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="om-space-add"
-                aria-label={creatingSpace ? t('取消新建', 'Cancel creation') : t('新建空间', 'New space')}
-                disabled={creating}
-                aria-expanded={creatingSpace}
-                onClick={() => toggleTopPanel('create')}
-              >
-                {creatingSpace ? <X aria-hidden /> : <Plus aria-hidden />}
-                <span className="om-space-add-text">{creatingSpace ? t('取消', 'Cancel') : t('新建空间', 'New space')}</span>
-              </button>
-            </div>
-            {!isDesktop && settings.trigger}
-          </div>
-
+          {isDesktop && spaceBar}
           <header className="om-topbar-banner">
-            <div className="om-topbar-row">
+            {!isDesktop && spaceBar}
+            {!isDesktop && syncFailed && <div className="om-sync-error">{status}</div>}
+            <div id="om-study-actions" className={isDesktop ? 'om-topbar-row' : 'om-study-actions'} hidden={!isDesktop && !activeTopPanel}>
+              {!isDesktop && modePicker}
               <div className="om-topbar-center">
                 <button
                   type="button"
@@ -956,9 +1183,9 @@ function Chapter({
                   aria-expanded={scopeOpen}
                   onClick={() => toggleTopPanel('scope')}
                 >
-                  <span className="om-scope-label"><BookOpen aria-hidden />{t('当前范围', 'Scope')}</span>
+                  <span className="om-scope-label">{t('当前范围', 'Scope')}</span>
                   <span className="sr-only">
-                    {space.subject} · {space.chapter}
+                    {space.subject} · {lesson(space.chapter)}
                   </span>
                   <span className="om-scope-count">
                     {coveredUnits}/{coverageEntries.length} <span>{t('单元', coverageEntries.length === 1 ? 'unit' : 'units')}</span>
@@ -977,22 +1204,7 @@ function Chapter({
               </div>
 
               <div className="om-topbar-right">
-                <div className="om-segmented" role="group" aria-label={t('学习模式', 'Study mode')}>
-                  {(Object.keys(modes) as Workbench['study_mode'][]).map((mode) => (
-                    <button
-                      type="button"
-                      key={mode}
-                      aria-pressed={mode === space.study_mode}
-                      disabled={isPending || !!space.sprint}
-                      onClick={() => {
-                        setMobilePane('center')
-                        mutate({ study_mode: mode })
-                      }}
-                    >
-                      {modes[mode]}
-                    </button>
-                  ))}
-                </div>
+                {isDesktop && modePicker}
                 <button
                   type="button"
                   className="om-sprint-btn"
@@ -1021,9 +1233,9 @@ function Chapter({
                       : t('10 分钟冲刺', '10 min sprint')}
                   </span>
                 </button>
-                {(!server || server !== webOrigin) && (
-                  <span className={(server ? 'om-desktop-only ' : 'om-sync-badge ') + backendBadge.tone}>{backendBadge.label}</span>
-                )}
+                {!isDesktop && addSpace}
+                {!isDesktop && <span className="om-current-space">{title}</span>}
+                {(isDesktop ? syncFailed || !server || server !== webOrigin : !syncFailed) && status}
                 <button
                   type="button"
                   className="om-icon-btn om-desktop-only"
@@ -1035,7 +1247,6 @@ function Chapter({
                 >
                   <PanelRight aria-hidden />
                 </button>
-                {isDesktop && settings.trigger}
               </div>
             </div>
 
@@ -1052,8 +1263,8 @@ function Chapter({
                           {complete ? t('已覆盖', 'Covered') : count ? t('部分覆盖', 'Partial') : t('未覆盖', 'Uncovered')}
                         </span>
                         <span>
-                          {name}
-                          {chapters.length ? ' · ' + chapters.join('、') : ''}
+                          {lesson(name)}
+                          {chapters.length ? ' · ' + chapters.map(lesson).join(t('、', ', ')) : ''}
                         </span>
                       </li>
                     )
@@ -1130,10 +1341,15 @@ function Chapter({
             key={pane.id}
             type="button"
             className="om-mobile-pane-btn"
+            aria-label={t(pane.label[0], pane.label[1])}
+            aria-controls={'om-pane-' + pane.id}
             aria-pressed={mobilePane === pane.id}
-            onClick={() => setMobilePane(pane.id)}
+            onClick={() => {
+              setActiveTopPanel(null)
+              setMobilePane(pane.id)
+            }}
           >
-            {t(pane.label[0], pane.label[1])}
+            <pane.icon aria-hidden /> {t(pane.short, pane.label[1])}
           </button>
         ))}
       </div>
@@ -1160,143 +1376,126 @@ function Chapter({
             )}
             {error && (
               <p role="alert" className="om-offline-alert om-error-alert">
-                {error.message}
+                {diagnostic(error.message)}
               </p>
             )}
           </div>
         )}
 
-        <aside id="om-pane-left" className="om-pane-left" aria-label={t('资料与目录', 'Sources')}>
-          {showSources ? (
-            <section className="om-pane-section">
-              <Materials workbench={space} open={(doc, page, quiz) => {
-                const index = cards.findIndex(card => card.citation?.document_id === doc && card.citation.page === page)
-                setMobilePane('center')
-                if (quiz === 'visual' || index < 0 || (quiz && (space.reading_only || server))) {
-                  setReview({ path: `/${space.id}/documents/${doc}/pages/${page}`, quiz })
-                } else if (quiz) mutate({ quiz_document: doc })
-                else mutate({ position: index })
-              }} refresh={(doc, pages) => refreshWorkspace('materials', doc, pages)} />
-            </section>
-          ) : (
-            <section className="om-pane-section">
-              <p className="om-muted-note">
-                {space.draft ? t('测验进行中，学习资料与章节目录已暂时隐藏。', 'Sources and outline are hidden during the quiz.') : t('冲刺进行中，可专注于当前优先任务。', 'Sprint in progress. Focus on your priorities.')}
-              </p>
-              {quizDock && <div ref={setProgressHost} />}
-            </section>
-          )}
-          {showSources && card && (
-            <section className="om-pane-section">
-              <div className="om-section-header">
-                <h2 className="om-section-title">
-                  <List aria-hidden />
-                  {t('本章目录', 'Chapter outline')}
-                </h2>
-                <span className="om-muted-note">{cards.length} {t('个考点', cards.length === 1 ? 'topic' : 'topics')}</span>
-              </div>
-              <nav className="om-outline" aria-label={t('本章目录', 'Chapter outline')}>
-                {cards.map(({ topic }, index) => {
-                  const masteryState = space.result?.summary.mastery[topic]
-                  const badge = masteryState
-                    ? { label: masteryLabel(t, masteryState), tone: masteryBadgeClass(masteryState) }
-                    : space.material_space && space.candidate_topics.includes(topic)
-                      ? { label: t('待练习', 'Practice due'), tone: 'om-badge om-badge-accent' }
-                      : index === position && !space.practice && !space.quiz_pending
-                        ? { label: t('阅读中', 'Reading'), tone: 'om-badge om-badge-accent' }
-                        : null
-                  return (
-                    <button
-                      key={topic}
-                      className="om-topic-btn"
-                      disabled={isPending}
-                      aria-current={position === index ? 'step' : undefined}
-                      onClick={() => {
-                        setMobilePane('center')
-                        mutate({ position: index })
-                      }}
-                    >
-                      <span className="truncate flex-1">{topic}</span>
-                      {badge && <span className={badge.tone + ' om-topic-badge'}>{badge.label}</span>}
+        <aside id="om-pane-left" className="om-pane-left" aria-label={t('资料与目录', 'Sources')} tabIndex={-1}>
+          <div className="om-source-scroll">
+            {showSources ? (
+              <section className="om-pane-section">
+                <Materials workbench={space} open={(doc, page, quiz) => {
+                  const index = cards.findIndex(card => card.citation?.document_id === doc && card.citation.page === page)
+                  setMobilePane('center')
+                  if (quiz === 'media' || quiz === 'visual' || index < 0 || (quiz && (space.reading_only || server))) {
+                    const part = quiz === 'media' ? 'media' : 'pages/' + page
+                    setReview({ path: `/${space.id}/documents/${doc}/${part}`, quiz })
+                    jumpToCenter('om-pane-center')
+                  } else if (quiz) mutate({ quiz_document: doc })
+                  else mutate({ position: index })
+                }} refresh={(doc, pages) => refreshWorkspace('materials', doc, pages)} />
+              </section>
+            ) : (
+              <section className="om-pane-section">
+                {quizDock ? <div ref={setProgressHost} /> : space.draft ? (
+                  <>
+                    <p className="om-muted-note">{t('交卷后可查看学习资料。', 'Materials are available after submission.')}</p>
+                    <button onClick={() => jumpToCenter('om-pane-center')}>
+                      <ArrowLeft aria-hidden /> {t('返回测验', 'Return to quiz')}
                     </button>
-                  )
-                })}
-              </nav>
-            </section>
-          )}
-          {!sourceRefresh && !card && result && (
-            <section className="om-pane-section">
-              <div className="om-section-header">
-                <h2 className="om-section-title">
-                  <List aria-hidden />
-                  {t('本章考点', 'Chapter topics')}
-                </h2>
-                <span className="om-muted-note">{result.attempts.length} {t('个考点', result.attempts.length === 1 ? 'topic' : 'topics')}</span>
-              </div>
-              <nav className="om-outline" aria-label={t('本章考点', 'Chapter topics')}>
-                {result.attempts.map(({ topic, question_id }) => {
-                  const state = result.summary.mastery[topic]
-                  const label = (
-                    <>
-                      <span className="truncate flex-1">{topic}</span>
-                      {state && (
-                        <span className={masteryBadgeClass(state) + ' om-topic-badge'}>
-                          {masteryLabel(t, state)}
-                        </span>
-                      )}
-                    </>
-                  )
-                  return space.practice ? (
-                    <div key={question_id} className="om-topic-row">{label}</div>
-                  ) : (
-                    <a
-                      key={question_id}
-                      href={'#' + question_id}
-                      className="om-topic-btn"
-                      onClick={(event) => jumpToCenter(question_id, event)}
-                    >
-                      {label}
-                    </a>
-                  )
-                })}
-              </nav>
-            </section>
-          )}
-          {showReading && !sourceRefresh && !space.quiz_pending &&
-            <button className="om-study-action" aria-expanded={showSummary} onClick={() => {
-              setShowDeck(false)
-              setShowSummary(true)
-              jumpToCenter('study-summary')
-            }}><NotebookText aria-hidden /> {t('资料信息汇总', 'Study summary')}</button>}
-          {showSources && !sourceRefresh && !space.quiz_pending && space.material_space &&
-            <Generate space={space} pending={isPending} start={generate_quiz =>
-              mutate({ generate_quiz }, { onSuccess: () => jumpToCenter() })} />}
-          {showSources && !sourceRefresh && !space.quiz_pending &&
-            <button className="om-study-action" aria-expanded={showDeck} onClick={() => {
-              setShowSummary(false)
-              setShowDeck(true)
-              jumpToCenter('flashcards')
-            }}><Layers aria-hidden /> {t('生成闪卡', 'Create flashcards')}</button>}
-          <section className="om-pane-section om-pane-footer">
-            <div className="om-delete-actions">
-              <Remove
-                type="学习记录"
-                name={space.subject + ' · ' + space.chapter}
-                path={'/' + space.id + '/history'}
-                onRemoved={() => refreshWorkspace('history')}
-              />
-              <Remove
-                type="空间"
-                name={space.subject + ' · ' + space.chapter}
-                path={'/' + space.id}
-                onRemoved={async () => {
-                  await removeDrafts((id) => id === space.id).catch(() => {})
-                  window.location.replace('/')
-                }}
-              />
-            </div>
+                  </>
+                ) : <p className="om-muted-note">{t('冲刺进行中，可专注于当前优先任务。', 'Sprint in progress. Focus on your priorities.')}</p>}
+              </section>
+            )}
+            {showSources && card && (
+              <section className="om-pane-section">
+                <div className="om-section-header">
+                  <h2 className="om-section-title">
+                    <List aria-hidden />
+                    {t('本章目录', 'Chapter outline')}
+                  </h2>
+                  <span className="om-muted-note">{cards.length} {t('个考点', cards.length === 1 ? 'topic' : 'topics')}</span>
+                </div>
+                <nav className="om-outline" aria-label={t('本章目录', 'Chapter outline')}>
+                  {cards.map(({ topic, citation }, index) => {
+                    const masteryState = space.result?.summary.mastery[topic]
+                    const badge = masteryState
+                      ? { label: masteryLabel(t, masteryState), tone: masteryBadgeClass(masteryState) }
+                      : space.material_space && space.candidate_topics.includes(topic)
+                        ? { label: t('待练习', 'Practice due'), tone: 'om-badge om-badge-accent' }
+                        : index === position && !space.practice && !space.quiz_pending
+                          ? { label: t('阅读中', 'Reading'), tone: 'om-badge om-badge-accent' }
+                          : null
+                    return (
+                      <button
+                        key={topic}
+                        className="om-topic-btn"
+                        disabled={isPending}
+                        aria-current={position === index ? 'step' : undefined}
+                        onClick={() => {
+                          setMobilePane('center')
+                          mutate({ position: index })
+                        }}
+                      >
+                        <span className="grow min-w-0">{space.material_space && citation && !space.quiz_pending
+                          ? readingTitle(t, citation) : lesson(topic)}</span>
+                        {badge && <span className={badge.tone + ' om-topic-badge'}>{badge.label}</span>}
+                      </button>
+                    )
+                  })}
+                </nav>
+              </section>
+            )}
+            {!sourceRefresh && !card && result && (
+              <section className="om-pane-section">
+                <div className="om-section-header">
+                  <h2 className="om-section-title">
+                    <List aria-hidden />
+                    {t('本章考点', 'Chapter topics')}
+                  </h2>
+                  <span className="om-muted-note">{result.attempts.length} {t('个考点', result.attempts.length === 1 ? 'topic' : 'topics')}</span>
+                </div>
+                <nav className="om-outline" aria-label={t('本章考点', 'Chapter topics')}>
+                  {result.attempts.map(({ topic, question_id }) => {
+                    const state = result.summary.mastery[topic]
+                    const label = (
+                      <>
+                        <span className="grow min-w-0">{lesson(topic)}</span>
+                        {state && (
+                          <span className={masteryBadgeClass(state) + ' om-topic-badge'}>
+                            {masteryLabel(t, state)}
+                          </span>
+                        )}
+                      </>
+                    )
+                    return space.practice ? (
+                      <div key={question_id} className="om-topic-row">{label}</div>
+                    ) : (
+                      <a
+                        key={question_id}
+                        href={'#' + question_id}
+                        className="om-topic-btn"
+                        onClick={(event) => jumpToCenter(question_id, event)}
+                      >
+                        {label}
+                      </a>
+                    )
+                  })}
+                </nav>
+              </section>
+            )}
+          </div>
+          <footer className="om-pane-footer">
+            {allowTasks && (
+              <button className="om-study-action" id="open-study-tools" aria-controls="om-pane-center"
+                aria-current={taskOpen ? 'page' : undefined} onClick={() => openTask('study-tools')}>
+                <LayoutGrid aria-hidden />{toolsTitle}<ChevronRight aria-hidden />
+              </button>
+            )}
             {settings.trigger}
-          </section>
+          </footer>
         </aside>
 
         {/* Shift+Tab from the first question must reach the docked answer sheet. */}
@@ -1321,9 +1520,12 @@ function App() {
   const [ready, setReady] = useState(!storageUnavailable)
   if (!ready)
     return (
-      <main className="om-standalone">
+      <main className="om-standalone overflow-y-auto">
         <h1>{t('连接 VeraFolio · 知隅', 'Connect to VeraFolio')}</h1>
-        <p role="alert">{t('无法读取本机连接设置。可以使用本机资料库，或临时连接服务器。', 'Cannot read connection settings. Use local storage or connect temporarily.')}</p>
+        <p role="alert">{profileConflict
+          ? t('无法读取本机连接设置。发现多份连接设置，请分别备份两份配置和草稿，确认要保留的配置后重试。',
+            'Cannot read connection settings. Back up both profiles and their drafts. Confirm which profile to keep before retrying.')
+          : t('无法读取本机连接设置。可以使用本机资料库，或临时连接服务器。', 'Cannot read connection settings. Use local storage or connect temporarily.')}</p>
         <button type="button" onClick={() => setReady(true)}>{t('打开本地独立模式', 'Use standalone mode')}</button>
         <Connection open onReady={() => setReady(true)} />
       </main>
@@ -1341,6 +1543,7 @@ function App() {
 }
 
 function Workspace() {
+  useSourceUpdates()
   const { t } = useLanguage()
   const catalog = useQuery({
     queryKey: ['spaces'],
@@ -1351,13 +1554,16 @@ function Workspace() {
       return spaces
     },
   })
+  const navigate = route.useNavigate()
+  const desktop = useIsDesktop()
   const selected = route.useSearch().space
-  const fallbackId = selected ?? '00000000-0000-4000-8000-000000000408'
+  const fallbackId = selected ?? catalog.data?.[0]?.id ?? curriculum?.id
+  const home = !selected && (!curriculum || catalog.data?.length === 0)
   const id = selected ? catalog.data?.find((item) => item.id === selected)?.id : catalog.data?.[0]?.id
   const study = useQuery({
     queryKey: ['space', id ?? fallbackId],
     queryFn: () => request<Workbench>('/' + id),
-    enabled: !!id,
+    enabled: !home && !!id,
     gcTime: 0,
   })
   const error = catalog.error ?? study.error
@@ -1370,7 +1576,7 @@ function Workspace() {
     queryKey: ['offline', selected],
     gcTime: 0,
     enabled: !!server && !!error && !(error instanceof AccessDenied) && !study.data,
-    queryFn: async () => (await localReview(fallbackId)) ?? (await localDraft(fallbackId))?.space ?? null,
+    queryFn: async () => fallbackId ? (await localReview(fallbackId)) ?? (await localDraft(fallbackId))?.space ?? null : null,
   })
   if (offline.isLoading)
     return (
@@ -1379,31 +1585,35 @@ function Workspace() {
       </p>
     )
   const space = error instanceof AccessDenied ? undefined : study.data ?? (error && offline.data)
-  if (!error && !selected && catalog.data?.length === 0)
+  if (home && !catalog.error && catalog.data)
+    return <Home catalog={catalog.data} desktop={desktop} form={<SpaceCreateForm />}
+      open={(space, source) => void navigate({ search: { space, source } })} />
+  if ((error && !space) || (catalog.data && !id)) {
+    const localFailure = !!error && !server
     return (
-      <main className="om-standalone">
-        <h1>{t('新建学习空间', 'Create a space')}</h1>
-        <SpaceCreateForm />
-        <HubSync catalog={[]} />
-        <Connection />
-      </main>
-    )
-  if ((error && !space) || (catalog.data && !id))
-    return (
-      <main className="om-standalone">
-        <p role="alert">
-          {error instanceof AccessDenied
-            ? error.message
-            : error
-              ? server ? t('无法打开学习空间，请检查连接后重试。', 'Cannot open the space. Check your connection and retry.') : t('无法打开本机资料库。', 'Cannot open the local vault. ') + error.message
-              : t('学习空间不存在', 'Space not found')}
-        </p>
-        <Connection open={!!error} />
-        <a className="inline-flex items-center underline" href="/">
+      <main className="om-standalone overflow-y-auto">
+        {localFailure ? <>
+          <div role="alert" className="grid gap-2">
+            <h1>{t('无法打开本机资料库', 'Cannot open the local vault')}</h1>
+            <p className="font-normal text-(--ink-primary)">{vaultRecovery(error, t)}</p>
+          </div>
+          <button type="button" className="primary self-start" onClick={() => location.reload()}>{t('重试', 'Retry')}</button>
+        </> : (
+          <p role="alert">
+            {error instanceof AccessDenied
+              ? t('访问令牌无效，请检查 VERAFOLIO_ACCESS_TOKEN。', 'Invalid access token. Check VERAFOLIO_ACCESS_TOKEN.')
+              : error
+                ? t('无法打开学习空间，请检查连接后重试。', 'Cannot open the space. Check your connection and retry.')
+                : t('学习空间不存在', 'Space not found')}
+          </p>
+        )}
+        <Connection open={!!server && !!error} />
+        {(!localFailure || selected) && <a className="inline-flex items-center underline" href="/">
           {t('返回学习空间', 'Back to spaces')}
-        </a>
+        </a>}
       </main>
     )
+  }
   if (!space)
     return (
       <p role="status" className="om-status-screen">
@@ -1418,3 +1628,15 @@ createRoot(document.getElementById('root')!).render(
     <LanguageProvider><RouterProvider router={router} /></LanguageProvider>
   </QueryClientProvider>,
 )
+
+if (import.meta.env.PROD && webOrigin && !server && window.isSecureContext && 'serviceWorker' in navigator) {
+  function installOffline() {
+    if (navigator.onLine) void navigator.serviceWorker.register('/offline.js', { updateViaCache: 'none' })
+      .catch(error => {
+        if (!(error instanceof DOMException || error instanceof TypeError)) throw error
+        console.warn('Offline installation failed. Retrying when back online.')
+      })
+  }
+  installOffline()
+  window.addEventListener('online', installOffline)
+}

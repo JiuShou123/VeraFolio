@@ -2,7 +2,10 @@ import asyncio
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+import sqlite3
+from collections import OrderedDict
+from contextlib import closing
+from time import monotonic
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -10,8 +13,8 @@ from anyio import CancelScope
 from fastapi import Depends, HTTPException, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from httpx import AsyncClient, HTTPError, ReadError
-from pydantic import BaseModel, StrictBool, TypeAdapter, ValidationError
+from httpx import AsyncClient, DecodingError, HTTPError, HTTPStatusError, ReadError, TransportError
+from pydantic import BaseModel, Field, StrictBool, StrictInt, TypeAdapter, ValidationError
 from sqlalchemy import (
     Column,
     ForeignKey,
@@ -25,9 +28,9 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
-from .curated import PAGES, REAR_TOPICS, Citation, citation
+from .curated import Citation
 from .materials import FollowUp
-from .middleware import managed_models
+from .middleware import Destination, managed_models
 from .practice import PracticeCard, eligible_topics, page_key, save_practice
 from .quiz import (
     Content,
@@ -42,7 +45,7 @@ from .quiz import (
 )
 from .vault import search_terms
 from .vision import previews as vision_previews
-from .workflow import generation
+from .workflow import generation, try_generation_lock
 
 requests = Table(
     "tutor_requests",
@@ -62,57 +65,36 @@ class TutorOptions(BaseModel, extra="forbid"):
 
 class AskTutor(FollowUp, TutorOptions):
     task: Literal["explanation", "summary", "rubric"] = "explanation"
+    context: str | None = Field(None, max_length=36)
 
 
 class NewVariant(TutorOptions):
     topic: Content
 
 
-@dataclass
-class DeterministicFakeLLM:
-    fail_once: bool = False
-    delay: float = 0
-    provider = "本机演示（不联网）"
-    model = "verafolio-test"
-    client = None
-
-    async def stream(self, question, passages, model, manifest):
-        await asyncio.sleep(self.delay)
-        if isinstance(question, NewVariant):
-            yield json.dumps(
-                {
-                    "prompt": "根据原文，以下哪项与资料一致？",
-                    "options": [
-                        passages[0],
-                        "以上内容已被原文否定",
-                        "本页只列出例题",
-                        "无法从本页判断",
-                    ],
-                    "answer": "A",
-                    "hints": ["回到本页的原文。", "留意条件与结论的对应关系。"],
-                    "explanation": "第一项与原文一致。",
-                }
-            )
-            return
-        if not passages:
-            yield f"{manifest['count']} · " + "、".join(d["name"] for d in manifest["documents"])
-            return
-        yield "根据原文，"
-        if self.fail_once:
-            self.fail_once = False
-            raise ReadError("stream interrupted")
-        yield passages[0]
-
-
 class OpenAICompatibleLLM:
-    def __init__(self, client: AsyncClient, model: str):
+    def __init__(self, client: AsyncClient, model: str, *, backups=(), clock=monotonic, usage_path=None):
+        self.usage_path = usage_path
         self.client = client
         self.model = model
         self.provider = str(
             client.base_url.copy_with(username=None, password=None, query=None, fragment=None)
         )
 
-    async def stream(self, question, passages, model, manifest):
+        self.clients = {self.provider: client}
+        for backup in backups:
+            self.add_provider(backup)
+        self.clock = clock
+        self.failures = {}
+
+    def add_provider(self, client):
+        url = str(client.base_url)
+        if url in self.clients:
+            raise ValueError("Duplicate model provider")
+        self.clients[url] = client
+
+    @staticmethod
+    def messages(question, passages, manifest):
         english = question.output_language == "en-US"
         style = "Respond in concise academic English." if english else "用简洁、中性的学术中文。"
         instruction = (
@@ -146,54 +128,343 @@ class OpenAICompatibleLLM:
             + json.dumps(manifest, ensure_ascii=False)
         )
         content = json.dumps({**prompt, "原文": passages}, ensure_ascii=False)
-        body = {
-            "model": model,
-            "stream": True,
-            "messages": [
-                {"role": "system", "content": instruction},
-                {"role": "user", "content": content},
-            ],
-        }
-        async with self.client.stream(
+        return [
+            {"role": "system", "content": instruction},
+            {"role": "user", "content": content},
+        ]
+
+    async def stream(self, question, passages, model, manifest, *, backups=(), check=None, recovery="stop", emit=None, history=()):
+        primary = Destination(provider=self.provider, model=model)
+        system, user = self.messages(question, passages, manifest)
+        for destination in [primary, *backups]:
+            count, until = self.failures[destination] if destination in self.failures else (0, 0)
+            if until > self.clock():
+                continue
+            messages = [system, *history, user]
+            body = {"model": destination.model, "stream": True, "messages": messages, "max_tokens": 4096}
+            if emit and isinstance(question, AskTutor) and question.task == "explanation":
+                body["tools"] = [ASK_USER]
+            if destination.model.startswith("anthropic/"):
+                marker = {"cache_control": {"type": "ephemeral"}}
+                block = {"type": "text", "text": system["content"], **marker}
+                messages[0] = {"role": "system", "content": [block]}
+                if "tools" in body:
+                    body["tools"] = [{**ASK_USER, **marker}]
+            elif "tools" in body:
+                body["prompt_cache_key"] = digest([system, body["tools"]])
+            started = False
+            corrected = False
+            length = 0
+            recovered = False
+            try:
+                for retries_left in (2, 1, 0):
+                    if check:
+                        await check()
+                    reply = {"role": "assistant", "content": ""}
+                    visible = ""
+                    reasoned = False
+                    finish = None
+                    tools = {}
+                    async for frame in self.frames(destination, body):
+                        if frame.usage and frame.usage.completion_tokens:
+                            started = True
+                            if frame.usage.reasoning:
+                                reasoned = True
+                        if not frame.choices:
+                            continue
+                        if finish is not None:
+                            raise DecodingError("Model output after finish")
+                        choice, = frame.choices
+                        delta = choice.delta
+                        if choice.finish_reason == "tool_calls":
+                            started = True
+                        if delta.tool_calls is not None:
+                            started = True
+                            for part in delta.tool_calls:
+                                tool = tools.setdefault(part.index, {"id": None, "name": "", "arguments": ""})
+                                if part.id:
+                                    if tool["id"] and tool["id"] != part.id:
+                                        raise ReadError("Changed call ID")
+                                    tool["id"] = part.id
+                                if part.function.name:
+                                    tool["name"] += part.function.name
+                                tool["arguments"] += part.function.arguments
+                                if len(tool["arguments"]) > 16384 or "tools" not in body:
+                                    raise ReadError("Unexpected tool call")
+                                if tool["id"] and tool["name"] == "ask_user":
+                                    draft = preview_questions(tool["arguments"])
+                                    emit("ask_user_draft", {"call_id": tool["id"], "questions": draft})
+                        if delta.reasoning_content:
+                            started = reasoned = True
+                            reply.setdefault("reasoning_content", "")
+                            reply["reasoning_content"] += delta.reasoning_content
+                        if delta.content:
+                            started = True
+                            length += len(delta.content)
+                            if length > 16384:
+                                raise ReadError("Answer too long")
+                            reply["content"] += delta.content
+                            if emit:
+                                next_text = stream_text(reply["content"], partial=True)
+                                if chunk := next_text[len(visible):]:
+                                    yield chunk
+                                visible = next_text
+                        if choice.finish_reason:
+                            finish = choice.finish_reason
+                    complete = stream_text(reply["content"], partial=False)
+                    answer = visible_text(complete)
+                    if chunk := (complete if emit else answer)[len(visible):]:
+                        yield chunk
+                    if tools:
+                        if finish != "tool_calls" or any(
+                            t["name"] != "ask_user" or not t["id"] for t in tools.values()
+                        ) or len({t["id"] for t in tools.values()}) != len(tools):
+                            raise ReadError("Incomplete tool calls")
+                        cards = {t["id"]: tool_arg_guard(t["arguments"]) for t in tools.values()}
+                        if None in cards.values():
+                            if corrected or not retries_left:
+                                raise ReadError("Missing tool fields")
+                            corrected = True
+                            messages.append({"role": "user", "content":
+                                "Supply questions and every required ask_user field. Retry once."})
+                            continue
+                        for call_id, card in cards.items():
+                            emit("ask_user", {"call_id": call_id, **card})
+                        self.failures.pop(destination, None)
+                        return
+                    if finish in (None, "stop") and answer.strip():
+                        self.failures.pop(destination, None)
+                        return
+                    if finish == "length" and not answer.strip() and (reasoned or reply["content"].strip()):
+                        if recovered or recovery == "stop" or not check or not retries_left:
+                            raise HTTPException(409, "推理已耗尽输出额度，未生成正文。")
+                        recovered = True
+                        if emit:
+                            emit("progress", {"text": "推理已耗尽输出额度，正在重试…"})
+                        if recovery == "increase_output_budget":
+                            body["max_tokens"] = 8192
+                        else:
+                            messages.append({"role": "user", "content": "Answer directly. Keep reasoning short."})
+                        continue
+                    if finish != "length" or not answer.strip() or not check or not retries_left:
+                        raise ReadError("Incomplete stream")
+                    if emit:
+                        emit("progress", {"text": "正文已截断，正在用同一模型续写…"})
+                    messages.extend([reply, {"role": "user", "content": "Continue without repeating."}])
+            except (HTTPStatusError, TransportError):
+                if started:
+                    raise
+                delay = (60, 300, 900)[min(count, 2)]
+                self.failures[destination] = count + 1, self.clock() + delay
+        raise ReadError("No eligible providers")
+
+    async def frames(self, destination, body):
+        start = self.clock()
+        first = None
+        usage = None
+        if self.usage_path:
+            body["stream_options"] = {"include_usage": True}
+        async with self.clients[destination.provider].stream(
             "POST", "chat/completions", json=body, follow_redirects=False
         ) as response:
             response.raise_for_status()
-            length = 0
             async for line in response.aiter_lines():
                 if not line.startswith("data:"):
                     continue
                 data = line[5:].strip()
                 if data == "[DONE]":
-                    if length:
-                        return
-                    break
+                    if self.usage_path and usage:
+                        await asyncio.to_thread(
+                            usage.save, self.usage_path, 0 if first is None else first - start,
+                            self.clock() - start,
+                        )
+                    return
                 try:
-                    choice = json.loads(data)["choices"][0]
-                    if choice.get("finish_reason") not in (None, "stop"):
-                        raise ValueError
-                    chunk = choice["delta"].get("content")
-                    if chunk:
-                        if not isinstance(chunk, str) or (length := length + len(chunk)) > 16384:
-                            raise ValueError
-                        yield chunk
-                except (ValueError, KeyError, TypeError, IndexError, AttributeError):
-                    break
-            raise ReadError("invalid or incomplete model stream")
+                    frame = Frame.model_validate_json(data)
+                except ValidationError:
+                    raise DecodingError("Invalid model stream") from None
+                if frame.usage:
+                    usage = frame.usage
+                for choice in frame.choices:
+                    delta = choice.delta
+                    if first is None and (delta.reasoning_content or delta.content or delta.tool_calls):
+                        first = self.clock()
+                yield frame
+            raise ReadError("Interrupted stream")
+
+
+Option = Annotated[str, Field(min_length=1, max_length=200, pattern=r"\S")]
+
+
+class AskQuestion(BaseModel, extra="forbid", strict=True):
+    id: Option
+    prompt: str = Field(min_length=1, max_length=500, pattern=r"\S")
+    options: list[Option] = Field(max_length=8)
+    multi_select: bool
+    allow_free_text: bool
+
+
+class AskUser(BaseModel, extra="forbid", strict=True):
+    questions: list[AskQuestion] = Field(min_length=1, max_length=4)
+
+
+ASK_USER = {
+    "type": "function",
+    "function": {
+        "name": "ask_user",
+        "description": "Ask for clarification only when necessary. Use distinct question ids and options.",
+        "parameters": AskUser.model_json_schema(),
+    },
+}
+
+
+def preview_questions(arguments):
+    # Only complete question objects may be shown before tool_arg_guard runs.
+    prefix = re.match(r'^\s*\{\s*"questions"\s*:\s*\[\s*', arguments)
+    if not prefix:
+        return []
+    rest, items = arguments[prefix.end():], []
+    while len(items) < 4:
+        try:
+            question, end = json.JSONDecoder().raw_decode(rest)
+            items.append(AskQuestion.model_validate(question).model_dump())
+        except (json.JSONDecodeError, ValidationError):
+            break
+        rest = rest[end:].lstrip()
+        if not rest.startswith(","):
+            break
+        rest = rest[1:].lstrip()
+    return items
+
+
+def tool_arg_guard(arguments):
+    try:
+        card = AskUser.model_validate_json(arguments)
+    except ValidationError as error:
+        if all(issue["type"] == "missing" for issue in error.errors()):
+            return None
+        raise ReadError("Invalid tool arguments") from None
+    if len({q.id for q in card.questions}) != len(card.questions) or any(
+        len(set(q.options)) != len(q.options) or (not q.options and not q.allow_free_text)
+        for q in card.questions
+    ):
+        raise ReadError("Ambiguous tool arguments")
+    return card.model_dump()
+
+
+class FunctionDelta(BaseModel):
+    name: str | None = None
+    arguments: str = ""
+
+
+class ToolDelta(BaseModel):
+    index: int = Field(ge=0, lt=4, strict=True)
+    id: Option | None = None
+    type: Literal["function"] | None = None
+    function: FunctionDelta
+
+
+class Delta(BaseModel):
+    tool_calls: list[ToolDelta] | None = None
+    content: str | None = None
+    reasoning_content: str | None = None
+
+
+class Choice(BaseModel):
+    delta: Delta
+    finish_reason: str | None = None
+
+
+Count = Annotated[int, Field(strict=True, ge=0, le=2**53 - 1)]
+
+
+class TokenDetails(BaseModel):
+    cached_tokens: Count = 0
+    reasoning_tokens: Count = 0
+
+
+class Usage(BaseModel):
+    prompt_tokens: Count
+    completion_tokens: Count
+    prompt_cache_hit_tokens: Count | None = None
+    prompt_tokens_details: TokenDetails | None = None
+    completion_tokens_details: TokenDetails | None = None
+
+    @property
+    def reasoning(self):
+        return self.completion_tokens_details.reasoning_tokens if self.completion_tokens_details else 0
+
+    def save(self, path, first, duration):
+        cached = self.prompt_cache_hit_tokens
+        if cached is None:
+            cached = self.prompt_tokens_details.cached_tokens if self.prompt_tokens_details else 0
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS usage (
+                prompt INTEGER, completion INTEGER, cached INTEGER, reasoning INTEGER,
+                first_ms INTEGER, duration_ms INTEGER) STRICT""")
+            db.execute("INSERT INTO usage VALUES (?,?,?,?,?,?)", (
+                self.prompt_tokens, self.completion_tokens, cached, self.reasoning,
+                round(first * 1000), round(duration * 1000),
+            ))
+
+
+class Frame(BaseModel):
+    choices: list[Choice] = Field(max_length=1)
+    usage: Usage | None = None
 
 
 class Confirmation(BaseModel, extra="forbid"):
     token: UUID
     confirm: StrictBool
+    backups: list[StrictInt] = Field(default_factory=list, max_length=4)
 
 
 class Preview(BaseModel):
     token: UUID
     provider: str
     model: str
+    backups: list[Destination]
     granted: bool
     passages: list[Citation]
     manifest: dict
     playbook: str
+    history: list[dict[str, str]]
+    budget: dict[str, int]
+
+
+def digest(data):
+    return hashlib.sha256(json.dumps(jsonable_encoder(data), sort_keys=True).encode()).hexdigest()
+
+
+def estimate(value):
+    return (len(json.dumps(value, ensure_ascii=False).encode()) + 2) // 3
+
+
+def stream_text(reply, *, partial):
+    if "<" not in reply:
+        return reply
+    # A reasoning tag can span multiple stream frames.
+    if partial and reply.rfind("<") > reply.rfind(">"):
+        reply = reply[:reply.rfind("<")]
+    closing_tag = r"</\s*think(?:ing)?\s*>"
+    return re.sub(rf"<\s*think(?:ing)?\b[^>]*>.*?(?:{closing_tag}|$)", "", reply, flags=re.I | re.S)
+
+
+def visible_text(reply):
+    # A closing tag can retract earlier frames only after they have been joined.
+    return re.split(r"</\s*think(?:ing)?\s*>", reply, flags=re.I)[-1]
+
+
+def compact(history, query, reply):
+    clean = visible_text(stream_text(reply, partial=False)).strip()
+    if not clean:
+        return history
+    recent = [*history[-6:], {"role": "user", "content": query},
+              {"role": "assistant", "content": clean[:4000]}]
+    while len(recent) > 2 and estimate(recent) > 6000:
+        del recent[:2]
+    return recent
 
 
 async def consent_active(db, space_id):
@@ -202,6 +473,7 @@ async def consent_active(db, space_id):
 
 def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
     prefix = "/api/spaces/{space_id}/tutor"
+    conversations = OrderedDict()
 
     async def current_state(db, space_id):
         row = select(spaces).where(spaces.c.id == space_id).with_for_update()
@@ -212,22 +484,22 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
             raise HTTPException(503, "尚未配置模型，仍可查原文或离线练习。")
         return state
 
-    async def readings(db, state, question):
+    async def readings(db, state, query):
         space_id = state.id
         chapters = [chapter for unit in state.coverage.values() for chapter in unit]
         found = await vault.search(
-            space_id, question.query, chapters=chapters, connection=db, local_only=True
+            space_id, query, chapters=chapters, connection=db, local_only=True
         )
         if conflict := state.review.conflict:
-            if conflict.active is None and "rear" in question.query.lower():
+            if conflict.active is None and "rear" in query.lower():
                 raise HTTPException(409, "请先核对教材约定。")
             found = [p for p in found if conflict.permits(p.passage)]
         passages = [p.model_dump(mode="json") for p in found]
         if not passages and state.review.curated:
-            terms = set(search_terms(question.query))
+            terms = set(search_terms(query))
             matches = [
-                (len(terms.intersection(search_terms(line))), citation(page, index))
-                for page, paragraphs in PAGES.items()
+                (len(terms.intersection(search_terms(line))), state.review.curriculum.citation(page, index))
+                for page, paragraphs in state.review.curriculum.pages.items()
                 for index, line in enumerate(paragraphs, 1)
                 if page not in (2, 3)
                 or not state.review.conflict
@@ -283,14 +555,12 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
         elif rubric:
             passages = []
         else:
-            passages = await readings(db, state, question)
+            passages = await readings(db, state, question.query)
         inventory = isinstance(question, AskTutor) and re.search(
             r"文件|资料清单|上传|几份|多少份|文档|files?\b|documents?\b|upload|inventory",
             question.query,
             re.IGNORECASE,
         )
-        if not passages and not inventory and not rubric:
-            raise HTTPException(409, "当前资料无法确认，请换资料或补充原文。")
         manifest = await vault.manifest(space_id, connection=db)
         facts = {key: manifest[key] for key in ("count", "documents", "index_health")}
         models = await managed_models(db, space_id, llm)
@@ -298,12 +568,32 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
         facts["playbook"] = state.domain.playbook(
             question.task if isinstance(question, AskTutor) else "variant"
         )
-        payload = [llm.provider, model, question.model_dump(), passages, facts]
+        primary = Destination(provider=llm.provider, model=model)
+        backups = [item for item in models.backups if item != primary]
+        scope = digest([state.coverage, state.review.conflict, facts, models])
+        history = []
+        if isinstance(question, AskTutor) and question.context:
+            current = conversations.get(space_id)
+            if (question.task != "explanation" or not current or current[:2] != (question.context, scope)
+                    or not await consent_active(db, space_id)):
+                raise HTTPException(409, "对话已失效，请重新预览。")
+            history = current[2]
+        if not passages and not inventory and not rubric:
+            # A short answer to ask_user can have no search terms. Reapply today's scope.
+            for turn in reversed(history[::2]):
+                passages = await readings(db, state, turn["content"])
+                if passages:
+                    break
+            else:
+                raise HTTPException(409, "当前资料无法确认，请换资料或补充原文。")
+        payload = [llm.provider, model, scope, question, passages, history]
         return (
             passages,
             model,
             facts,
-            hashlib.sha256(json.dumps(jsonable_encoder(payload)).encode()).hexdigest(),
+            backups,
+            models.recovery,
+            digest(payload), scope, history,
         )
 
     @app.post(prefix + "/preview")
@@ -312,7 +602,11 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
     ) -> Preview:
         response.headers["Cache-Control"] = "no-store"
         async with vault.engine.begin() as db:
-            passages, model, facts, fingerprint = await evidence(db, space_id, question)
+            passages, model, facts, backups, _, fingerprint, _, history = await evidence(db, space_id, question)
+            excerpts = [p["passage"] for p in passages]
+            system, user = OpenAICompatibleLLM.messages(question, excerpts, facts)
+            tools = isinstance(question, AskTutor) and question.task == "explanation"
+            materials = estimate(excerpts) if excerpts else 0
             token = uuid4()
             values = {"token": token, "request": question.model_dump(), "fingerprint": fingerprint}
             save = insert(requests).values(space_id=space_id, **values)
@@ -322,6 +616,11 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
                 token=token,
                 provider=llm.provider,
                 model=model,
+                backups=backups,
+                history=history,
+                budget={"window": 32768, "memory": 0, "materials": materials,
+                        "system": estimate(system) + (estimate(ASK_USER) if tools else 0),
+                        "messages": estimate(user) - materials + sum(map(estimate, history))},
                 granted=consent == fingerprint,
                 passages=passages,
                 playbook=facts.pop("playbook"),
@@ -330,6 +629,7 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
 
     @app.delete(prefix + "/consent", status_code=204)
     async def revoke(space_id: UUID):
+        conversations.pop(space_id, None)
         async with vault.engine.begin() as db:
             await db.execute(delete(vision_previews).where(vision_previews.c.space_id == space_id))
             await db.execute(delete(requests).where(requests.c.space_id == space_id))
@@ -347,11 +647,14 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
             if not saved:
                 raise HTTPException(409, "请重新预览。")
             question = TypeAdapter(AskTutor | NewVariant).validate_python(saved.request)
-            passages, model, facts, fingerprint = await evidence(db, space_id, question)
+            passages, model, facts, backups, recovery, fingerprint, scope, history = await evidence(db, space_id, question)
+            if any(i < 0 or i >= len(backups) for i in confirmation.backups):
+                raise HTTPException(403, "请重新核对备用服务。")
+            allowed = [b for i, b in enumerate(backups) if i in confirmation.backups]
             grant = update(requests).where(current).values(consent=fingerprint)
             if fingerprint != saved.fingerprint or not (await db.execute(grant)).rowcount:
                 raise HTTPException(409, "资料或服务已变化，请重新预览。")
-            return question, passages, confirmation.token, model, facts
+            return question, passages, confirmation.token, model, facts, allowed, recovery, scope, history
 
     async def ensure_active(db, space_id, token, *, final=False):
         query = select(requests.c.token).where(
@@ -365,29 +668,33 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
             raise HTTPException(409, "授权或资料已变化，生成已停止。")
 
     async def produce(space_id, authorized, output):
-        question, passages, token, model, facts = authorized
+        question, passages, token, model, facts, allowed, recovery, scope, history = authorized
         async with vault.engine.begin() as db:
-            locked = await db.scalar(
-                text("SELECT pg_try_advisory_xact_lock(hashtextextended(:thread, 0))"),
-                {"thread": "tutor/" + str(space_id)},
-            )
-            if not locked:
+            if not await try_generation_lock(db, space_id):
                 raise HTTPException(409, "生成中，请稍候重试。")
 
-            async def upstream():
+            async def active():
                 async with vault.engine.connect() as check:
                     await ensure_active(check, space_id, token)
+
+            async def upstream():
+                await active()
+                def emit(event, data):
+                    if event == "ask_user":
+                        parts.append(json.dumps(data["questions"], ensure_ascii=False))
+                    output.put_nowait(ServerSentEvent(event=event, data=data))
+
+                options = dict(backups=allowed, check=active, recovery=recovery, emit=emit, history=history) if llm.client else {}
                 async for chunk in llm.stream(
-                    question, [p["passage"] for p in passages], model, facts
+                    question, [p["passage"] for p in passages], model, facts, **options
                 ):
                     yield chunk
 
             variant = isinstance(question, NewVariant)
             parts = []
             async for chunk in generation(db, space_id, upstream(), variant):
-                if variant:
-                    parts.append(chunk)
-                else:
+                parts.append(chunk)
+                if not variant:
                     output.put_nowait(chunk)
             if variant:
                 try:
@@ -411,7 +718,7 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
                 raw = next(unseen_variants(candidates, history, session), None)
                 if not raw:
                     raise HTTPException(409, "待补题，题目重复或选项无效。")
-                if question.topic in REAR_TOPICS and state.review.conflict:
+                if state.review.curated and question.topic in state.review.curriculum.rear_topics and state.review.conflict:
                     raw["convention"] = state.review.conflict.active
                 raw["verification_status"] = await asyncio.to_thread(
                     verify_candidate, raw, verify_variant
@@ -423,6 +730,13 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
                 )
                 await save_practice(db, state, session, card, raw)
             await ensure_active(db, space_id, token, final=True)
+            if not variant and llm.client and question.task == "explanation":
+                context = str(uuid4())
+                conversations[space_id] = context, scope, compact(history, question.query, "".join(parts))
+                conversations.move_to_end(space_id)
+                if len(conversations) > 64:
+                    conversations.popitem(last=False)
+                return context
 
     @app.post(prefix + "/stream", response_class=EventSourceResponse)
     async def stream(space_id: UUID, authorized: Annotated[tuple, Depends(authorize)]):
@@ -441,8 +755,11 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
                     yield ServerSentEvent(event="progress", data={"text": "正在生成，请稍候…"})
                     continue
                 if chunk is None:
-                    await task
+                    context = await task
                     break
+                if isinstance(chunk, ServerSentEvent):
+                    yield chunk
+                    continue
                 yield ServerSentEvent(event="delta", data={"text": chunk})
         except HTTPException as exc:
             yield ServerSentEvent(event="error", data={"text": exc.detail})
@@ -455,4 +772,7 @@ def register_tutor(app, vault, spaces, workbench, llm, verify_variant):
             with CancelScope(shield=True):
                 await asyncio.gather(task, return_exceptions=True)
         kind = "variant" if isinstance(authorized[0], NewVariant) else "answer"
-        yield ServerSentEvent(event="done", data={"kind": kind, "citations": authorized[1]})
+        result = {"kind": kind, "citations": authorized[1]}
+        if context:
+            result["context"] = context
+        yield ServerSentEvent(event="done", data=result)

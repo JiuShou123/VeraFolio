@@ -1,8 +1,23 @@
 .ink { container-type: inline-size; min-width: 0; }
 .ink-toggle { padding-inline: 6px; background: transparent; border-color: transparent; }
 .ink-toggle[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
-.ink-tools, .ink-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.ink-tools { margin-bottom: 8px; }
+.ink-drawer {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 160ms ease-out, opacity 140ms;
+}
+.ink-drawer[inert] { grid-template-rows: 0fr; opacity: 0; visibility: hidden; }
+.ink-tools, .ink-actions, .ink-status { display: flex; align-items: center; gap: 8px; }
+.ink-tools {
+  min-height: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  white-space: nowrap;
+}
+.ink-tools > * { margin-bottom: 8px; flex: none; }
+.ink-tools button:focus-visible { outline-offset: -2px; }
+.ink-actions, .ink-status { flex-wrap: wrap; }
+.ink-status .om-muted-note { margin-left: auto; margin-bottom: 8px; }
 .ink-tools button, .ink-actions button {
   min-width: 44px;
   min-height: 44px;
@@ -15,27 +30,33 @@
 .ink-tools button svg { width: 18px; height: 18px; }
 .ink-tools button:where(:hover:enabled), .ink-actions button:where(:hover:enabled) { background: var(--bg-hover); }
 .ink-tools button[aria-pressed=true] {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
+  color: var(--ink-primary);
+  background: var(--selected);
+  box-shadow: inset 0 -2px var(--accent);
 }
+.ink-tools button[aria-pressed=true] svg { stroke-width: 2; }
 .ink-actions span { margin-right: auto; font-variant-numeric: tabular-nums; }
 .ink-mode { margin-bottom: 8px; font: 400 13px/1.5 var(--font-body); color: var(--ink-muted); }
-@container (min-width: 600px) {
-  .ink-tools button::after { content: attr(aria-label); }
-}
-@container (width < 600px) {
+@container (width < 420px) {
   .ink-tools { gap: 0; justify-content: space-between; }
 }
-.ink-page, .ink-sheet { position: relative; min-height: 84px; display: flow-root; }
+@container (width < 352px) {
+  /* Let all eight 44px tools use the reading margins on narrow screens. */
+  .ink-drawer:has(.lucide-trash-2) { margin-inline: -12px; }
+}
+.ink-page, .ink-sheet { position: relative; display: flow-root; }
+.ink-page[data-ink=true] { min-height: 84px; }
+.ink-page { background: var(--bg-surface); }
 .ink-sheet {
   aspect-ratio: 4/3;
   background: radial-gradient(var(--border-strong) 1px, transparent 1px) 0 0 / 20px 20px var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-ctrl);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
 }
 .ink canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
 :root[data-theme="dark"] .ink canvas { filter: brightness(1.8); }
 .ink-diagnosis { margin-top: 8px; overflow-wrap: anywhere; font: 400 14px/1.6 var(--font-body); }
+.ink-diagnosis:empty { display: none; }
+.ink-diagnosis section { display: grid; gap: 8px; padding: 12px; border-radius: var(--radius-card); background: var(--bg-sidebar); }
 .ink-diagnosis pre { white-space: pre-wrap; font: inherit; }
 .ink-diagnosis img { max-width: 100%; border: 1px solid var(--border); margin-block: 8px; }

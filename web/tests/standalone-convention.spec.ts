@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { openPane, openRightTab } from './nav'
+import { chooseStudyMode, openPane, openRightTab, openSettings } from './nav'
 
 test('standalone T05 regrades the same submission and remembers the chosen convention', async ({ page }) => {
   await page.route('**/api/**', route => route.abort())
@@ -10,6 +10,7 @@ test('standalone T05 regrades the same submission and remembers the chosen conve
     ['教材', '序言\n\nrear 指向下一空位吗？\nrear 指向队尾元素。'],
     ['笔记', '约定。队尾指针 REAR 指向队尾元素的下一位置。另见例题。'],
   ]) {
+    await page.getByRole('button', { name: '导入资料' }).click()
     await page.getByRole('button', { name: '粘贴文字' }).click()
     await page.getByLabel('资料名称').fill(name)
     await page.getByLabel('资料正文').fill(text)
@@ -19,7 +20,7 @@ test('standalone T05 regrades the same submission and remembers the chosen conve
   await openPane(page, '学习主区')
   const conflict = page.getByRole('region', { name: '教材约定冲突' })
   await expect(conflict.locator('blockquote')).toHaveText(['rear 指向队尾元素。', '队尾指针 REAR 指向队尾元素的下一位置。'])
-  await page.getByRole('button', { name: '直接测', exact: true }).click()
+  await chooseStudyMode(page, '直接测')
   await page.getByLabel('批量作答').fill('A,D,B,C,C')
   await expect(conflict).toHaveCount(0)
   await page.getByRole('button', { name: '确认交卷' }).click()
@@ -32,7 +33,7 @@ test('standalone T05 regrades the same submission and remembers the chosen conve
   await expect(length).toContainText('标准答案 C · 4')
   await length.getByText('查看下标回绕图').click()
   await expect(length.getByRole('figure')).toContainText('队长 4')
-  await openRightTab(page, '掌握账本')
+  await openRightTab(page, '掌握进度')
   await expect(summary).toContainText('答对 5')
   await openPane(page, '学习主区')
   await conflict.getByRole('button', { name: '采用下一写入位' }).click()
@@ -41,6 +42,19 @@ test('standalone T05 regrades the same submission and remembers the chosen conve
   await openPane(page, '学习主区')
   await expect(conflict).toContainText('已采用下一写入位')
   await expect(length).toContainText('所选答案 C · 4')
-  await openRightTab(page, '掌握账本')
+  await openRightTab(page, '掌握进度')
   await expect(summary).toContainText('答对 2 · 答错 3')
+  await openSettings(page)
+  await page.getByLabel('界面语言').selectOption('en-US')
+  await page.keyboard.press('Escape')
+  await openPane(page, 'Study')
+  const choices = page.getByRole('region', { name: 'Textbook conventions conflict' })
+  await expect(choices.getByRole('button', { name: 'Use next write position', pressed: true })).toBeVisible()
+  await choices.getByRole('button', { name: 'Use last element', pressed: false }).press('Enter')
+  await expect(choices.getByRole('button', { name: 'Use last element', pressed: true })).toBeVisible()
+  await expect(length).toContainText('Answer key C · 4')
+  await choices.getByText('View full page').first().press('Enter')
+  await expect(choices.getByText(/rear 指向下一空位吗/)).toBeVisible()
+  expect(await choices.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.screenshot({ path: test.info().outputPath('conventions.png') })
 })

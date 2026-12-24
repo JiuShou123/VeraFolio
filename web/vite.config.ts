@@ -1,7 +1,10 @@
+import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { jianguoyunRelay } from './jianguoyunRelay.ts'
 
 const server = {
   host: '127.0.0.1',
@@ -14,6 +17,11 @@ const server = {
 export default defineConfig({
   optimizeDeps: { include: ['wa-sqlite/src/examples/MemoryVFS.js', 'wa-sqlite/dist/wa-sqlite-async.mjs'] },
   plugins: [react(), tailwindcss(), {
+    name: 'jianguoyun-local-relay',
+    configureServer({middlewares}) {
+      middlewares.use(jianguoyunRelay)
+    },
+  }, {
     name: 'pdfjs-offline-assets',
     apply: 'build',
     generateBundle() {
@@ -24,6 +32,41 @@ export default defineConfig({
           type: 'asset', fileName: 'pdfjs/' + dir + '/' + file, source: readFileSync(source + '/' + file),
         })
       }
+    },
+  }, {
+    name: 'verafolio-offline',
+    apply: 'build',
+    enforce: 'post',
+    generateBundle: {
+      // Hash final chunks after Vite has rewritten dynamic imports.
+      order: 'post',
+      handler(_, bundle) {
+        const files: Record<string, string> = {}
+        function include(path: string, data: string | Uint8Array) {
+          // Hosts serve OCR dictionaries either as files or with Content-Encoding: gzip.
+          const bodies = path.endsWith('.gz') ? [data, gunzipSync(data)] : [data]
+          files['/' + path] = bodies.map(body => 'sha256-' + createHash('sha256').update(body).digest('base64')).join(' ')
+        }
+        const app = /^assets\/[\w.-]+\.(?:css|m?js|wasm|traineddata-[\w-]+\.gz)$/
+        const pdf = /^pdfjs\/(?:cmaps|standard_fonts|wasm)\/[\w.-]+\.(?:bcmap|ttf|pfb|wasm|js)$/
+        for (const name of Object.keys(bundle).sort()) {
+          if (name !== 'index.html' && !app.test(name) && !pdf.test(name)) continue
+          const file = bundle[name]
+          include(name, file.type === 'chunk' ? file.code : file.source)
+        }
+        if (!files['/index.html']) this.error('Missing offline entry page')
+        include('appearance.js', readFileSync('public/appearance.js'))
+        for (const dir of ['fonts', 'brand']) for (const file of readdirSync('public/' + dir)) {
+          if (/\.(woff2|svg)$/.test(file) || file === 'apple-touch-icon.png')
+            include(dir + '/' + file, readFileSync('public/' + dir + '/' + file))
+        }
+        const manifest = JSON.stringify(files)
+        const version = createHash('sha256').update(manifest).digest('hex')
+        this.emitFile({
+          type: 'asset', fileName: 'offline.js',
+          source: `const files = ${manifest}\nconst version = "${version}"\n` + readFileSync('offline.worker.js', 'utf8'),
+        })
+      },
     },
   }],
   server,

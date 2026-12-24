@@ -7,7 +7,7 @@ import pytest
 from conftest import events, workbench_client
 
 from verafolio.sandbox import LocalDeterministicSandboxAdapter
-from verafolio.tutor import DeterministicFakeLLM
+from fake_llm import DeterministicFakeLLM
 
 
 @pytest.fixture

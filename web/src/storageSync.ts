@@ -1,13 +1,16 @@
 import { isTauri } from '@tauri-apps/api/core'
+import { jianguoyunEndpoint, jianguoyunPath } from './jianguoyun'
 import { endpointURL, seal, unseal, type Credential } from './providers'
-import { decode, digest, encode, mergeArchive, type SyncTransportPort } from './syncVault'
-import { mergeSync, type SyncEnvelope } from './syncEngine'
+import { decode, digest, encode, readBlob, mergeArchive, type SyncTransportPort } from './syncVault'
+import { compactDocuments, mergeSync, type SyncEnvelope } from './syncEngine'
 import { transaction } from './storage'
 import { setSyncState } from './syncStatus'
 
 type Target = {endpoint:string} & ({kind:'WebDAV'}|{kind:'S3';region:string})
 type Access = Target & {account:string; secret:string}
 type Saved = Target & {credential:Credential;revision:string}
+
+export class JianguoyunListLimitError extends Error {}
 
 const directories = ['segments/', 'blobs/', 'checkpoints/']
 const utf8 = new TextEncoder()
@@ -16,7 +19,8 @@ async function request(url:URL, method:string, headers:Headers, body?:Uint8Array
   const init = {method,headers,body,signal:AbortSignal.timeout(60000)}
   const response = isTauri()
     ? await (await import('@tauri-apps/plugin-http')).fetch(url,{...init,maxRedirections:0})
-    : await fetch(url,{...init,cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'})
+    : await fetch(url,{...init,cache:'no-store',credentials:'omit',redirect:'error',
+        referrerPolicy:headers.has('X-VeraFolio-Jianguoyun')?'origin':'no-referrer'})
   if (!response.ok && !(method === 'MKCOL' && response.status === 405))
     throw new Error('Storage HTTP '+response.status)
   return response
@@ -35,11 +39,16 @@ function store(input:Access) {
   const base = new URL(endpointURL(endpoint)+'/')
   if (!account || account.includes(':') || !secret) throw new Error('Missing credentials')
   if (input.kind === 'S3') return bucket(base,account,secret,input.region)
+  const jianguoyun = base.href === jianguoyunEndpoint+'/'
+  const relay = jianguoyun && import.meta.env.DEV && !isTauri() &&
+    ['127.0.0.1','localhost','[::1]'].includes(location.hostname)
+  const destination = relay ? new URL(jianguoyunPath,location.origin) : base
   const authorization = 'Basic '+btoa(String.fromCharCode(...utf8.encode(account+':'+secret)))
   function send(method:string, path:string, body?:Uint8Array<ArrayBuffer>) {
     const headers = new Headers({authorization})
+    if (relay) headers.set('X-VeraFolio-Jianguoyun','1')
     if (method === 'PROPFIND') headers.set('Depth','1')
-    return request(new URL(path,base), method,headers,body)
+    return request(new URL(path,destination), method,headers,body)
   }
   async function list(path:string) {
     const response = await send('PROPFIND',path)
@@ -47,8 +56,23 @@ function store(input:Access) {
     const xml = await listing(response,'multistatus')
     const dir = new URL(path,base)
     const result = []
-    for (const link of xml.querySelectorAll('response > href')) {
+    const links = xml.querySelectorAll('response > href')
+    if (jianguoyun) {
+      // Jianguoyun can return a partial directory as a successful multistatus.
+      if (links.length >= 750) throw new JianguoyunListLimitError('Incomplete WebDAV list')
+      if (!links.length || links.length !== xml.querySelectorAll('response').length)
+        throw new Error('Invalid WebDAV list')
+    }
+    for (const link of links) {
       const url = new URL(link.textContent!,dir)
+      if (jianguoyun) {
+        const status = link.parentElement!.querySelector(':scope > status')?.textContent
+        if (url.origin !== base.origin || status && !/^HTTP\/\S+ 2\d\d\b/.test(status))
+          throw new Error('Invalid WebDAV response')
+        if (url.pathname.startsWith('/VeraFolio/')) url.pathname = '/dav'+url.pathname
+        if (url.pathname === dir.pathname.slice(0,-1)) continue
+        if (!url.pathname.startsWith(dir.pathname)) throw new Error('Invalid WebDAV path')
+      }
       if (url.pathname.startsWith(dir.pathname) && url.pathname !== dir.pathname)
         result.push(decodeURIComponent(url.pathname.slice(dir.pathname.length)))
     }
@@ -120,7 +144,10 @@ export async function configure(input:Access|null) {
   const {account,secret,...target} = input
   target.endpoint = endpointURL(input.endpoint)
   const {send,list} = store(input)
-  if (target.kind === 'WebDAV') for (const path of directories) await send('MKCOL',path)
+  if (target.kind === 'WebDAV') {
+    if (target.endpoint === jianguoyunEndpoint) await send('MKCOL','')
+    for (const path of directories) await send('MKCOL',path)
+  }
   const nonce = crypto.randomUUID()
   const path = 'checkpoints/probe-'+nonce
   await send('PUT',path,utf8.encode(nonce))
@@ -165,13 +192,14 @@ export const webDavS3Sync: SyncTransportPort<string> = async (db, revision, repa
   }
   const rows = await db.select<{body:string}>('SELECT body FROM sync_envelopes ORDER BY seq')
   const local:SyncEnvelope[] = rows.map(r => JSON.parse(r.body))
-  const merged = mergeSync([...local,...received])
+  const merged = compactDocuments(mergeSync([...local,...received]))
   const deleted = new Set(merged.filter(e =>
     e.entity_kind === 'spaces' && e.op === 'delete').map(e => e.space_id))
   const active = (e:SyncEnvelope) => !deleted.has(e.space_id) || e.entity_kind === 'spaces' && e.op === 'delete'
   const known = new Set([...checkpoint.values()].flat())
   const outgoing = merged.filter(e => active(e) && !known.has(e.event_id))
-  const incoming = received.filter(active)
+  const present = new Set(local.map(e => e.event_id))
+  const incoming = merged.filter(e => active(e) && !present.has(e.event_id))
   const stored = new Set((await db.select<{hash:string}>('SELECT hash FROM sync_blobs')).map(b => b.hash))
   const remote = new Set(await list('blobs/'))
   const blobs:Record<string,string> = {}
@@ -179,10 +207,9 @@ export const webDavS3Sync: SyncTransportPort<string> = async (db, revision, repa
     if (!stored.has(hash)) blobs[hash] = await encode(await (await send('GET','blobs/'+hash)).blob())
   }
   if (incoming.length) await mergeArchive(db,{events:incoming,blobs},repair)
-  for (const hash of new Set(local.filter(active).flatMap(e => e.blob_hashes))) {
+  for (const hash of new Set(merged.filter(active).flatMap(e => e.blob_hashes))) {
     if (remote.has(hash)) continue
-    const [row] = await db.select<{data:string}>('SELECT data FROM sync_blobs WHERE hash=?',[hash])
-    const bytes = decode(row.data)
+    const bytes = decode(await readBlob(db, hash))
     if (await digest(bytes.buffer) !== hash) throw new Error('Invalid local blob')
     await send('PUT','blobs/'+hash,bytes)
   }

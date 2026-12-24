@@ -1,18 +1,20 @@
 import { expect, test } from '@playwright/test'
-import { expectSampleScope, openPane, openScope } from './nav'
+import { chooseStudyMode, expectSampleScope, openPane, openScope, openStudyActions } from './nav'
 
 test('direct test starts immediately and keeps the same reading spot on return', async ({ page }) => {
   await page.goto('/')
+  await openStudyActions(page)
   const direct = page.getByRole('button', { name: '直接测' })
   await expect(direct).toBeVisible()
   await page.getByRole('button', { name: '下一张' }).click()
   await expect(page.getByRole('heading', { level: 1 })).toContainText('循环队列的入队与指针回绕')
   await direct.press('Enter')
-  await expect(page.getByRole('banner').getByRole('button', { name: '直接测', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('heading', { name: '章节测验' })).toBeVisible()
+  await openStudyActions(page)
+  await expect(page.getByRole('banner').getByRole('button', { name: '直接测', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('radio').first().press('Space')
   await expect(page.getByRole('radio').first()).toBeChecked()
-  await page.getByRole('button', { name: '先学后测' }).click()
+  await chooseStudyMode(page, '先学后测')
   await expect(page.getByRole('heading', { level: 1 })).toContainText('循环队列的入队与指针回绕')
   await page.getByRole('button', { name: '上一张' }).click()
   await expect(page.getByRole('heading', { level: 1 })).toContainText('栈与队列的输出顺序')
@@ -20,6 +22,7 @@ test('direct test starts immediately and keeps the same reading spot on return',
 
 test('each space keeps its scope, reading card and mode after switching or reloading', async ({ page }) => {
   await page.goto('/')
+  await openStudyActions(page)
   const create = page.getByRole('button', { name: '新建空间' })
   await expect(create).toBeVisible()
   await page.getByRole('button', { name: '下一张' }).click()
@@ -61,7 +64,7 @@ test('each space keeps its scope, reading card and mode after switching or reloa
   await expect(scope).not.toContainText('数据结构')
   await expect(title).toHaveText('极限')
   await expect(page.getByText('循环队列的入队与指针回绕', { exact: false })).toHaveCount(0)
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   await expect(page.getByText('本章暂无题目')).toBeVisible()
   await page.reload()
   await expect(scope).toContainText('数学一')
@@ -70,6 +73,7 @@ test('each space keeps its scope, reading card and mode after switching or reloa
   await expect(scope).not.toContainText('数据结构')
   await expect(scope.getByRole('button', { name: '直接测', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('combobox', { name: '切换学习空间' }).selectOption({ label: '408 · 栈与队列' })
+  await openStudyActions(page)
   await expect(scope.getByRole('button', { name: '先学后测', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expectSampleScope(page)
   await expect(title).toContainText('循环队列的入队与指针回绕')
@@ -102,7 +106,7 @@ test('a missing space link reports the problem before offering an explicit retur
 
 test('assessment keeps an in-flow question index and withholds study aids', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   const index = page.getByRole('navigation', { name: '测验题号' })
   await expect(index).toBeVisible()
   await expect(page.getByRole('figure')).toHaveCount(0)

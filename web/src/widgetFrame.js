@@ -1,7 +1,29 @@
 // This trusted script runs only inside the opaque sandbox.
 const form = document.querySelector('form')
 const send = message => parent.postMessage({ version: 1, ...message }, '*')
-const resetLabel = document.documentElement.lang === 'zh-CN' ? '重置' : 'Reset'
+const root = document.documentElement
+const palette = getComputedStyle(root)
+const tone = name => palette.getPropertyValue('--' + name).trim()
+const updates = []
+function onAppearance(update) {
+  updates.push(update)
+  update()
+}
+function localize(element, zh, en) {
+  onAppearance(() => { element.textContent = root.lang === 'zh-CN' ? zh : en })
+}
+function applyAppearance({ theme, lang }) {
+  if (!['light', 'dark', 'cream', 'snow', 'glass'].includes(theme) || !['zh-CN', 'en-US'].includes(lang)) return
+  if (theme === root.dataset.theme && lang === root.lang) return
+  root.dataset.theme = theme
+  root.lang = lang
+  for (const update of updates) update()
+}
+applyAppearance(initial)
+window.addEventListener('message', ({ source, origin, data }) => {
+  if (source !== parent || origin !== hostOrigin || data?.version !== 1 || data.type !== 'appearance') return
+  applyAppearance(data)
+})
 const binary = {
   '+': (a, b) => a + b, '-': (a, b) => a - b, '*': (a, b) => a * b,
   '/': (a, b) => a / b, '^': (a, b) => a ** b,
@@ -20,11 +42,26 @@ function calculate(program, values) {
 }
 function simulate({ markup, programs }) {
   form.innerHTML = markup
+  const inputs = form.querySelectorAll('input,select')
+  for (const item of inputs) {
+    if (!item.labels.length) {
+      const label = document.createElement('label')
+      item.replaceWith(label)
+      label.append(item.getAttribute('aria-label'), item)
+    }
+    if (item.type === 'range') {
+      const value = document.createElement('span')
+      value.ariaHidden = 'true'
+      item.after(value)
+    }
+  }
   const outputs = document.querySelectorAll('output')
   const update = () => {
     const values = new Map()
-    for (const item of document.querySelectorAll('input,select'))
+    for (const item of inputs) {
+      if (item.type === 'range') item.nextElementSibling.textContent = item.value
       values.set(item.id, item.type === 'checkbox' ? Number(item.checked) : Number(item.value))
+    }
     outputs.forEach((output, i) => {
       const n = calculate(programs[i], values)
       output.value = Number.isFinite(n) ? String(+n.toPrecision(10)) : '∅'
@@ -41,10 +78,10 @@ function simulate({ markup, programs }) {
 new ResizeObserver(() => send({ type: 'resize', height: document.body.offsetHeight })).observe(document.body)
 if (widget.kind === 'html') simulate(widget.content)
 
-function button(label, action) {
+function button(zh, en, action) {
   const button = document.createElement('button')
   button.type = 'button'
-  button.textContent = label
+  localize(button, zh, en)
   button.onclick = action
   form.append(button)
   return button
@@ -55,17 +92,19 @@ function diagram(markup) {
   const svg = figure.querySelector('svg')
   if (widget.kind === 'svg') svg.classList.add('diagram')
   form.append(figure)
-  button(document.documentElement.lang === 'zh-CN' ? '放大' : 'Enlarge', () => {
+  button('放大', 'Enlarge', () => {
     svg.style.maxWidth = 'none'
     svg.style.width = '180%'
   })
-  button(resetLabel, () => {
+  button('重置', 'Reset', () => {
     svg.style.maxWidth = '100%'
     svg.style.width = '100%'
   })
 }
 function plot(config) {
   const figure = document.createElement('figure')
+  const cartesian = ['bar', 'line'].includes(config.type)
+  figure.style.aspectRatio = cartesian ? '2' : '1'
   const canvas = document.createElement('canvas')
   canvas.role = 'img'
   canvas.setAttribute('aria-label', config.data.datasets.map(set =>
@@ -73,8 +112,20 @@ function plot(config) {
   figure.append(canvas)
   form.append(figure)
   const chart = new Chart(canvas, { ...config, options: { animation: false, plugins: { legend: { display: false } } } })
+  if (cartesian) onAppearance(() => {
+    for (const scale of Object.values(chart.options.scales)) {
+      scale.ticks.color = tone('ink-muted')
+      scale.grid.color = tone('border')
+      scale.border.color = tone('border-strong')
+    }
+    if (chart.data.datasets.length === 1) {
+      const [series] = chart.data.datasets
+      series.backgroundColor = series.borderColor = tone('accent')
+    }
+    chart.update('none')
+  })
   const toggles = config.data.datasets.map((series, i) => {
-    const control = button(series.label, () => {
+    const control = button(series.label, series.label, () => {
       chart.setDatasetVisibility(i, !chart.isDatasetVisible(i))
       control.setAttribute('aria-pressed', String(chart.isDatasetVisible(i)))
       chart.update()
@@ -82,7 +133,7 @@ function plot(config) {
     control.setAttribute('aria-pressed', 'true')
     return control
   })
-  button(resetLabel, () => {
+  button('重置', 'Reset', () => {
     toggles.forEach((toggle, i) => {
       chart.setDatasetVisibility(i, true)
       toggle.setAttribute('aria-pressed', 'true')
@@ -96,8 +147,7 @@ if (widget.kind === 'mermaid') {
   mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' })
   mermaid.render('graph', widget.content).then(({ svg }) => diagram(svg), () => {
     form.role = 'alert'
-    form.textContent = document.documentElement.lang === 'zh-CN'
-      ? '无法绘制图示，请检查节点与连线。' : 'Cannot draw diagram. Check the nodes and links.'
+    localize(form, '无法绘制图示，请检查节点与连线。', 'Cannot draw diagram. Check the nodes and links.')
   })
 }
 
@@ -157,7 +207,7 @@ function geometry({ x_min, x_max, y_min, y_max, construction }) {
   }
   function draw() {
     ctx.clearRect(0, 0, size, size)
-    ctx.strokeStyle = '#a8a29e'
+    ctx.strokeStyle = tone('ink-muted')
     ctx.lineWidth = 2
     line(x_min, 0, x_max, 0)
     line(0, y_min, 0, y_max)
@@ -167,7 +217,7 @@ function geometry({ x_min, x_max, y_min, y_max, construction }) {
     }
     ctx.lineWidth = 4
     for (const cmd of construction) {
-      ctx.strokeStyle = '#1d4ed8'
+      ctx.strokeStyle = tone('accent')
       if (cmd.kind === 'point') continue
       if (cmd.kind === 'function') {
         const f = functions.get(cmd.name)
@@ -189,7 +239,7 @@ function geometry({ x_min, x_max, y_min, y_max, construction }) {
         const m = Math.abs(left - right) < .001 * Math.max(1, Math.abs(left), Math.abs(right))
           ? (left + right) / 2 : NaN
         cmd.output.value = cmd.b + '′(' + pretty(x) + ') = ' + pretty(m)
-        ctx.strokeStyle = '#b45309'
+        ctx.strokeStyle = tone('status-warn-fg')
         if (Number.isFinite(m)) line(x_min, y + m * (x_min - x), x_max, y + m * (x_max - x))
       } else {
         const a = points.get(cmd.a), b = points.get(cmd.b)
@@ -208,11 +258,11 @@ function geometry({ x_min, x_max, y_min, y_max, construction }) {
       }
     }
     ctx.font = '26px sans-serif'
-    ctx.fillStyle = '#57534e'
+    ctx.fillStyle = tone('ink-muted')
     if (Y(0) >= 34 && Y(0) <= size) ctx.fillText('x', size - 24, Y(0) - 10)
     if (X(0) >= 0 && X(0) <= size - 34) ctx.fillText('y', X(0) + 10, 22)
     ctx.font = 'bold 30px sans-serif'
-    ctx.fillStyle = '#18181b'
+    ctx.fillStyle = tone('ink-primary')
     for (const { name, x, y } of points.values()) {
       ctx.beginPath()
       ctx.arc(X(x), Y(y), 9, 0, 2 * Math.PI)
@@ -221,10 +271,10 @@ function geometry({ x_min, x_max, y_min, y_max, construction }) {
     }
   }
   document.addEventListener('input', draw)
-  button(resetLabel, () => {
+  button('重置', 'Reset', () => {
     form.reset()
     draw()
   })
-  draw()
+  onAppearance(draw)
 }
 if (widget.kind === 'geogebra') geometry(widget.content)

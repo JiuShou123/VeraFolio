@@ -1,6 +1,6 @@
 import { studySummary } from './study'
 import type { BriefInput } from './ledger'
-import type { LocalQuestion } from './demo'
+import type { LocalQuestion } from './convention'
 import type { Attempt, BatchResult, Card, Grade } from './api'
 import type { Workspace } from './localVault'
 
@@ -14,12 +14,26 @@ export type MemoryRecord = Trace | Fact | Profile
 type Evidence = Omit<BriefInput,'enabled'|'practice'>
 export type LearnerMemory = ReturnType<typeof learnerMemory> & {evidence: Evidence | null}
 
+// Automatic titles contain file names. Only the active question supplies the display text.
+export function storedTopic(q: LocalQuestion) {
+  return q.verification_status === 'rule_verified' && !q.id.startsWith('generated-')
+    ? 'unit:' + q.citation.document_id + ':' + q.citation.page : q.topic
+}
+
 export function record(space: Workspace, surface: Fact['surface'], attempts: Attempt[]) {
   if (!attempts.length) return
-  const rows = attempts.map(a => ({ ...a, id: crypto.randomUUID() }))
+  const questions = new Map(space.questions.map(q => [q.id, q]))
+  const rows = attempts.map(a => {
+    const q = questions.get(a.question_id)
+    return { ...a, id: crypto.randomUUID(), topic: q ? storedTopic(q) : a.topic }
+  })
   space.attempts.push(...rows)
   const at = Date.now()
-  for (const {id} of rows) space.memory.push({layer:'L1', id, at})
+  const due = new Date(at).setHours(24,0,0,0)
+  for (const {id,correct} of rows) {
+    space.memory.push({layer:'L1', id, at})
+    if (correct === false) space.planning.push({kind:'due',id:'due:'+id,value:due})
+  }
   space.memory.push({
     layer:'L2', id:crypto.randomUUID(), surface, session:rows[0].batch_token,
     attempts:rows.map(a => a.id), uncertain:rows.filter(a => a.confidence === 'uncertain').length,
@@ -27,10 +41,10 @@ export function record(space: Workspace, surface: Fact['surface'], attempts: Att
   })
 }
 
-export function learnerMemory(space: Workspace, active: Set<string>) {
+export function learnerMemory(space: Workspace, active: Map<string,LocalQuestion>) {
   const times = new Map(space.memory.filter(m => m.layer === 'L1').map(m => [m.id,m.at]))
   const traces = space.attempts.filter(a => times.has(a.id) && active.has(a.question_id))
-    .map(a => ({...a, at:times.get(a.id)!}))
+    .map(a => ({...a, topic:active.get(a.question_id)!.topic, at:times.get(a.id)!}))
   const sessions = new Map(traces.map(a => [a.id,a.batch_token]))
   const facts = space.memory.filter(m => m.layer === 'L2').filter(f =>
     f.attempts.every(id => sessions.get(id) === f.session))

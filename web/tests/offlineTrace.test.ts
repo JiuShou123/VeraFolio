@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { examples, offlineTrace } from '../src/offlineTrace.ts'
+import { programs } from './tracePrograms.ts'
+import { offlineTrace } from '../src/offlineTrace.ts'
 
 test('node aliases survive a rotation and cyclic snapshots keep their original source lines', () => {
   const frames = offlineTrace(`# insert
@@ -34,10 +35,10 @@ input[0] = stack[top] - 1`, input)
   assert.deepEqual(input, [12, 14, 9])
 })
 
-test('bundled programs replay the same data structures offline', () => {
-  function last(kind: keyof typeof examples) {
-    const frames = offlineTrace(examples[kind], [3, 5, 8])
-    assert.deepEqual(frames, offlineTrace(examples[kind], [3, 5, 8]))
+test('user programs replay the same data structures offline', () => {
+  function last(kind: keyof typeof programs) {
+    const frames = offlineTrace(programs[kind], [3, 5, 8])
+    assert.deepEqual(frames, offlineTrace(programs[kind], [3, 5, 8]))
     return frames.at(-1)!
   }
   assert.deepEqual(last('list').pointer_edges, { head: 'n1', tail: 'n2', 'n1.next': 'n2', 'n2.prev': 'n1', 'n2.next': null })

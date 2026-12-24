@@ -1,0 +1,60 @@
+.tutor, .tutor-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tutor .follow-up {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+.tutor .follow-up button:enabled { background: var(--selected); }
+.tutor :is(.follow-up, .tutor-compose) label {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.tutor-compose {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 12px 8px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+}
+.tutor-question { flex: 1 0 100%; color: var(--ink-muted); }
+.tutor-question input {
+  color: var(--ink-primary);
+  font: 400 16px/1.6 var(--font-body);
+  border: none;
+  padding-inline: 4px;
+}
+.tutor-compose select {
+  padding-inline: 6px;
+  border-radius: var(--radius-ctrl);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-weight: 430;
+  cursor: pointer;
+}
+.tutor-compose select:hover { background: var(--bg-hover); }
+.tutor-compose button { padding-inline: 8px; font-size: 13.5px; }
+.tutor-compose button[type=submit] { margin-inline-start: auto; background: var(--selected); }
+.tutor-preview { padding: 16px; border-radius: var(--radius-card); background: var(--bg-sidebar); }
+.tutor-preview h3, .tutor .detail h3 { font-size: 14px; font-weight: 500; }
+.tutor blockquote {
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--border-strong);
+  font: 16px/1.65 var(--font-reading);
+}
+.tutor-preview details { color: var(--ink-muted); font-size: 13px; }
+.tutor-preview summary { color: var(--ink-primary); font-weight: 500; }
+.tutor .detail { border: 0; padding-inline-start: 0; }
+.tutor .detail > p[role=status] { font-size: 13px; color: var(--ink-muted); }

@@ -15,6 +15,8 @@ test('LocalVault preserves unit text, labels and figure anchors in reading order
     { name: 'tides.md', buffer: Buffer.from('High tide\r\n\r\nLow tide\fWaves') },
     ...examples,
     { name: 'no-pictures.docx', buffer: Buffer.from(plain) },
+    { name: 'Coast.MD', buffer: Buffer.from(
+      '\ufeff# 海岸 🌊\r\n \r\n## Tides\r\n\r\nMoon and ocean\n\nCurrent\n\n# Alone\fNext\n\n#literal\n\n### End') },
   ]
   const items = await page.evaluate(async files => {
     const path = '/src/localVault.ts'
@@ -66,6 +68,10 @@ test('LocalVault preserves unit text, labels and figure anchors in reading order
     { unit_labels: ['Page 1'], scan_pages: [1], indexed_chunks: 0, figure_count: 1,
       pages: [{ text: '', images: [picture] }] },
     { unit_labels: ['Page 1', 'Page 2'], pages: [{ text: 'Sea' }, { text: 'Moon' }] },
+    { unit_labels: ['Page 1', 'Page 2', 'Page 3', 'Page 4', 'Page 5', 'Page 6'], pages: [
+      { text: '# 海岸 🌊\r\n \r\n## Tides\r\n\r\nMoon and ocean' }, { text: 'Current' }, { text: '# Alone' },
+      { text: 'Next' }, { text: '#literal' }, { text: '### End' },
+    ] },
   ])
   const pdfImage = items[4].pages[0].images[0]
   const png = Buffer.from(pdfImage.src.split(',')[1], 'base64')

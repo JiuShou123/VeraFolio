@@ -1,7 +1,9 @@
 import type { Action, Attempt, BatchResult, Card, Citation, DraftSubmission, Question, SourceDocument, IngestionStage, Space, SprintRequest, Workbench } from './api'
+import { studyPlan, type PlanEdit, type PlanRecord } from './planning'
 import { playbook, type Domain, type Drill } from './packs/domain'
-import { convention, demo, lesson, permits, rearTopics, type LocalQuestion } from './demo'
-import { learnerMemory, briefEvidence, record, type MemoryRecord } from './memory'
+import { curriculum } from './curriculum.ts'
+import { convention, permits, type LocalQuestion } from './convention'
+import { learnerMemory, briefEvidence, record, storedTopic, type MemoryRecord } from './memory'
 import { planSprint, replay, submit } from './ledger'
 import {
   vision, confirmTutor, consentActive, localSettings, microTutor, previewTutor, revoke, type Confirmation, type TutorRequest,
@@ -10,12 +12,18 @@ import { inventory, purgeDocument, purgeSlots, configure, indexDocument, search,
 import { openSQLite, type LocalVaultPort } from './sqlite'
 import { visualQuestion, checkedImage, type VisualAnswer } from './vision'
 import { forgetFolder, planFolder, type FolderEntry, type FolderLink } from './folders'
+import { fileLabel } from './filePrivacy'
 import { tables, start, validStroke, type InkTarget, type Stroke } from './syncEngine'
-import { digest, clearMemory, editSpace, installSync, snapshot, mergeArchive, fastApiSync, type Hub, type Archive } from './syncVault'
-import { parseDocument } from './parseDocument'
+import { decode, digest, readBlob, clearMemory, editSpace, installSync, snapshot, mergeArchive, fastApiSync, type Hub, type Archive } from './syncVault'
+import { mediaUpload, type Note } from './media'
+import { pagePreview, parseDocument, pdfCrop } from './parseDocument'
+import { textUnits } from './markdown'
+import { gaps, searchGap, type SearchGap } from './knowledgeFrontier'
+import { destination, download, links, PublicSourceError, type SourceApproval, type LocalLink, type Snapshot } from './sources'
 import { deck } from './deck'
 import { generateQuiz } from './generated'
-import { selection, studySummary, type Heading, type StudyRecords, type SelectionRequest } from './study'
+import { podcast, type Episode } from './podcast'
+import { fingerprint, recallPassage, selection, sectionTitle, studySummary, type SummaryEdit, type StudyRecords, type SelectionRequest } from './study'
 
 type Document = Omit<SourceDocument, 'unit_labels' | 'figure_hashes' | 'figure_count' | 'indexed_chunks'> & {source_hash?: string; source_mime?: string}
 type Upload = Approval & { link?: FolderLink; file: File; stage: (name: IngestionStage) => Promise<void> }
@@ -30,7 +38,9 @@ function describe(doc: Document, { units, session }: Workspace): SourceDocument 
     indexed_chunks: pages.filter(u => u.point && !doc.excluded_pages.includes(u.page)).length }
 }
 
-type Batch = DraftSubmission & { ids: string[]; submitted: boolean; doubts: Workbench['doubts']; aids: string[] }
+type Batch = DraftSubmission & {
+  ids: string[]; submitted: boolean; doubts: Workbench['doubts']; aids: string[]; scratchpad_hints?: string[]
+}
 type Practice = { question_id: string; round_token: string; batch_token: string; sheet: string; hints: number }
 type Session = Pick<Workbench, 'coverage' | 'position' | 'study_mode' | 'sprint' | 'sprint_started_at' | 'sprint_done'> & {
   brief_muted: boolean
@@ -43,15 +53,19 @@ type Session = Pick<Workbench, 'coverage' | 'position' | 'study_mode' | 'sprint'
 }
 type Dispute = { id: string; batches: string[]; corrections: string[] }
 export type Workspace = Space & StudyRecords & {
+  planning: PlanRecord[]
   memory: MemoryRecord[]
   drills: Drill[]
+  media_notes: (Note & {id:string; document_id:string})[]
   session: Session; documents: Document[]; units: Unit[]; questions: LocalQuestion[]
   attempts: (Attempt & { id: string })[]; disputes: Dispute[]; strokes: Stroke[]
 }
-const demoId = '00000000-0000-4000-8000-000000000408'
 
 async function openVault() {
   const db = await openSQLite()
+  await db.execute(`CREATE TABLE IF NOT EXISTS usage(
+    prompt INTEGER, completion INTEGER, cached INTEGER, reasoning INTEGER,
+    first_ms INTEGER, duration_ms INTEGER) STRICT`)
   await db.execute(`CREATE TABLE IF NOT EXISTS spaces(
     id TEXT PRIMARY KEY, subject TEXT NOT NULL, chapter TEXT NOT NULL, session TEXT NOT NULL)`)
   await db.execute(`CREATE TABLE IF NOT EXISTS qdrant_slots(
@@ -60,6 +74,10 @@ async function openVault() {
   await db.execute(`CREATE TABLE IF NOT EXISTS folder_sources(
     space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
     path TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(space_id,path))`)
+  await db.execute(`CREATE TABLE IF NOT EXISTS linked_sources(
+    space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+    id TEXT PRIMARY KEY, url TEXT NOT NULL, manifest TEXT NOT NULL, due TEXT NOT NULL,
+    pending_index_rebuild INTEGER NOT NULL, failed INTEGER NOT NULL, UNIQUE(space_id,url))`)
   const stored = [...tables, 'figures']
   for (const table of stored) {
     await db.execute(`CREATE TABLE IF NOT EXISTS ${table}(
@@ -67,12 +85,8 @@ async function openVault() {
       id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(space_id,id))`)
   }
   const [schema] = await db.select<{ user_version: number }>('PRAGMA user_version')
-  await installSync(db)
-  if (!schema.user_version) {
-    await db.execute('INSERT OR IGNORE INTO spaces(id,subject,chapter,session) VALUES (?,?,?,?)',
-      [demoId, demo.subject, demo.chapter, JSON.stringify(start(demo.coverage))])
-    await db.execute('PRAGMA user_version=1')
-  }
+  await installSync(db,schema.user_version,repair)
+  if (!schema.user_version && curriculum) await curriculum.initialize(db)
   if (schema.user_version < 2) {
     await db.execute(`UPDATE units SET body=json_set(body,'$.label','Page ' || json_extract(body,'$.page'),
       '$.figure_hashes',json_array()) WHERE json_type(body,'$.label') IS NULL`)
@@ -87,10 +101,10 @@ async function openVault() {
     for (const {id} of legacy) {
       const {space} = await load(db, id)
       const figures = await db.select<{id:string;body:string}>('SELECT id,body FROM figures WHERE space_id=?', [id])
-      await editSpace(db, space, true).commit(Object.fromEntries(figures.map(row => [row.id,row.body])))
+      await editSpace(db, space, true).commit({figures:Object.fromEntries(figures.map(row => [row.id,row.body]))})
     }
-    await db.execute('PRAGMA user_version=3')
   }
+  if (schema.user_version < 5) await db.execute('PRAGMA user_version=5')
   return db
 }
 
@@ -108,7 +122,7 @@ async function load(db: LocalVaultPort, id: string, ink?: InkEdit) {
       if (table === 'strokes') filter = ' AND id IN (SELECT value FROM json_each(?2))'
       else if (table === 'questions' && question_id) filter = ' AND id=?3'
       else if (table === 'units' && question_id) {
-        if (id !== demoId) filter = ` AND id=(SELECT (body->>'$.citation.document_id') || ':' || (body->>'$.citation.page')
+        if (id !== curriculum?.id) filter = ` AND id=(SELECT (body->>'$.citation.document_id') || ':' || (body->>'$.citation.page')
           FROM questions WHERE space_id=?1 AND id=?3)`
       } else if (table !== 'documents') return `'[]' AS ${table}`
     }
@@ -120,7 +134,100 @@ async function load(db: LocalVaultPort, id: string, ink?: InkEdit) {
   if (!row) throw new Error('学习空间不存在')
   const space = { id, subject: row.subject, chapter: row.chapter, session: JSON.parse(row.session) } as Workspace
   for (const table of tables) space[table] = JSON.parse(row[table])
+  restoreFileLabels(space)
   return editSpace(db, space, false, {id:row.device,hlc:row.hlc})
+}
+
+// Project old file metadata before tracking edits, keeping sync history and authored titles intact.
+function restoreFileLabels(space: Workspace) {
+  const files = new Map<string, string>()
+  for (const doc of space.documents) {
+    if (!doc.source_hash) continue
+    files.set(doc.id, doc.name)
+    doc.name = fileLabel(doc.name)
+  }
+  if (!files.size) return
+  const topics = new Map<string, string>()
+  for (const question of space.questions) {
+    const { document_id, document } = question.citation
+    if (!document_id || !files.has(document_id)) continue
+    const label = fileLabel(document)
+    if (document === label) continue
+    files.set(document_id, document)
+    question.citation.document = label
+    if (!question.id.startsWith(document_id + ':') || !question.topic.startsWith(document + ' · ')) continue
+    const topic = question.topic
+    question.topic = label + topic.slice(document.length)
+    topics.set(topic, question.topic)
+    if (question.prompt.startsWith(topic + ' · ')) question.prompt = question.topic + question.prompt.slice(topic.length)
+  }
+  for (const section of space.summaries) {
+    const original = files.get(section.document_id)
+    if (!original || fileLabel(original) === original) continue
+    const unit = space.units.find(u => u.id === section.id)
+    if (unit && section.title === sectionTitle(original, unit.label)) section.title = sectionTitle(fileLabel(original), unit.label)
+  }
+  if (!topics.size) return
+  const { sprint, sprint_done } = space.session
+  for (const attempt of space.attempts) if (topics.has(attempt.topic)) attempt.topic = topics.get(attempt.topic)!
+  if (!sprint) return
+  for (const item of [...sprint.covered, ...sprint.deferred]) if (topics.has(item.topic)) item.topic = topics.get(item.topic)!
+  space.session.sprint_done = sprint_done.map(topic => topics.get(topic) ?? topic)
+}
+
+function removeUnits(space: Workspace, documentId: string) {
+  const removed: Record<string, null> = {}
+  space.units = space.units.filter(unit => {
+    if (unit.document_id !== documentId) return true
+    for (const hash of unit.figure_hashes) removed[hash] = null
+    return false
+  })
+  for (const unit of space.units) for (const hash of unit.figure_hashes) delete removed[hash]
+  return removed
+}
+
+async function putDocument(space: Workspace, name: string, units: {text:string; label:string; figures:{hash:string}[]}[],
+  topics:string[], documentId:string, old?:Document, track?:Document['media']) {
+  const removed = old && removeUnits(space, old.id)
+  const doc: Document = { id: documentId, name, chapter: old ? old.chapter : space.chapter,
+    topics: old ? old.topics : topics.length ? topics : [space.chapter], page_count: units.length,
+    scan_pages: [], excluded_pages: old ? old.excluded_pages.filter(n => n <= units.length) : [] }
+  if (track) doc.media = track
+  if (old) space.documents[space.documents.indexOf(old)] = doc
+  else space.documents.push(doc)
+  for (const [i, { text, label, figures }] of units.entries()) {
+    const page = i + 1
+    if (!text.trim()) doc.scan_pages.push(page)
+    space.units.push({ document_id: doc.id, page, text, label, figure_hashes: figures.map(f => f.hash),
+      id: doc.id + ':' + page })
+  }
+  if (old) repair(space)
+  await addRecall(space,doc.id)
+  return {doc,removed}
+}
+
+async function addRecall(space: Workspace, documentId: string) {
+  if (space.id === curriculum?.id) return
+  const retained = new Set(space.questions.filter(q => q.citation.document_id === documentId && q.variant === false)
+    .map(q => q.citation.page))
+  const missing = cardsFor(space).filter(c => c.citation!.document_id === documentId && !retained.has(c.citation!.page))
+  const additions = await Promise.all(missing.map(c => recall(c.citation!, c.topic)))
+  for (const questions of additions) space.questions.push(...questions)
+}
+
+async function dropDocument(space:Workspace,key:string) {
+  await purgeDocument(space, key)
+  space.documents = space.documents.filter(d => d.id !== key)
+  space.media_notes = space.media_notes.filter(n => n.document_id !== key)
+  space.strokes = space.strokes.filter(s => s.document_id !== key)
+  const removed = removeUnits(space, key)
+  space.questions = space.questions.filter(q => q.citation.document_id !== key)
+  space.insights = space.insights.filter(t => t.document_id !== key)
+  space.threads = space.threads.filter(t => t.document_id !== key)
+  space.flashcards = space.flashcards.filter(c => c.document_id !== key)
+  space.summaries = space.summaries.filter(s => s.document_id !== key)
+  space.summary_notes = space.summary_notes.filter(n => n.document_id !== key)
+  return removed
 }
 
 function cardsFor(space: Workspace): Card[] {
@@ -130,48 +237,68 @@ function cardsFor(space: Workspace): Card[] {
       if (document_id !== doc.id || doc.excluded_pages.includes(page) || doc.scan_pages.includes(page)) continue
       const citation: Citation = { document_id, document: doc.name, page, label, figure_hashes, page_text: text, passage: text }
       const title = doc.name + ' · ' + (label === 'Page ' + page ? '第 ' + page + ' 页' : label)
-      cards.push({ title, topic: title, topics: doc.topics,
+      cards.push({ title, topic: title, topics: label === 'Node ' + page ? [text] : doc.topics,
         body: text, formula: '', citation })
     }
   }
   return cards
 }
 
-function studyCards(space: Workspace) {
-  const chapters = new Set(Object.values(space.session.coverage).flat())
-  const cards = cardsFor({ ...space, documents: space.documents.filter(doc => chapters.has(doc.chapter)) })
-  if (space.id === demoId) cards.push(...pool(space).cards)
-  return cards
-}
-
-function recall(citation: Citation, topic: string): LocalQuestion[] {
-  const { page, document_id, page_text, document } = citation
-  const chars = Array.from(page_text.replace(/[。！？.!?]+$/u, '').trim())
-  if (chars.length < 2) return []
-  const split = Math.floor(chars.length / 2)
-  const first = chars.slice(0, split).join('')
-  const last = chars.slice(split).join('')
+async function recall(citation: Citation, topic: string): Promise<LocalQuestion[]> {
+  const { page, document_id, page_text } = citation
+  const excerpt = recallPassage(page_text)
+  if (!excerpt) return []
+  const { passage, text, first, last, word } = excerpt
+  const label = passage === page_text ? '这段原文' : '首个正文片段'
+  // Independent restores of one page revision must agree on both the question and its answer.
+  const version = await fingerprint(citation)
+  const id = document_id + ':' + version + ':' + page
+  const seed = parseInt(version.slice(0, 2), 16)
+  const item = { topic, citation: { ...citation, passage }, verification_status: 'rule_verified' as const,
+    options: ['√', '×'], explanation: passage }
+  const hint = '先回忆这一段在讲什么。'
+  if (text.startsWith(last) || text.endsWith(first)) {
+    // If both phrases fit, reversing the question would not test a different claim.
+    const count = text.split(word).length - 1
+    const proposed = count + seed % 2
+    return [{ ...item, id: id + ':suffix', variant: false, answer: proposed === count ? '√' : '×',
+      prompt: topic + ' · 「' + word + '」在' + label + '中出现了 ' + proposed + ' 次吗？',
+      hints: [hint, '按原文顺序数一数这个词出现了几次。'] }]
+  }
   return [false, true].map(variant => {
-    const original = variant ? first : last
-    const other = variant ? last : first
-    const proposed = crypto.getRandomValues(new Uint8Array(1))[0] % 2 ? original : other
-    const claim = variant ? proposed + last : first + proposed
+    const phrase = seed & (variant ? 2 : 1) ? first : last
+    const matches = variant ? text.startsWith(phrase) : text.endsWith(phrase)
     return {
-      id: document_id + ':' + page + (variant ? ':prefix' : ':suffix'), topic, citation, variant,
-      verification_status: 'rule_verified', options: ['√', '×'], answer: claim === first + last ? '√' : '×',
-      prompt: '《' + document + '》' + citation.label + '，' +
-        (variant ? '「' + last + '」之前' : '「' + first + '」之后') + '紧接的是「' + proposed + '」。',
-      hints: ['先回忆这一段在讲什么。', '按原文顺序把两部分连起来，核对语意是否一致。'],
-      explanation: '原文为「' + page_text + '」。',
+      ...item, id: id + (variant ? ':prefix' : ':suffix'), variant, answer: matches ? '√' : '×',
+      prompt: topic + ' · ' + label + '以「' + phrase + (variant ? '」开头吗？' : '」结尾吗？'),
+      hints: [hint, variant ? '回忆' + label + '的开头。' : '回忆' + label + '的结尾。'],
     }
   })
 }
 
+function practiceTopics(questions: LocalQuestion[]) {
+  const labels = new Map(questions.map(q => [storedTopic(q), q.topic]))
+  const used = new Set(labels.keys())
+  // Reserve authored topics and number duplicate automatic titles in the same order on every device.
+  for (const key of [...labels.keys()].sort()) {
+    const title = labels.get(key)!
+    if (key === title) continue
+    let label = title
+    for (let n = 2; used.has(label); n++) label = title + ' (' + n + ')'
+    used.add(label)
+    labels.set(key, label)
+  }
+  return labels
+}
+
 function pool(space: Workspace) {
   const pages = cardsFor(space)
-  const conflict = convention(pages.map(c => c.citation!), space.session.active)
-  const sample = space.id === demoId ? lesson(conflict) : null
-  const cards = sample ? sample.cards : pages
+  const chapters = new Set(Object.values(space.session.coverage).flat())
+  const scope = new Map(space.documents.filter(d => chapters.has(d.chapter)).map(d => [d.id, d.chapter]))
+  const readings = pages.filter(c => scope.has(c.citation!.document_id!))
+  const conflict = convention(readings.map(c => c.citation!), space.session.active)
+  const sample = curriculum && space.id === curriculum.id ? curriculum.lesson(conflict) : null
+  const cards = sample ? sample.cards : readings
   const active = new Map(pages.map(c => [c.citation!.document_id + ':' + c.citation!.page, c.citation!]))
   const originals = sample ? sample.questions : space.questions.filter(({ id, citation }) => {
     const source = active.get(citation.document_id + ':' + citation.page)
@@ -181,17 +308,22 @@ function pool(space: Workspace) {
   })
   const versions = new Map(space.disputes.map(d => [d.id, d]))
   const disputes = new Map<string, Dispute>()
-  const questions = originals.map(q => {
+  const topics = practiceTopics(sample ? sample.questions : space.questions)
+  const corrected = originals.map(q => {
+    const topic = topics.get(storedTopic(q))!
+    if (topic !== q.topic) q = { ...q, topic }
     const record = versions.get(disputeId(q, space.session))
     if (!record) return q
     disputes.set(q.id, record)
     const answer = record.corrections.at(-1)
-    return answer ? { ...q, answer, explanation: '已按你更正的答案重新判分，请结合原文核对。' } : q
+    return answer ? { ...q, answer, corrected: true, explanation: '已按你更正的答案重新判分，请结合原文核对。' } : q
   })
-  const bank = new Map(questions.map(q => [q.id, q]))
-  const suspended = questions.filter(q => conflict && (sample ? !conflict.active && rearTopics.has(q.topic)
+  const bank = new Map(corrected.map(q => [q.id, q]))
+  const questions = sample ? corrected : corrected.filter(q => scope.has(q.citation.document_id!))
+  const batchOutsideScope = !sample && space.session.batch?.ids.some(id => bank.has(id) && !scope.has(bank.get(id)!.citation.document_id!))
+  const suspended = corrected.filter(q => conflict && (sample ? !conflict.active && curriculum?.rearTopics.has(q.topic)
     : !permits(conflict, q.citation.passage))).map(q => q.topic)
-  return { cards, questions, bank, suspended, conflict, sample, disputes }
+  return { cards, scope, batchOutsideScope, studyCards: sample ? readings.concat(cards) : readings, questions, bank, suspended, conflict, sample, disputes }
 }
 
 function visible({ id, prompt, options }: Question) {
@@ -199,18 +331,21 @@ function visible({ id, prompt, options }: Question) {
 }
 
 function disputeId(q: LocalQuestion, session: Session) {
-  return q.id + (q.verification_status === 'curated' && rearTopics.has(q.topic) ? ':' + (session.active ?? 'next_slot') : '')
+  return q.id + (q.verification_status === 'curated' && curriculum?.rearTopics.has(q.topic) ? ':' + (session.active ?? 'next_slot') : '')
 }
 
 function assess(space: Workspace, { questions, bank, suspended, sample, disputes }: ReturnType<typeof pool>) {
   const { attempts, session:{batch} } = space
   const round = batch?.batch_token ?? space.id
-  const rows = attempts.filter(a => bank.has(a.question_id) &&
-    (!batch || a.batch_token !== round || batch.ids.includes(a.question_id)))
+  const rows = attempts.flatMap(a => {
+    const question = bank.get(a.question_id)
+    if (!question || (batch && a.batch_token === round && !batch.ids.includes(a.question_id))) return []
+    return [{...a, topic:question.topic}]
+  })
   const entries = rows.map(({id: _, ...fact}) => fact)
   const usable = questions.filter(q => q.variant && !suspended.includes(q.topic) &&
     !attempts.some(a => a.question_id === q.id))
-  const estimates = sample ? demo.estimates : Object.fromEntries(questions.map(q => [q.topic, 3]))
+  const estimates = sample && curriculum ? curriculum.estimates : Object.fromEntries(questions.map(q => [q.topic, 3]))
   const missing = Object.keys(estimates).filter(topic => !usable.some(q => q.topic === topic))
   const contested = (a: Attempt) => !!disputes.get(a.question_id)?.batches.includes(a.batch_token)
   const summary = replay(entries, round, {
@@ -230,6 +365,12 @@ function assess(space: Workspace, { questions, bank, suspended, sample, disputes
   return {round, entries, rows, summary, grade, estimates, missing}
 }
 
+function sprintTopics(plan: NonNullable<Session['sprint']>, names: Map<string, string>) {
+  const topics = (items: typeof plan.covered) => items.filter(i => names.has(i.topic))
+    .map(i => ({...i, topic:names.get(i.topic)!}))
+  return {...plan, covered:topics(plan.covered), deferred:topics(plan.deferred)}
+}
+
 function view(space: Workspace): Workbench {
   const { id, subject, chapter, session } = space
   const { position, coverage, study_mode, batch, practice, sprint, sprint_started_at, sprint_done } = session
@@ -244,27 +385,48 @@ function view(space: Workspace): Workbench {
     const q = bank.get(attempt.question_id)!
     return { ...visible(q), ...origin(q), attempt, feedback: grade(attempt) }
   })
-  const tests = entries.filter(a => a.batch_token === round)
+  const answers = new Map(entries.filter(a => a.batch_token === round).map(a => [a.question_id, a]))
+  const tests = batch ? batch.ids.filter(id => answers.has(id)).map(id => answers.get(id)!) : []
+  const doubts = batch ? Object.fromEntries(Object.entries(batch.doubts).filter(([id]) => bank.has(id))) : {}
   const showing = study_mode === 'direct_test' && !sprint
   const result: BatchResult | null = showing && batch?.submitted && tests.length ? {
-    attempts: tests, doubts: batch.doubts, feedback: tests.map(grade), conflict, diagram, summary,
+    attempts: tests, doubts, feedback: tests.map(grade), conflict, diagram, summary,
     missing_topics: missing, deleted_source_topics: [],
     previous: history.filter(r => !r.attempt.variant && r.attempt.batch_token !== round),
     retests: history.filter(r => r.attempt.variant),
   } : null
-  const selected = batch ? batch.ids.map(k => bank.get(k)!) : []
+  const selected = batch ? batch.ids.filter(id => bank.has(id)).map(id => bank.get(id)!) : []
+  const topics = new Map<string, Set<string>>()
+  if (!sample) for (const card of cards) {
+    const name = current.scope.get(card.citation!.document_id!)!
+    if (!topics.has(name)) topics.set(name, new Set())
+    for (const tag of card.topics!.length ? card.topics! : [name]) topics.get(name)!.add(tag)
+  }
   const state: Workbench = {
     domain: session.domain, id, subject, chapter, position, coverage, study_mode, conflict, sprint, sprint_started_at, sprint_done,
-    available_chapters: [chapter], material_space: !sample, reading_only: !questions.length,
+    available_chapters: sample ? [chapter] : [...topics.keys()],
+    quiz_topics: batch && !batch.submitted ? {} : Object.fromEntries([...topics].map(([name, tags]) => [name, [...tags]])),
+    material_space: !sample, reading_only: !questions.length,
     outbound_consent: consentActive(id), tutor_available: !!localSettings().models, candidate_topics: [],
-    cards: showing || practice ? [] : cards, diagram, questions: showing ? selected.map(q => ({ ...visible(q), verification_status: q.verification_status })) : [],
+    cards: showing || practice ? [] : cards, diagram,
+    questions: showing ? selected.map(q => ({ ...visible(q), verification_status: q.verification_status, corrected: q.corrected,
+      hints_used: batch?.scratchpad_hints?.includes(q.id) ? 1 : undefined })) : [],
     draft: showing && batch && !batch.submitted
       ? { batch_token: round, sheet: batch.sheet, revision: batch.revision } : null,
     quiz_pending: !!batch && !batch.submitted, paused_quiz: null,
-    doubts: batch?.doubts ?? {}, assistance: {}, result,
+    doubts, assistance: {}, result,
     personal_history: showing ? [] : history, personal_summary: summary,
     practice: null, pending_retests: session.paused.map(p => bank.get(p.question_id)!.topic),
     recommendations: planSprint(estimates, summary, { minutes: null }, missing).covered,
+  }
+  if (sprint && !sample) {
+    const names = new Map<string, string>()
+    for (const q of bank.values()) {
+      names.set(q.topic, q.topic)
+      names.set(storedTopic(q), q.topic)
+    }
+    state.sprint = sprintTopics(sprint, names)
+    state.sprint_done = sprint_done.filter(t => names.has(t)).map(t => names.get(t)!)
   }
   if (batch && !batch.submitted) {
     for (const q of selected) if (batch.aids.includes(q.id))
@@ -290,7 +452,7 @@ function previewSprint(space: Workspace, request: SprintRequest) {
 async function study(space: Workspace, action: Action) {
   const { session, attempts, id } = space
   const { batch, practice } = session
-  const { bank, questions, conflict, suspended, cards } = pool(space)
+  const { bank, questions, conflict, suspended, cards, scope, batchOutsideScope } = pool(space)
   function practiceTopic(topic: string, round_token: string) {
     const saved = session.paused.find(p => p.round_token === round_token && bank.get(p.question_id)!.topic === topic)
     const q = questions.find(q => q.topic === topic && q.variant && !attempts.some(a => a.question_id === q.id))
@@ -305,7 +467,8 @@ async function study(space: Workspace, action: Action) {
   if ('start_sprint' in action) {
     const plan = previewSprint(space, action.start_sprint)
     if (JSON.stringify(plan) !== JSON.stringify(action.confirmed_plan)) throw new Error('请重新预览冲刺计划。')
-    session.sprint = plan
+    session.sprint = id === curriculum?.id ? plan
+      : sprintTopics(plan, new Map(questions.map(q => [q.topic, storedTopic(q)])))
     session.sprint_started_at = new Date().toISOString()
     session.sprint_done = []
     if (plan.covered.length) practiceTopic(plan.covered[0].topic, id)
@@ -315,11 +478,13 @@ async function study(space: Workspace, action: Action) {
     session.sprint_done = []
   } else if ('generate_quiz' in action || 'study_mode' in action || 'confirm_walkthrough' in action || 'restart_batch' in action || 'quiz_document' in action) {
     const document = 'quiz_document' in action ? action.quiz_document : undefined
+    if ((document && !scope.has(document)) || ('restart_batch' in action && batchOutsideScope))
+      throw new Error('请先将该资料所在章节加入学习范围。')
     if ((document || 'generate_quiz' in action) && batch && !batch.submitted) throw new Error('请先完成进行中的测验。')
     session.study_mode = 'study_mode' in action ? action.study_mode : 'direct_test'
     if (session.study_mode === 'direct_test' && (!batch || document || 'restart_batch' in action || 'generate_quiz' in action)) {
       const ids = 'generate_quiz' in action ? await generateQuiz(space, cards, action.generate_quiz)
-        : batch && 'restart_batch' in action ? batch.ids
+        : batch && 'restart_batch' in action ? batch.ids.filter(id => bank.has(id))
         : questions.filter(q => !q.variant && !q.id.endsWith(':visual') && !q.id.startsWith('generated-') &&
           (!document || q.citation.document_id === document)).map(q => q.id)
       if (!ids.length) throw new Error('请先导入资料或录入试题。')
@@ -333,6 +498,11 @@ async function study(space: Workspace, action: Action) {
   } else if ('coverage' in action) {
     if (!Object.values(action.coverage).flat().includes(space.chapter)) throw new Error('请保留当前章节。')
     session.coverage = action.coverage
+    if (batch?.submitted) {
+      session.batch = null
+      session.study_mode = 'learn_then_test'
+    }
+    repair(space)
   } else if ('confirm_aid' in action || 'doubt' in action) {
     if (!batch || batch.submitted || batch.batch_token !== action.batch_token || !batch.ids.includes(action.question_id))
       throw new Error('请确认当前题目。')
@@ -343,7 +513,8 @@ async function study(space: Workspace, action: Action) {
       if (!doubts.includes(action.doubt)) doubts.push(action.doubt)
     } else {
       if (suspended.includes(q.topic)) throw new Error('请先确认教材约定。')
-      if (!batch.aids.includes(q.id)) batch.aids.push(q.id)
+      const aids = action.scratchpad ? (batch.scratchpad_hints ??= []) : batch.aids
+      if (!aids.includes(q.id)) aids.push(q.id)
     }
   } else if ('position' in action) {
     if (!cards[action.position]) throw new Error('此处没有讲解卡。')
@@ -354,8 +525,8 @@ async function study(space: Workspace, action: Action) {
     session.active = action.active_convention
   } else if ('disputed' in action) {
     const attempt = attempts.find(a => a.question_id === action.question_id && a.batch_token === action.batch_token)
-    if (!attempt?.choice || suspended.includes(attempt.topic)) throw new Error('无法核对这次作答。')
-    const q = bank.get(attempt.question_id)!
+    const q = bank.get(action.question_id)
+    if (!attempt?.choice || !q || suspended.includes(q.topic)) throw new Error('无法核对这次作答。')
     const id = disputeId(q, session)
     let dispute = space.disputes.find(d => d.id === id)
     if (!dispute) {
@@ -385,28 +556,53 @@ async function study(space: Workspace, action: Action) {
       record(space, 'practice', submit({ questions: [q], batch_token: practice.batch_token, round_token: practice.round_token,
         sheet: 'response' in action ? action.response : '', hints_used: practice.hints, solution_viewed: 'reveal' in action,
         suspended }, attempts))
-      if (session.sprint) session.sprint_done.push(q.topic)
+      if (session.sprint) session.sprint_done.push(storedTopic(q))
     }
   } else if (!('pause_practice' in action)) throw new Error('无效的学习操作。')
 }
 
-function repair(space: Workspace, revision: string = crypto.randomUUID()) {
+function repair(space: Workspace, syncedRevision?: string) {
   playbook(space.session.domain, 'explanation')
   const { session } = space
-  const { bank, conflict } = pool(space)
+  // Excluding a page only hides its questions. Replacing it also invalidates offline additions.
+  const units = new Map(space.units.map(u => [u.id, u]))
+  space.questions = space.questions.filter(({citation}) => {
+    const unit = units.get(citation.document_id + ':' + citation.page)
+    return unit && unit.text === citation.page_text && unit.label === citation.label &&
+      JSON.stringify(unit.figure_hashes) === JSON.stringify(citation.figure_hashes)
+  })
+  const { bank, cards, conflict, sample, batchOutsideScope } = pool(space)
+  const retained = new Set((sample ? sample.questions : space.questions).map(q => q.id))
+  const attempts = new Set(space.attempts.filter(a => retained.has(a.question_id)).map(a => a.id))
+  space.planning = space.planning.filter(p => {
+    if (p.kind === 'review') return attempts.has(p.attempt)
+    return (p.kind !== 'file' && p.kind !== 'conquered' && p.kind !== 'due') || attempts.has(p.id.slice(p.kind.length+1))
+  })
   if (!conflict) session.active = null
-  if (session.position >= cardsFor(space).length && space.id !== demoId) session.position = 0
+  if (session.position >= cards.length) session.position = 0
   session.paused = session.paused.filter(p => bank.has(p.question_id))
   if (session.practice && !bank.has(session.practice.question_id)) session.practice = null
   const { batch } = session
-  if (batch && batch.ids.some(id => !bank.has(id))) {
+  if (batch && batchOutsideScope) {
+    if (batch.submitted) {
+      session.batch = null
+      session.study_mode = 'learn_then_test'
+      return
+    }
+    // A concurrent scope change must not prevent syncing an existing draft.
+    if (!syncedRevision) throw new Error('请先交卷，再移除本轮测验涉及的章节。')
+  }
+  // Keep submitted answers linked to temporarily excluded pages while the rest of the sheet is visible.
+  const available = batch?.submitted && batch.ids.some(id => bank.has(id)) ? retained : bank
+  if (batch && batch.ids.some(id => !available.has(id))) {
     const tokens = batch.sheet.split(/\r\n|[,，\r\n]/)
-    batch.sheet = tokens.filter((_, i) => bank.has(batch.ids[i])).join(',')
-    batch.ids = batch.ids.filter(id => bank.has(id))
-    batch.aids = batch.aids.filter(id => bank.has(id))
-    batch.doubts = Object.fromEntries(Object.entries(batch.doubts).filter(([id]) => bank.has(id)))
+    batch.sheet = tokens.filter((_, i) => available.has(batch.ids[i])).join(',')
+    batch.ids = batch.ids.filter(id => available.has(id))
+    batch.aids = batch.aids.filter(id => available.has(id))
+    if (batch.scratchpad_hints) batch.scratchpad_hints = batch.scratchpad_hints.filter(id => available.has(id))
+    batch.doubts = Object.fromEntries(Object.entries(batch.doubts).filter(([id]) => available.has(id)))
     if (!batch.submitted) {
-      batch.batch_token = revision
+      batch.batch_token = syncedRevision ?? crypto.randomUUID()
       batch.revision = 0
     }
     if (!batch.ids.length) {
@@ -416,7 +612,20 @@ function repair(space: Workspace, revision: string = crypto.randomUUID()) {
   }
 }
 
+const legacyCourse = '00000000-0000-4000-8000-000000000408'
+
 async function request(db: LocalVaultPort, path: string, method: string, body?: object, reply?: string) {
+  if (path === '/sources/due' && method === 'GET') {
+    const startup = body && 'startup' in body && body.startup === true
+    return db.select('SELECT id,space_id,url FROM linked_sources WHERE due<=? OR (? AND pending_index_rebuild)',
+      [new Date().toISOString(),Number(startup)])
+  }
+  if (path === '/usage') {
+    if (method === 'GET') return db.select('SELECT * FROM usage ORDER BY rowid')
+    if (method !== 'POST' || !Array.isArray(body) || body.length !== 6 ||
+      body.some(n => !Number.isSafeInteger(n) || n < 0)) throw new TypeError('Invalid usage')
+    return db.execute('INSERT INTO usage VALUES (?,?,?,?,?,?)', body)
+  }
   if (path === '/archive') {
     const { backup, restore } = await import('./workspaceZip')
     if (method === 'GET') return backup(db,body as string[])
@@ -432,7 +641,10 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
   if (path === '/sync' && method === 'GET') return snapshot(db)
   if (path === '/sync' && method === 'PUT') return mergeArchive(db, body as Archive, repair)
   if (!path) {
-    if (method === 'GET') return db.select<Space>('SELECT id,subject,chapter FROM spaces ORDER BY rowid')
+    if (method === 'GET') return db.select<Space>(`SELECT id,subject,chapter FROM spaces
+      WHERE id != ? OR EXISTS (SELECT 1 FROM sync_envelopes WHERE space_id=spaces.id
+        AND NOT (body->>'entity_kind'='spaces' OR (body->>'entity_kind'='session' AND body->>'entity_id'='coverage')))
+      ORDER BY rowid`, [curriculum ? '' : legacyCourse])
     if (method !== 'POST') throw new Error('无效的空间操作')
     const { subject, chapter } = body as Pick<Space, 'subject' | 'chapter'>
     if (!subject.trim() || !chapter.trim()) throw new Error('请填写学科与章节')
@@ -443,7 +655,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
       playbook(session.domain, 'explanation')
     }
     const space: Workspace = { id, subject, chapter, session, documents: [], units: [], questions: [], attempts: [], disputes: [],
-      memory: [], drills: [], strokes: [], threads: [], flashcards: [], summaries: [] }
+      planning: [], memory: [], drills: [], insights: [], strokes: [], media_notes: [], threads: [], flashcards: [], summaries: [], summary_notes: [] }
     await editSpace(db, space, true).commit()
     return view(space)
   }
@@ -453,14 +665,42 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     return clearMemory(db,resource ? id : undefined)
   }
   const { space, commit } = await load(db, id, resource === 'ink' && key === 'edit' ? body as InkEdit : undefined)
+  // Retired questions have no local bank. Keep the original session events in exported history.
+  if (!curriculum && id === legacyCourse && resource !== 'ink') repair(space)
+  if (resource === 'frontier') {
+    const state = view(space)
+    if (state.quiz_pending) throw new Error('请先交卷。')
+    if (method === 'GET') return gaps(state)
+    if (method === 'POST') return searchGap(state,body as SearchGap)
+  }
+  if (resource === 'sources') {
+    if (method === 'GET' && !key) return (await links(db,id)).map(({manifest:_,...status})=>status)
+    if (method === 'DELETE' && key) return db.execute('DELETE FROM linked_sources WHERE space_id=? AND id=?',[id,key])
+    throw new TypeError('Invalid linked source operation')
+  }
+  if (resource === 'planning' && (method === 'GET' || method === 'PUT')) {
+    const current = pool(space)
+    const {batch} = space.session
+    const {rows,grade} = assess(space,current)
+    const active = new Set(current.questions.map(q => q.id))
+    const wrong = batch && !batch.submitted ? [] : rows.filter(a => active.has(a.question_id) && grade(a)?.correct === false)
+    const scheduled = new Set(space.planning.filter(p => p.kind === 'due').map(p => p.id.slice(4)))
+    const times = wrong.some(a=>!scheduled.has(a.id)) ? await db.select<{id:string; at:number}>(
+      `SELECT body->>'entity_id' AS id,body->>'$.hlc[0]' AS at FROM sync_envelopes
+       WHERE space_id=? AND body->>'entity_kind'='attempts' AND body->>'op'='put'`,[id]) : []
+    const plan = studyPlan(space,current.bank,wrong,new Map(times.map(t => [t.id,t.at])),
+      method === 'PUT' ? body as PlanEdit : undefined)
+    if (method === 'PUT') await commit()
+    return plan
+  }
   if (resource === 'memory') {
     const current = pool(space)
     const {batch} = space.session
     const pending = batch && !batch.submitted
-    const memory = learnerMemory(space, pending ? new Set() : new Set(current.bank.keys()))
+    const memory = learnerMemory(space, pending ? new Map() : current.bank)
     if (method === 'GET') {
       const evidence = pending || memory.muted ? null :
-        await briefEvidence(space, memory, current.questions, studyCards(space), assess(space,current))
+        await briefEvidence(space, memory, current.questions, current.studyCards, assess(space,current))
       return {...memory, evidence}
     }
     if (method === 'PUT') {
@@ -492,7 +732,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
   if (!resource && method === 'DELETE') {
     await purgeSlots(db, id, true)
     await forgetFolder(id)
-    await commit({}, undefined, true)
+    await commit({remove:true})
     revoke(id)
     return
   }
@@ -505,7 +745,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     const unit_index = question ? question.citation.page : target.unit_index
     const doc = space.documents.find(d => d.id === document_id)
     const passage = space.session.domain.pack && unit_index === 1 && /^passage:[0-9a-f]{64}$/.test(document_id)
-    if ((!doc && !passage && !(id === demoId && document_id === id)) ||
+    if ((!doc && !passage && !(id === curriculum?.id && document_id === id)) ||
         doc && (doc.excluded_pages.includes(unit_index) || doc.page_count < unit_index) ||
         !question && space.session.batch && !space.session.batch.submitted)
       throw new Error('原文已不可用。')
@@ -538,12 +778,12 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
   }
   if (resource === 'study') {
     if (space.session.batch && !space.session.batch.submitted) throw new Error('请先交卷。')
-    const cards = studyCards(space)
+    const { studyCards: cards, conflict, bank } = pool(space)
+    if (key === 'podcast' && method === 'POST') return podcast(space.id, cards, body as Episode)
     if (key === 'selection' && method === 'POST') {
       const change = body as SelectionRequest
       const result = await selection(space, cards, change, reply)
       if (!reply && (change.preview || change.consent)) {
-        const { conflict } = pool(space)
         if (conflict && !permits(conflict, change.anchor.quote)) throw new Error('请先核对教材约定。')
         return microTutor(space.id, change, playbook(space.session.domain, 'explanation'))
       }
@@ -551,10 +791,10 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
       return result
     }
     if (key === 'deck' && method === 'GET')
-      return deck(space, cards, pool(space).bank, view(space).personal_summary!.mistakes)
+      return deck(space, cards, bank, view(space).personal_summary!.mistakes)
     if (!key && method === 'GET') return studySummary(space, cards)
     if (!key && (method === 'PUT' || method === 'PATCH')) {
-      const result = await studySummary(space, cards, body as { outline: Heading[] } | { id: string })
+      const result = await studySummary(space, cards, body as SummaryEdit)
       await commit()
       return result
     }
@@ -562,9 +802,14 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
   if (resource === 'tutor') {
     if (method === 'DELETE' && key === 'consent') return revoke(id)
     const state = view(space)
-    state.cards = pool(space).cards
-    if (method === 'POST' && key === 'preview') return previewTutor(state, body as TutorRequest, inventory(space))
-    if (method === 'POST' && key === 'stream') return confirmTutor(state, body as Confirmation, inventory(space))
+    const { cards, studyCards } = pool(space)
+    state.cards = cards
+    const context = { state, manifest: inventory(space), summary: () => studySummary(space, studyCards) }
+    if (method === 'POST' && key === 'preview') return previewTutor(context, body as TutorRequest)
+    if (method === 'POST' && (key === 'stream' || key === 'check'))
+      return confirmTutor(context, body as Confirmation,
+        () => localRequest<void>('/' + id + '/tutor/check', 'POST', body),
+        key === 'check')
   }
   if (!resource && method === 'GET') return view(space)
   if (!resource && method === 'PATCH') {
@@ -583,13 +828,14 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     if (session.batch?.submitted) session.batch = null
     if (!session.practice && !(session.study_mode === 'direct_test' && session.batch))
       session.study_mode = 'learn_then_test'
+    space.planning = space.planning.filter(p => !['review','file','conquered','due'].includes(p.kind))
     space.attempts = []
     space.drills = []
     space.disputes = []
     await commit()
     return
   }
-  if (resource === 'steps') return pool(space).sample!.steps[Number(key)]
+  if (resource === 'steps' && id === curriculum?.id) return pool(space).sample!.steps[Number(key)]
   if (resource === 'draft' || resource === 'submissions') {
     const { batch } = space.session
     const edit = body as DraftSubmission & { confirm_blanks: boolean; confirm_submission: boolean }
@@ -609,7 +855,8 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     }
     if (!edit.confirm_submission) throw new Error('请确认交卷。')
     const { bank, suspended } = pool(space)
-    const questions = batch.ids.map(id => ({ ...bank.get(id)!, solution_viewed: batch.aids.includes(id) }))
+    const questions = batch.ids.map(id => ({ ...bank.get(id)!, solution_viewed: batch.aids.includes(id),
+      hints_used: batch.scratchpad_hints?.includes(id) ? 1 : 0 }))
     record(space, 'quiz', submit({ questions, batch_token: batch.batch_token, sheet: batch.sheet,
       confirm_blanks: edit.confirm_blanks, suspended }, space.attempts))
     batch.submitted = true
@@ -633,8 +880,19 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     return retrieval(space)
   }
   if (resource === 'search' && method === 'POST') {
-    const query = (body as { query: string }).query.trim().toLowerCase()
-    return search(space, query, body as Approval)
+    const { query: input, previous } = body as { query:string; previous?:string }
+    const resolved = previous ? input.replace(/\b(it|its|them|they|that|this)\b|它们?|这个|那个|上述/gi, () => previous) : input
+    const query = (resolved.length > 500 ? input : resolved).trim().toLowerCase()
+    const hits = await search(space, query, body as Approval)
+    if ((body as {images?:boolean}).images) {
+      for (const hit of hits.slice(0,2)) {
+        const doc = space.documents.find(d => d.id === hit.document_id)!
+        if (doc.source_hash && /\.pdf$/i.test(doc.name)) {
+          hit.page_image = await pagePreview(decode(await readBlob(db, doc.source_hash)), hit.page)
+        }
+      }
+    }
+    return hits
   }
   if (resource === 'questions' && method === 'POST') {
     const { document_id, page, topic, answer, prompt, options, confirm } = body as
@@ -653,22 +911,20 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
     if (method === 'DELETE') return db.execute('DELETE FROM folder_sources WHERE space_id=?', [id])
     if (method === 'POST') return planFolder(db, id, (body as { entries: FolderEntry[] }).entries)
   }
-  if (resource === 'documents') {
+  if (resource === 'documents' || resource === 'media') {
     if (method === 'GET' && !key) return space.documents.map(doc => describe(doc, space))
     if (method === 'POST' && (!key || key === 'stream')) {
+      const media = resource === 'media' ? mediaUpload(body as FormData) : undefined
       const upload = key === 'stream' ? body as Upload : undefined
       const paste = body as { name: string; text: string }
-      const name = upload ? upload.file.name : paste.name
-      if (!name.trim() || (!upload && !paste.text.trim())) throw new Error('请填写资料名称和正文')
-      const { units, topics } = upload
+      const name = media ? media.name : upload ? fileLabel(upload.file.name) : paste.name
+      if (!name.trim() || (!media && !upload && !paste.text.trim())) throw new Error('请填写资料名称和正文')
+      const { units, topics } = media ? { units:media.units, topics:[space.chapter] } : upload
         ? await parseDocument(upload.file, upload.stage)
-        : { units: paste.text.trim().split(/\r?\n\s*\r?\n/).map((text, i) => ({
-          text, label: 'Page ' + (i + 1), figures: [],
-        })), topics: [space.chapter] }
+        : { units: textUnits(paste.text, name), topics: [space.chapter] }
       await upload?.stage('chunking')
       const link = upload?.link
       const old = link && space.documents.find(d => d.id === link.id)
-      const removed: Record<string, null> = {}
       const previous = space.units
       if (link) {
         const records = await db.select('SELECT 1 FROM folder_sources WHERE space_id=? AND path=? AND id=?',
@@ -678,45 +934,40 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
           throw new Error('文件已变化，请重新扫描。')
         if (space.session.batch && !space.session.batch.submitted)
           throw new Error('请先完成进行中的测验。')
-        if (old) {
-          space.units = previous.filter(u => u.document_id !== old.id)
-          for (const unit of previous) if (unit.document_id === old.id)
-            for (const hash of unit.figure_hashes) removed[hash] = null
-          for (const unit of space.units) for (const hash of unit.figure_hashes) delete removed[hash]
-        }
       }
-      const doc: Document = { id: link ? link.id : crypto.randomUUID(), name, chapter: old ? old.chapter : space.chapter,
-        topics: old ? old.topics : topics.length ? topics : [space.chapter], page_count: units.length,
-        scan_pages: [], excluded_pages: old ? old.excluded_pages.filter(n => n <= units.length) : [] }
-      if (old) space.documents[space.documents.indexOf(old)] = doc
-      else space.documents.push(doc)
-      for (const [i, { text, label, figures }] of units.entries()) {
-        const page = i + 1
-        if (!text.trim()) doc.scan_pages.push(page)
-        space.units.push({ document_id: doc.id, page, text, label, figure_hashes: figures.map(f => f.hash),
-          id: doc.id + ':' + page })
-      }
-      if (old) {
-        space.questions = space.questions.filter(q => q.citation.document_id !== doc.id)
-        repair(space)
-      }
-      if (id !== demoId) {
-        for (const card of cardsFor(space)) {
-          if (card.citation!.document_id !== doc.id) continue
-          const questions = recall(card.citation!, card.topic)
-          if (old) for (const q of questions) q.id = crypto.randomUUID()
-          space.questions.push(...questions)
-        }
-      }
+      const {doc,removed} = await putDocument(space, name, units, topics, link ? link.id : crypto.randomUUID(), old, media?.track)
       await upload?.stage('indexing')
-      await indexDocument(db, space, body as Approval, doc.id)
+      await indexDocument(db, space, media ? media.approval : body as Approval, doc.id)
       if (old) await purgeDocument({ ...space, units: previous }, old.id)
       const figures = Object.fromEntries(units.flatMap(u => u.figures.map(f => [f.hash, f.data_url])))
-      await commit({ ...removed, ...figures }, upload && { documentId: doc.id, file: upload.file })
+      const file = media ? media.file : upload?.file
+      await commit({figures:{ ...removed, ...figures }, source:file ? { documentId: doc.id, file } : undefined})
       return describe(doc, space)
     }
     const doc = space.documents.find(doc => doc.id === key)
     if (!doc) throw new Error('资料不存在')
+    if (pages === 'media') {
+      const track = doc.media
+      if (!track || space.session.batch && !space.session.batch.submitted) throw new Error('当前无法查看原文。')
+      if (number === 'recording') {
+        if (doc.excluded_pages.length || !doc.source_hash) throw new Error('当前无法播放。')
+        return decode(await readBlob(db, doc.source_hash))
+      }
+      const cues = space.units.filter(u => u.document_id === key && !doc.excluded_pages.includes(u.page))
+        .sort((a,b)=>a.page-b.page).map(({text,page})=>{
+          const [start,end] = track.times[page-1]
+          return {start,end,text,page}
+        })
+      if (method === 'POST') {
+        const {text,time,page} = body as Note
+        if (!cues.some(c=>c.page===page && c.start<=time && time<c.end) || !Number.isFinite(time) ||
+            !text.trim() || text.includes('\0') || Array.from(text.trim()).length > 2000) throw new Error('请重新选择字幕。')
+        space.media_notes.push({id:crypto.randomUUID(),document_id:key,text,time,page})
+        await commit()
+      }
+      const notes = space.media_notes.filter(n=>n.document_id===key && !doc.excluded_pages.includes(n.page)).sort((a,b)=>a.time-b.time)
+      return {name:doc.name,source:track.source,start:track.start,cues,notes,limited:doc.excluded_pages.length>0}
+    }
     if (pages === 'pages') {
       const page = Number(number)
       const unit = space.units.find(u => u.document_id === key && u.page === page)
@@ -726,10 +977,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
         if (!text || text.includes('\0') || !doc.scan_pages.includes(page)) throw new Error('请为未解析的单元补录有效正文。')
         unit.text = text
         doc.scan_pages = doc.scan_pages.filter(p => p !== page)
-        if (id !== demoId) {
-          const card = cardsFor(space).find(c => c.citation!.document_id === key && c.citation!.page === page)!
-          space.questions.push(...recall(card.citation!, card.topic))
-        }
+        await addRecall(space,key)
         await indexDocument(db, space, body as Approval, key)
         await commit()
         return
@@ -745,7 +993,7 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
         if (!card) throw new Error('请先补录本页文字。')
         const response = body as VisualAnswer | undefined
         const item = await visualQuestion(card.citation!, image, response)
-        if (item.mode !== 'independent' || id === demoId) return item
+        if (item.mode !== 'independent' || id === curriculum?.id) return item
         const revision = await digest(new TextEncoder().encode(JSON.stringify(item.anchor)))
         const questionId = unit.id + ':' + revision + ':visual'
         if (space.attempts.some(a => a.question_id === questionId))
@@ -758,7 +1006,8 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
         if (prior && (prior.prompt !== q.prompt || prior.answer !== q.answer)) return { mode: 'ungraded' }
         if (!prior) space.questions.push(q)
         const { suspended, bank } = pool(space)
-        if (suspended.includes(q.topic) || bank.get(questionId)?.answer !== q.answer) return { mode: 'ungraded' }
+        const current = bank.get(questionId)
+        if (!current || current.answer !== q.answer || suspended.includes(current.topic)) return { mode: 'ungraded' }
         record(space, 'visual', submit({ questions: [q], sheet: response.choice, batch_token: item.batch }, space.attempts))
         await commit()
         return item
@@ -770,32 +1019,30 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
       if (method !== 'GET') throw new Error('无效的资料操作。')
       if (!figures) return { document_id: key, document: doc.name, page, label: unit.label,
         figure_hashes: unit.figure_hashes, passage: unit.text, page_text: unit.text }
+      if (figures === 'crop' && unit.figure_hashes.includes(hash) && /\.pdf$/i.test(doc.name)) {
+        if (!doc.source_hash) return { box: null, src: await image(hash) }
+        const bytes = decode(await readBlob(db, doc.source_hash))
+        if (await digest(bytes) !== doc.source_hash) throw new Error('SHA-256 mismatch')
+        return pdfCrop(bytes, page, hash)
+      }
       if (figures !== 'figures' || !unit.figure_hashes.includes(hash)) throw new Error('本页没有这幅插图。')
       return image(hash)
     }
-    const removed: Record<string, null> = {}
+    let removed: Record<string, null> | undefined
     if (method === 'PATCH') {
       const { excluded_pages, chapter, topics } = body as Document
       if (excluded_pages.some(p => !Number.isInteger(p) || p < 1 || p > doc.page_count))
         throw new Error('排除页超出范围')
+      const restored = doc.excluded_pages.some(p => !excluded_pages.includes(p))
       doc.excluded_pages = excluded_pages
       if (chapter !== undefined) Object.assign(doc, { chapter, topics })
+      if (restored) await addRecall(space,key)
     } else if (method === 'DELETE') {
-      await purgeDocument(space, key)
-      space.documents = space.documents.filter(d => d.id !== key)
-      space.strokes = space.strokes.filter(s => s.document_id !== key)
-      for (const unit of space.units) if (unit.document_id === key)
-        for (const hash of unit.figure_hashes) removed[hash] = null
-      space.units = space.units.filter(u => u.document_id !== key)
-      for (const unit of space.units) for (const hash of unit.figure_hashes) delete removed[hash]
-      space.questions = space.questions.filter(q => q.citation.document_id !== key)
-      space.threads = space.threads.filter(t => t.document_id !== key)
-      space.flashcards = space.flashcards.filter(c => c.document_id !== key)
-      space.summaries = space.summaries.filter(s => s.document_id !== key)
+      removed = await dropDocument(space,key)
     } else throw new Error('无效的资料操作')
     space.session.position = 0
     repair(space)
-    await commit(removed)
+    await commit({figures:removed})
     return
   }
   throw new Error('本机不支持此操作')
@@ -803,12 +1050,91 @@ async function request(db: LocalVaultPort, path: string, method: string, body?: 
 
 let vault: LocalVaultPort | undefined
 
-export async function localRequest<T>(path: string, method: string, body?: object): Promise<T> {
-  const locked = (reply?: string) => navigator.locks.request('verafolio-vault', async () => {
+function withVault<T>(work:(db:LocalVaultPort)=>Promise<T>) {
+  return navigator.locks.request('verafolio-vault',async ()=>{
     vault ??= await openVault()
-    return request(vault, path, method, body, reply)
+    return work(vault)
   })
+}
+
+async function applySource(db:LocalVaultPort,id:string,{link,files}:Snapshot,existing:boolean) {
+  const { space,commit } = await load(db,id)
+  const current = (await links(db,id)).find(row=>row.url===link.url)
+  if (existing ? current?.id!==link.id : !!current) throw new PublicSourceError()
+  const {active} = retrieval(space)
+  if (active.backend!=='sqlite' || active.provider!=='local' || space.session.practice ||
+    space.session.batch && !space.session.batch.submitted) throw new PublicSourceError()
+
+  // Mark first. The SQLite batch clears this flag together with the material and vector writes.
+  if (existing) await db.execute('UPDATE linked_sources SET pending_index_rebuild=1 WHERE space_id=? AND id=?',[id,link.id])
+  else await db.execute(`INSERT INTO linked_sources(space_id,id,url,manifest,due,pending_index_rebuild,failed)
+    VALUES(?,?,?,'{}',?,1,0)`,[id,link.id,link.url,link.due])
+  const manifest:LocalLink['manifest'] = Object.create(null)
+  const names = new Set(files.map(file=>file.name))
+  const previous = current ? current.manifest : link.manifest
+  let count = 0
+  let changed = false
+  for (const [name,entry] of Object.entries(previous)) {
+    // A local deletion suppresses this path until unlink, even if it disappears upstream.
+    if (entry === null) manifest[name] = null
+    else if (!names.has(name)) {
+      await dropDocument(space,entry.id)
+      changed = true
+    }
+  }
+  for (const {name,text,hash,git} of files) {
+    const prior = Object.hasOwn(previous,name) ? previous[name] : undefined
+    if (prior === null) continue
+    count++
+    const key = prior ? prior.id : crypto.randomUUID()
+    const old = space.documents.find(doc=>doc.id===key)
+    manifest[name] = { id:key,hash,git }
+    if (prior?.hash===hash) continue
+    if (!text.trim() || text.includes('\0')) throw new PublicSourceError()
+    const units = textUnits(text,name)
+    if (!units.length) throw new PublicSourceError()
+    await putDocument(space,name,units,[space.chapter],key,old)
+    await indexDocument(db,space,{},key)
+    changed = true
+  }
+  if (changed) repair(space)
+  const due = new Date(Date.now()+86400000).toISOString()
+  await commit({link:{id:link.id,manifest,due}})
+  if (changed) revoke(id)
+  return {id:link.id,url:link.url,due,count,pending_index_rebuild:false,failed:false}
+}
+
+async function synchronizeSource(id:string,{url,approved,scheduled}:SourceApproval) {
+  if (approved!==url) throw new Error('请先授权此公开来源。')
+  if (!destination(url)) throw new PublicSourceError()
+  return navigator.locks.request('verafolio-source:'+id,async ()=>{
+    const found = await withVault(async db=>(await links(db,id)).find(link=>link.url===url))
+    if (scheduled && (scheduled!==found?.id || !found.pending_index_rebuild && Date.parse(found.due)>Date.now())) return
+    const link = found ?? {id:crypto.randomUUID(),url,manifest:{},count:0,due:new Date().toISOString(),
+      pending_index_rebuild:false,failed:false}
+    try {
+      const snapshot = await download(link,()=>withVault(async db=>{
+        const rows = await db.select('SELECT 1 FROM spaces WHERE id=? AND (? OR EXISTS(' +
+          'SELECT 1 FROM linked_sources WHERE space_id=? AND id=?))',[id,Number(!found),id,link.id])
+        if (!rows.length) throw new PublicSourceError()
+      }))
+      return await withVault(db=>applySource(db,id,snapshot,!!found))
+    } catch (error) {
+      if (!(error instanceof PublicSourceError)) throw error
+      await withVault(db=>db.execute('UPDATE linked_sources SET failed=1,due=? WHERE space_id=? AND id=?',
+        [new Date(Date.now()+3600000).toISOString(),id,link.id]))
+      if (!scheduled) throw error
+    }
+  })
+}
+
+export async function localRequest<T>(path: string, method: string, body?: object): Promise<T> {
+  const source = /^\/([^/]+)\/sources$/.exec(path)
+  if (source && method==='POST') return await synchronizeSource(source[1],body as SourceApproval) as T
+  const locked = (reply?: string) => withVault(db=>request(db, path, method, body, reply))
   const result = await locked()
+  if (path.endsWith('/frontier') && method==='POST' && (body as SearchGap).consent)
+    return (result as {reply:Promise<T>}).reply
   if (path.endsWith('/ink/diagnose') || path.endsWith('/vision/extract'))
     return (result as {reply:Promise<T>}).reply
   if (path.endsWith('/study/selection') && (body as SelectionRequest).consent) {

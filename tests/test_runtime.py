@@ -1,0 +1,341 @@
+import json
+import sqlite3
+from contextlib import asynccontextmanager
+from time import monotonic
+
+from conftest import events, workbench_client
+from httpx import AsyncClient, MockTransport, Response
+
+from verafolio.tutor import OpenAICompatibleLLM
+
+
+def chunks(*choices, done=True, usage=None):
+    data = [json.dumps({"choices": [choice]}) for choice in choices]
+    if usage is not None:
+        data.append(json.dumps({"choices": [], "usage": usage}))
+    if done:
+        data.append("[DONE]")
+    return Response(200, text="".join(f"data: {frame}\n\n" for frame in data))
+
+
+@asynccontextmanager
+async def tutoring(database_url, responses, *, usage_path=None, clock=monotonic, **settings):
+    calls = []
+
+    async def provider(request):
+        body = json.loads(request.content)
+        if "stream" not in body:
+            assert body["messages"] == [{"role": "user", "content": "Reply OK"}]
+            return Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+        calls.append((request.url.host, body))
+        response = responses.pop(0)
+        return await response(client, space) if callable(response) else response
+
+    async with (
+        AsyncClient(base_url="https://first.test/", transport=MockTransport(provider)) as first,
+        AsyncClient(base_url="https://second.test/", transport=MockTransport(provider)) as second,
+        workbench_client(database_url, llm=OpenAICompatibleLLM(first, "A", backups=[second], usage_path=usage_path, clock=clock)) as client,
+    ):
+        space = "/api/spaces/" + (await client.get("/api/spaces")).json()[0]["id"]
+        saved = await client.put(space + "/middleware", json={"main": "A", "task": "B", **settings})
+        assert saved.status_code == 200
+        yield client, space, calls
+
+
+SECOND = {"provider": "https://second.test/", "model": "C"}
+
+
+async def preview(client, space, **extra):
+    response = await client.post(space + "/tutor/preview", json={"query": "循环队列", **extra})
+    assert response.status_code == 200
+    return response.json()
+
+
+async def send(client, space, data, *indexes):
+    body = {"token": data["token"], "confirm": True, "backups": indexes}
+    return events(await client.post(space + "/tutor/stream", json=body))
+
+
+async def test_gateway_cache_breakpoints_scope_to_stable_system_and_tools(database_url):
+    other = {**SECOND, "model": "anthropic/example"}
+    responses = [Response(503), chunks({"delta": {"content": "done"}})]
+    async with tutoring(database_url, responses, backups=[other]) as (client, space, calls):
+        assert (await send(client, space, await preview(client, space), 0))[-1][0] == "done"
+        normal, gateway = [request for _, request in calls]
+        assert "cache_control" not in json.dumps(normal)
+        system, user = gateway["messages"]
+        assert system["content"] == [{"type": "text", "text": normal["messages"][0]["content"],
+                                      "cache_control": {"type": "ephemeral"}}]
+        assert gateway["tools"][-1] == {**normal["tools"][-1], "cache_control": {"type": "ephemeral"}}
+        assert user == normal["messages"][-1]
+
+
+async def test_only_granted_models_receive_study_data_before_first_token(database_url):
+    ok = chunks({"delta": {"content": "second"}})
+    async with tutoring(database_url, [Response(503), ok], backups=[SECOND]) as (client, space, calls):
+        data = await preview(client, space)
+        assert data["backups"] == [SECOND] and not calls
+        assert (await send(client, space, data))[-1][0] == "error"
+        assert [host for host, _ in calls] == ["first.test"]
+        frames = await send(client, space, data, 0)
+        assert [host for host, _ in calls] == ["first.test", "second.test"]
+        assert ("delta", {"text": "second"}) in frames and frames[-1][0] == "done"
+        assert calls[-1][1]["model"] == "C"
+        assert (await client.delete(space + "/tutor/consent")).status_code == 204
+        stale = {"token": data["token"], "confirm": True, "backups": [0]}
+        assert (await client.post(space + "/tutor/stream", json=stale)).status_code == 409
+        assert len(calls) == 2
+
+
+async def test_continue_only_same_model_with_reasoning_and_no_failover_midstream(database_url):
+    fragment = chunks({"delta": {"reasoning_content": "private", "content": "one"},
+                       "finish_reason": "length"})
+    rest = chunks({"delta": {"content": "two"}, "finish_reason": "stop"})
+    broken = chunks({"delta": {"reasoning_content": "internal"}}, done=False)
+    async with tutoring(database_url, [fragment, rest, broken], backups=[SECOND]) as session:
+        client, space, calls = session
+        data = await preview(client, space)
+        frames = await send(client, space, data, 0)
+        assert [d["text"] for e, d in frames if e == "delta"] == ["one", "two"]
+        assert frames[-1][0] == "done" and "private" not in str(frames)
+        replay = calls[1][1]["messages"][-2]
+        assert replay == {"role": "assistant", "content": "one", "reasoning_content": "private"}
+        assert (await send(client, space, data, 0))[-1][0] == "error"
+        assert [host for host, _ in calls] == ["first.test"] * 3
+
+
+async def test_selection_continues_only_with_its_own_live_approval(database_url):
+    fragment = chunks({"delta": {"content": "first ", "reasoning_content": "private"}, "finish_reason": "length"})
+    rest = chunks({"delta": {"content": "second"}, "finish_reason": "stop"})
+
+    async def revoke(client, space):
+        assert (await client.delete(space + "/tutor/consent")).status_code == 204
+        return fragment
+
+    responses = [fragment, rest, revoke]
+    async with tutoring(database_url, responses, backups=[SECOND]) as (client, space, calls):
+        study = space + "/study"
+        unit = (await client.get(study)).json()["outline"][0]
+        del unit["title"]
+        anchor = dict(unit, field="source", start=2, quote="linear list")
+        draft = {"anchor": anchor, "query": "How?", "note": "Write a short definition."}
+        url = study + "/selection"
+
+        async def approve():
+            preview = (await client.post(url, json=dict(draft, preview=True))).json()["preview"]
+            return dict(draft, consent=preview)
+
+        approved = await approve()
+        generated = await client.post(url, json=approved)
+        assert generated.status_code == 200, generated.text
+        assert generated.json()["turns"][-1]["answer"] == "first second"
+        assert "private" not in generated.text
+        assert (await client.post(url, json=approved)).status_code == 409
+        assert calls[1][1]["messages"][-2] == {
+            "role": "assistant", "content": "first ", "reasoning_content": "private",
+        }
+        revoked = await approve()
+        assert (await client.post(url, json=revoked)).status_code == 409
+        assert (await client.post(url, json=revoked)).status_code == 409
+        history = (await client.post(url, json={"anchor": anchor})).json()["turns"]
+        assert len(history) == 1
+        assert [(host, body["model"]) for host, body in calls] == [("first.test", "A")] * 3
+        assert all("tools" not in body for _, body in calls)
+
+
+async def test_reasoning_budget_recovery_has_exactly_one_configured_retry(database_url):
+    for policy in ("stop", "prompt", "increase_output_budget"):
+        exhausted = lambda: chunks({"delta": {"reasoning_content": "hidden"}, "finish_reason": "length"})
+        async with tutoring(database_url, [exhausted(), exhausted()], recovery=policy) as session:
+            client, space, calls = session
+            frames = await send(client, space, await preview(client, space))
+            assert frames[-1][0] == "error" and "推理" in frames[-1][1]["text"]
+            assert len(calls) == (1 if policy == "stop" else 2)
+            if policy == "prompt":
+                assert calls[1][1]["messages"][-1] != calls[0][1]["messages"][-1]
+                assert calls[1][1]["max_tokens"] == calls[0][1]["max_tokens"]
+            if policy == "increase_output_budget":
+                assert calls[1][1]["max_tokens"] > calls[0][1]["max_tokens"]
+
+
+async def test_reasoning_exhaustion_on_last_continuation_never_switches_provider(database_url):
+    replies = [
+        chunks({"delta": {"content": "one"}, "finish_reason": "length"}),
+        chunks({"delta": {"content": "two"}, "finish_reason": "length"}),
+        chunks({"delta": {"reasoning_content": "private"}, "finish_reason": "length"}),
+        chunks({"delta": {"content": "unwanted"}}),
+    ]
+    async with tutoring(database_url, replies, backups=[SECOND], recovery="prompt") as (client, space, calls):
+        frames = await send(client, space, await preview(client, space), 0)
+        assert [host for host, _ in calls] == ["first.test"] * 3
+        assert [d["text"] for e, d in frames if e == "delta"] == ["one", "two"]
+        assert frames[-1][0] == "error" and "推理" in frames[-1][1]["text"]
+
+
+async def test_unclosed_reasoning_is_not_an_answer_or_continuation(database_url):
+    exhausted = chunks({"delta": {"content": "<Th"}},
+                       {"delta": {"content": "ink>private"}, "finish_reason": "length"})
+    answer = chunks({"delta": {"content": "<think>notes</think>ready"}, "finish_reason": "stop"})
+    async with tutoring(database_url, [exhausted, answer], recovery="increase_output_budget") as (client, space, calls):
+        frames = await send(client, space, await preview(client, space))
+        assert [body["max_tokens"] for _, body in calls] == [4096, 8192]
+        assert calls[1][1]["messages"] == calls[0][1]["messages"]
+        assert [d["text"] for e, d in frames if e == "delta"] == ["ready"]
+        next_turn = await preview(client, space, context=frames[-1][1]["context"])
+        assert next_turn["history"][-1] == {"role": "assistant", "content": "ready"}
+
+
+async def test_hidden_reasoning_reported_only_in_usage_stays_on_same_model(database_url):
+    usage = {"prompt_tokens": 16, "completion_tokens": 4096,
+             "completion_tokens_details": {"reasoning_tokens": 4096}}
+    exhausted = chunks({"delta": {}, "finish_reason": "length"}, usage=usage)
+    async with tutoring(database_url, [exhausted, chunks({"delta": {"content": "ok"}})],
+                        backups=[SECOND], recovery="increase_output_budget") as (client, space, calls):
+        assert (await send(client, space, await preview(client, space), 0))[-1][0] == "done"
+        assert [(host, req["max_tokens"]) for host, req in calls] == [("first.test", 4096), ("first.test", 8192)]
+
+
+QUESTION = {"id": "q1", "prompt": "Which?", "options": ["A", "B"],
+            "multi_select": False, "allow_free_text": True}
+
+
+def ask(arguments, finish="tool_calls", split=8, first_finish=None):
+    return chunks(
+        {"delta": {"tool_calls": [{"index": 0, "id": "ask1", "type": "function",
+            "function": {"name": "ask_user", "arguments": arguments[:split]}}]},
+         "finish_reason": first_finish},
+        {"delta": {"tool_calls": [{"index": 0, "function": {"arguments": arguments[split:]}}]},
+         "finish_reason": finish},
+    )
+
+
+async def test_stream_previews_complete_questions_but_never_dispatches_a_partial_card(database_url):
+    first = {**QUESTION, "prompt": "Is } a closing brace?"}
+    args = json.dumps({"questions": [first, {**QUESTION, "id": "next"}]})
+    split = args.index('"next"') + 3
+    replies = [ask(args, split=split), ask(args[:split], split=split)]
+    async with tutoring(database_url, replies) as (client, space, calls):
+        data = await preview(client, space)
+        for complete in (True, False):
+            frames = await send(client, space, data)
+            drafts = [d["questions"] for e, d in frames if e == "ask_user_draft"]
+            assert drafts[0] == [first]
+            assert sum(e == "ask_user" for e, _ in frames) == int(complete)
+            assert frames[-1][0] == ("done" if complete else "error")
+        assert len(calls) == 2
+
+
+async def test_tool_dispatch_requires_whole_valid_schema_and_allows_one_correction(database_url):
+    valid = json.dumps({"questions": [QUESTION]})
+    bad = json.dumps({"questions": [{**QUESTION, "multi_select": "yes"}]})
+    responses = [ask("{}"), ask(valid), ask(valid, "length"), ask(valid[:-1]), ask(bad), ask("{}"), ask("{}"),
+                 ask(valid, first_finish="length")]
+    async with tutoring(database_url, responses, backups=[SECOND]) as session:
+        client, space, calls = session
+        data = await preview(client, space)
+        frames = await send(client, space, data, 0)
+        assert [d for e, d in frames if e == "ask_user"] == [{"call_id": "ask1", "questions": [QUESTION]}]
+        assert frames[-1][0] == "done" and any(e == "ask_user_draft" for e, _ in frames)
+        assert calls[0][1]["tools"] == calls[1][1]["tools"]
+        assert "questions" in calls[1][1]["messages"][-1]["content"]
+        for count in (3, 4, 5, 7, 8):
+            frames = await send(client, space, data, 0)
+            assert frames[-1][0] == "error" and not any(e == "ask_user" for e, _ in frames)
+            assert len(calls) == count and calls[-1][0] == "first.test"
+
+
+async def test_clarification_reuses_disclosed_sources_when_answer_has_no_search_match(database_url):
+    replies = [ask(json.dumps({"questions": [QUESTION]})), chunks({"delta": {"content": "ok"}})]
+    async with tutoring(database_url, replies) as (client, space, calls):
+        data = await preview(client, space)
+        frames = await send(client, space, data)
+        next_turn = await preview(client, space, query="B", context=frames[-1][1]["context"])
+        assert next_turn["passages"] == data["passages"]
+        assert "Which?" in next_turn["history"][-1]["content"] and len(calls) == 1
+        assert (await send(client, space, next_turn))[-1][0] == "done"
+        assert calls[-1][1]["messages"][1:-1] == next_turn["history"]
+
+
+async def test_malformed_first_tool_delta_never_authorizes_failover(database_url):
+    broken = chunks({"delta": {"tool_calls": [{"index": 9, "id": "call", "function": {"name": "ask_user"}}]}})
+    empty = chunks({"delta": {"tool_calls": []}, "finish_reason": "tool_calls"})
+    async with tutoring(database_url, [broken, empty, chunks({"delta": {"content": "unwanted"}})],
+                        backups=[SECOND]) as (client, space, calls):
+        for _ in range(2):
+            frames = await send(client, space, await preview(client, space), 0)
+            assert frames[-1][0] == "error" and not any(e == "ask_user" for e, _ in frames)
+        assert [host for host, _ in calls] == ["first.test", "first.test"]
+
+
+async def test_only_disclosed_recent_history_is_replayed_and_revocation_clears_it(database_url):
+    responses = [chunks({"delta": {"content": f"<think>secret</think>{i}<Thinking>secret</Thinking><think>hidden"}})
+                 for i in range(6)]
+    responses[0] = chunks({"delta": {"content": "secret"}}, {"delta": {"content": "</thinking>0"}})
+    async with tutoring(database_url, responses) as session:
+        client, space, calls = session
+        data = await preview(client, space)
+        assert data["budget"]["materials"] > 0 and data["budget"]["memory"] == 0
+        assert not data["history"] and not calls
+        for i in range(6):
+            frames = await send(client, space, data)
+            body = calls[-1][1]
+            assert body["messages"][1:-1] == data["history"]
+            assert body["messages"][0] == calls[0][1]["messages"][0]
+            assert body["tools"] == calls[0][1]["tools"]
+            assert body["prompt_cache_key"] == calls[0][1]["prompt_cache_key"]
+            context = frames[-1][1]["context"]
+            data = await preview(client, space, context=context)
+            assert data["history"][-1] == {"role": "assistant", "content": str(i)}
+            assert "secret" not in str(data) and "hidden" not in str(data)
+        assert len(data["history"]) == 8
+        await client.delete(space + "/tutor/consent")
+        expired = await client.post(space + "/tutor/preview", json={"query": "循环队列", "context": context})
+        assert expired.status_code == 409
+
+
+async def test_usage_counts_are_local_numeric_only(database_url, tmp_path):
+    path = tmp_path / "usage.sqlite3"
+    usage = {"prompt_tokens": 91, "completion_tokens": 31, "prompt_cache_hit_tokens": 27,
+             "completion_tokens_details": {"reasoning_tokens": 12}, "other": "sensitive"}
+    fragment = chunks({"delta": {"content": "sensitive"}, "finish_reason": "length"}, usage=usage)
+    rest = chunks({"delta": {"content": "end"}, "finish_reason": "stop"},
+                  usage={"prompt_tokens": 122, "completion_tokens": 1, "prompt_tokens_details": {"cached_tokens": 91}})
+    async with tutoring(database_url, [fragment, rest], usage_path=path, backups=[SECOND]) as (client, space, calls):
+        frames = await send(client, space, await preview(client, space), 0)
+        assert frames[-1][0] == "done"
+        assert [(host, body["model"]) for host, body in calls] == [("first.test", "A")] * 2
+        assert all(body["stream_options"]["include_usage"] for _, body in calls)
+    with sqlite3.connect(path) as db:
+        rows = db.execute("SELECT * FROM usage ORDER BY rowid").fetchall()
+        assert [row[:4] for row in rows] == [(91, 31, 27, 12), (122, 1, 91, 0)]
+        assert all(len(row) == 6 and 0 <= row[4] <= row[5] for row in rows)
+    assert b"sensitive" not in path.read_bytes()
+
+
+async def test_reconfiguring_during_generation_blocks_additional_disclosure(database_url):
+    async def reconfigure(client, space):
+        changed = await client.put(space + "/middleware", json={"main": "different", "task": "B"})
+        assert changed.status_code == 200
+        return Response(503)
+
+    async with tutoring(database_url, [reconfigure, chunks({"delta": {"content": "invalid"}})],
+                        backups=[SECOND]) as (client, space, calls):
+        result = await send(client, space, await preview(client, space), 0)
+        assert len(calls) == 1
+        assert result[-1][0] == "error"
+
+
+async def test_cooldown_escalates_and_resets_after_success(database_url):
+    now = 0
+    ok = chunks({"delta": {"content": "ok"}})
+    async with tutoring(database_url, [Response(503) for _ in range(3)] + [ok, Response(503), ok],
+                        clock=lambda: now) as (client, space, calls):
+        data = await preview(client, space)
+        for attempt, delay in enumerate((60, 300, 900, 60)):
+            assert (await send(client, space, data))[-1][0] == "error"
+            now += delay - 1
+            assert (await send(client, space, data))[-1][0] == "error"
+            assert len(calls) == attempt + 1 + (attempt == 3)
+            now += 1
+            if delay == 900 or attempt == 3:
+                assert (await send(client, space, data))[-1][0] == "done"

@@ -10,7 +10,6 @@ from PIL import Image
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from .curated import PAGES
 from .practice import original_question
 from .quiz import pending_quiz, read_session
 from .vision import Confirmation, vision
@@ -74,7 +73,7 @@ def register_ink(app, vault, read_space, llm):
                 session = await read_session(db, current.id, review.current_round or current.id)
                 cards = session["sprint_cards" if current.sprint else "cards"]
                 saved = next(item for item in cards.values() if item["id"] == qid)
-                questions.insert(0, original_question(saved, current.practice.topic))
+                questions.insert(0, original_question(saved, current.practice.topic, current.review))
         for item in questions:
             if item["id"] == qid:
                 return review.question(item)
@@ -95,7 +94,7 @@ def register_ink(app, vault, read_space, llm):
             if not current.domain.pack or page != 1:
                 raise HTTPException(404, "原文已不可用。")
             return {"space": current.id, "doc": None, "id": doc}, prompt
-        if doc == current.id and (not current.review.curated or page not in PAGES):
+        if doc == current.id and (not current.review.curated or page not in current.review.curriculum.pages):
             raise HTTPException(404, "原文已不可用。")
         if doc != current.id:
             await vault.page(current.id, doc, page)

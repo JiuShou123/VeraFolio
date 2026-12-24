@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="166" height="32" role="img" aria-label="Android arm64 APK">
+  <rect width="166" height="32" rx="6" fill="#131C2E"/>
+  <path d="M117 0H160q6 0 6 6v20q0 6-6 6H117Z" fill="#0F766E"/>
+  <g font-family="Segoe UI,Arial,sans-serif" font-size="13" font-weight="600" fill="white" text-anchor="middle">
+    <text x="58.5" y="21">Android arm64</text>
+    <text x="141.5" y="21">APK</text>
+  </g>
+</svg>

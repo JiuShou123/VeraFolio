@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="122" height="32" role="img" aria-label="Web Source">
+  <rect width="122" height="32" rx="6" fill="#131C2E"/>
+  <path d="M52 0H116q6 0 6 6v20q0 6-6 6H52Z" fill="#475569"/>
+  <g font-family="Segoe UI,Arial,sans-serif" font-size="13" font-weight="600" fill="white" text-anchor="middle">
+    <text x="26" y="21">Web</text>
+    <text x="87" y="21">Source</text>
+  </g>
+</svg>

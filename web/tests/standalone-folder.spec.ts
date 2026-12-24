@@ -1,5 +1,37 @@
 import { expect, test } from '@playwright/test'
 
+test('refreshing and deleting a linked file both preserve a shared figure in the same space', async ({page}) => {
+  await page.goto('/')
+  const {original,afterRefresh,afterDelete} = await page.evaluate(async module => {
+    const {localRequest:run} = await import(module)
+    const {id} = await run('','POST',{subject:'Art',chapter:'Color'})
+    const docs = '/'+id+'/documents'
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')!
+    const original = canvas.toDataURL()
+    const file = async () => new File([await (await fetch(canvas.toDataURL())).blob()],'color.png')
+    const shared = await run(docs+'/stream','POST',{file:await file(),stage:async()=>{}})
+    const figure = docs+'/'+shared.id+'/pages/1/figures/'+shared.figure_hashes[0][0]
+    async function refresh() {
+      const image = await file()
+      const bytes = await crypto.subtle.digest('SHA-256',await image.arrayBuffer())
+      const hash = Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,'0')).join('')
+      const {changes} = await run('/'+id+'/folder','POST',{entries:[{path:image.name,hash}]})
+      return run(docs+'/stream','POST',{file:image,link:changes[0],stage:async()=>{}})
+    }
+    await refresh()
+    ctx.fillRect(0,0,10,10)
+    await refresh()
+    const afterRefresh = await run(figure,'GET')
+    ctx.clearRect(0,0,10,10)
+    const linked = await refresh()
+    await run(docs+'/'+linked.id,'DELETE')
+    return {original,afterRefresh,afterDelete:await run(figure,'GET')}
+  },'/src/localVault.ts')
+  expect(afterRefresh).toEqual(original)
+  expect(afterDelete).toEqual(original)
+})
+
 test('LocalVault refreshes visible linked files by hash and keeps document identity on edits', async ({ page }) => {
   await page.goto('/')
   const result = await page.evaluate(async () => {

@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
-import { openPane } from './nav'
+import { openStudyActions, openPane, openSettings } from './nav'
 
 async function scan(page: Page, text: string, mimeType = 'image/png') {
   await page.goto('/')
+  await openStudyActions(page)
   await page.getByRole('button', { name: '新建空间' }).click()
   await page.getByLabel('学科名称').fill('地理')
   await page.getByLabel('当前章节').fill('潮汐')
@@ -56,9 +57,9 @@ test('Vision sends the previewed image once and requires explicit text confirmat
     return route.fulfill({ json: { choices: [{ message: { content: 'Motion $F=ma$' } }] } })
   })
   const { source, encoded } = await scan(page, 'Ocean waves')
-  await page.getByRole('button', { name: '设置', exact: true }).first().click()
+  await openSettings(page)
   const panel = page.getByRole('region', { name: '个人设置' })
-  await panel.getByText('中间件', { exact: true }).click()
+  await panel.getByText('模型与检索', { exact: true }).click()
   await panel.getByLabel('服务地址').fill('https://vision.example/v1')
   await panel.getByLabel('主模型').fill('large')
   await panel.getByLabel('任务模型').fill('quick')
@@ -114,6 +115,31 @@ test('VisualPractice records only cue-free verified attempts and blocks reusing 
     return localRequest<import('../src/api').Workbench>('/' + id, 'GET')
   }, state.id)
   expect(refreshed.personal_summary!.evidence).toEqual({})
+})
+
+test('a visual claim stays suspended when an authored topic matches its page title', async ({ page }) => {
+  await page.goto('/')
+  const result = await page.evaluate(async path => {
+    const { localRequest: run } = await import(path)
+    const topic = 'scan.png · 第 1 页'
+    const { id } = await run('', 'POST', { subject: 'Queues', chapter: topic })
+    const root = '/' + id
+    const diagram = new OffscreenCanvas(100, 100)
+    diagram.getContext('2d')!.strokeRect(10, 10, 80, 40)
+    const image = await diagram.convertToBlob()
+    const scan = await run(root + '/documents/stream', 'POST', {
+      file: new File([image], 'scan.png', { type: image.type }), stage: async () => {},
+    })
+    const unit = root + '/documents/' + scan.id + '/pages/1'
+    await run(unit, 'PUT', { text: 'rear 指向下一空位。' })
+    const book = await run(root + '/documents', 'POST', { name: 'Textbook', text: 'rear 指向队尾元素。' })
+    await run(root + '/questions', 'POST', { document_id: book.id, page: 1, topic, prompt: 'Is rear the tail?',
+      options: ['√', '×'], answer: '√', confirm: true })
+    await run(root, 'PATCH', { active_convention: 'tail' })
+    const { anchor, claim, batch } = await run(unit + '/visual', 'POST')
+    return run(unit + '/visual', 'POST', { card: anchor, claim, batch, choice: '√' })
+  }, '/src/localVault.ts')
+  expect(result.mode).toBe('ungraded')
 })
 
 test('a visible answer turns an image question into guided reading', async ({ page }) => {

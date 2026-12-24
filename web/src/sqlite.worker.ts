@@ -1,4 +1,4 @@
-import { databaseName } from './persistence'
+import { databaseName, VaultError } from './persistence'
 import { Factory } from 'wa-sqlite'
 import SQLiteModule from 'wa-sqlite/dist/wa-sqlite-async.mjs'
 import wasm from 'wa-sqlite/dist/wa-sqlite-async.wasm?url'
@@ -10,13 +10,13 @@ async function open() {
   const directory = 'getDirectory' in navigator.storage ? await navigator.storage.getDirectory() : undefined
   const { name, useIDB: storedInIDB, storedFile } = await databaseName('.db', directory)
   const useIDB = storedInIDB || !directory || !('createSyncAccessHandle' in FileSystemFileHandle.prototype)
-  if (storedFile && useIDB) throw new Error('此浏览器无法读取原资料库。 This browser cannot open the existing database.')
+  if (storedFile && useIDB) throw new VaultError('file_access_unsupported')
   const vfs = useIDB ? new IDBBatchAtomicVFS(name, { durability: 'strict' }) : new OriginPrivateFileSystemVFS()
   sqlite.vfs_register(vfs, true)
   return { sqlite, name, useIDB }
 }
 
-const engine = open()
+let engine: ReturnType<typeof open> | undefined
 type Query = { select: boolean; sql: string; args?: (string | number)[] }
 let next: ((query?: Query) => void) | undefined
 
@@ -26,13 +26,15 @@ handoff.onmessage = () => next?.()
 
 // Reuse OPFS handles for bursts of input. Each statement still commits before its caller resumes.
 async function serve(first:Query) {
-  const { sqlite, name, useIDB } = await engine
+  const { sqlite, name, useIDB } = await (engine ??= open())
   const db = await sqlite.open_v2(name)
   try {
     await sqlite.run(db, 'PRAGMA foreign_keys=ON')
     if (!useIDB) {
       await sqlite.run(db, 'PRAGMA locking_mode=EXCLUSIVE')
-      await sqlite.run(db, 'PRAGMA journal_mode=PERSIST')
+      // Our connection lock supplies the single-writer access needed for WAL without shared memory.
+      await sqlite.run(db, 'PRAGMA journal_mode=WAL')
+      await sqlite.run(db, 'PRAGMA synchronous=FULL')
     }
     let query:Query | undefined = first
     while (query) {
@@ -60,6 +62,6 @@ self.onmessage = event => {
   else {
     handoff.postMessage('release')
     navigator.locks.request('verafolio:connection', () => serve(event.data))
-      .catch(error => self.postMessage({ error }))
+      .catch(error => self.postMessage({ error: error instanceof VaultError ? error.code : 'unavailable' }))
   }
 }

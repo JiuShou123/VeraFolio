@@ -1,0 +1,44 @@
+{
+  "note": {"id":"11111111-1111-4111-8111-111111111111","document_id":"22222222-2222-4222-8222-222222222222","page":1,"time":1.5,"text":"Check the lens"},
+  "invalidNotes": [
+    {"document_id":"22222222222242228222222222222222"},
+    {"id":"11111111111141118111111111111111"},
+    {"document_id":["22222222-2222-4222-8222-222222222222"]},
+    {"page":true},
+    {"time":360000},
+    {"text":"A\u0000B"},
+    {"text":" "},
+    {"excerpt":"private"}
+  ],
+  "local": {"source":"local","start":0,"times":[[0,1],[1,2]]},
+  "invalidDocuments": [
+    {"id":"other"},
+    {"name":null},
+    {"page_count":"2"},
+    {"topics":{}},
+    {"scan_pages":false},
+    {"source_hash":null}
+  ],
+  "valid": [
+    {"source":"youtube:abc_123-XYZ","start":0,"times":[[0,1.5],[1,2]]},
+    {"source":"bili:BV1234567890:2","start":12.5,"times":[[0,2],[2,360000]]}
+  ],
+  "invalid": [
+    {"source":"youtube:abc_123-XYZ","start":0,"times":[[0,1]]},
+    {"source":"youtube:abc_123-XYZ","start":0,"times":[]},
+    {"source":"youtube:abc_123-XYZ","start":0,"times":[[0,1],[2]]},
+    {"source":"youtube:abc_123-XYZ","start":0,"times":[[0,1],[2,3,4]]},
+    {"source":"youtube:abc_123-XYZ","start":0,"times":[[0,1],[2,2]]},
+    {"source":"youtube:abc_123-XYZ","start":0,"times":[[1,2],[0,3]]},
+    {"source":"youtube:abc_123-XYZ","start":0,"times":[[-1,1],[1,2]]},
+    {"source":"youtube:abc_123-XYZ","start":0,"times":[[0,1],[2,360001]]},
+    {"source":"youtube:abc_123-XYZ","start":0,"times":[[false,1],[1,2]]},
+    {"source":"youtube:abc_123-XYZ","start":0,"times":[[0,1],[1,"2"]]},
+    {"source":"youtube:abc_123-XYZ","start":true,"times":[[0,1],[1,2]]},
+    {"source":"youtube:abc_123-XYZ","start":360000,"times":[[0,1],[1,2]]},
+    {"source":"bili:BV1234567890:0","start":0,"times":[[0,1],[1,2]]},
+    {"source":"youtube:水bc_123-XYZ","start":0,"times":[[0,1],[1,2]]},
+    {"source":"youtube:abc_123-XYZ","start":0,"times":[[0,1],[1,2]],"text":"private"},
+    null
+  ]
+}

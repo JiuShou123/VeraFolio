@@ -1,9 +1,17 @@
-import { expect, test, type Locator } from '@playwright/test'
-import { openPane, openRightTab } from './nav'
+import { expect, test, type Locator, type Page } from '@playwright/test'
+import { chooseStudyMode, openPane, openRightTab, openDataManagement, openStudyActions } from './nav'
+
+async function expectNoQuizHints(page: Page) {
+  await expect(page.getByText(/标准答案|解析|提示|6、7、0/)).toHaveText([
+    '解析',
+    'AI 解析与图解',
+    '交卷后可查看原文和解析。',
+  ])
+}
 
 test('the later flag follows the unanswered position on clicks and shorthand', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   const later = page.getByRole('group', { name: /^1\./ }).getByRole('button', { name: '稍后' })
   const sheet = page.getByLabel('批量作答')
   await sheet.fill('B,?,跳,A,C')
@@ -18,12 +26,35 @@ test('the later flag follows the unanswered position on clicks and shorthand', a
   await page.getByRole('button', { name: '回到讲解' }).click()
 })
 
+test('a draft error keeps the local copy and hides private server diagnostics', async ({ page }) => {
+  await page.goto('/')
+  await chooseStudyMode(page, '直接测')
+  const detail = 'internal/test-only/diagnostic.txt'
+  await page.route('**/draft', route => route.fulfill({ status: 409, json: { detail } }))
+  await page.getByLabel('批量作答').fill('A,B?')
+  const status = page.getByRole('status')
+  await expect(status).toContainText('本机已保留草稿')
+  await expect(status).not.toContainText(detail)
+  await openRightTab(page, '记忆与同步')
+  const panel = page.getByRole('region', { name: '后端连接与同步' })
+  await expect(panel).toContainText('答题卡 · 未同步')
+  await expect(panel).not.toContainText(detail)
+  await panel.getByRole('button', { name: '返回答题卡重试' }).click()
+  await expect(page.getByLabel('批量作答')).toHaveValue('A,B?')
+  await page.unroute('**/draft')
+  await page.getByRole('button', { name: '重试保存' }).click()
+  await expect(status).toHaveText('已保存')
+  await page.getByRole('button', { name: '回到讲解' }).click()
+  await openPane(page, '资料与目录')
+  await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
+})
+
 test('a server storage failure keeps the exact local sheet through refresh for one-click retry', async ({
   page,
   browser,
 }, info) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   const sheet = page.getByLabel('批量作答')
   const status = page.getByRole('status')
   await page.route('**/draft', (route) => route.fulfill({ status: 503 }))
@@ -37,7 +68,7 @@ test('a server storage failure keeps the exact local sheet through refresh for o
   await expect(status).toContainText('尚未保存')
   await expect(page.getByRole('region', { name: '交卷摘要' })).toHaveCount(0)
   const retry = page.getByRole('button', { name: '重试保存' })
-  await openRightTab(page, '模型与隐私')
+  await openRightTab(page, '记忆与同步')
   const panel = page.getByRole('region', { name: '后端连接与同步' })
   await expect(panel).toContainText('已连接本站')
   await expect(panel).toContainText('答题卡 · 未同步')
@@ -50,7 +81,7 @@ test('a server storage failure keeps the exact local sheet through refresh for o
   await page.unroute('**/draft')
   await retry.click()
   await expect(status).toHaveText('已保存')
-  await openRightTab(page, '模型与隐私')
+  await openRightTab(page, '记忆与同步')
   await expect(panel).toContainText('答题卡 · 已同步')
   await expect(panel.getByRole('button', { name: '返回答题卡重试' })).toHaveCount(0)
   await openPane(page, '学习主区')
@@ -78,7 +109,7 @@ test('a late save reply from a previous visit cannot replace newer unsynced answ
   })
   try {
     await page.goto('/')
-    await page.getByRole('button', { name: '直接测' }).click()
+    await chooseStudyMode(page, '直接测')
     const input = page.getByRole('textbox', { name: '批量作答' })
     await input.fill('D,C')
     await expect(page.getByRole('status')).toContainText('已保存')
@@ -131,14 +162,14 @@ for (const explicit of [true, false]) {
   }) => {
     const [sample] = await (await request.get('/api/spaces')).json()
     await page.goto(explicit ? '/?space=' + sample.id : '/')
-    await page.getByRole('button', { name: '直接测' }).click()
+    await chooseStudyMode(page, '直接测')
     const input = page.getByRole('textbox', { name: '批量作答' })
     await input.fill('A,B?,C')
     await expect(page.getByRole('status')).toContainText('已保存')
     await page.route('**/api/spaces', (route) => route.fulfill({ json: [] }), { times: 1 })
     await page.reload()
     if (explicit) await expect(page.getByRole('alert')).toContainText('学习空间不存在')
-    else await expect(page.getByRole('heading', { name: '新建学习空间' })).toBeVisible()
+    else await expect(page.getByRole('button', { name: '新建空间' })).toBeVisible()
     await page.route('**/api/**', (route) => route.abort('internetdisconnected'))
     await page.reload()
     await expect(page.getByRole('alert')).toContainText('无法打开学习空间')
@@ -157,10 +188,11 @@ test('switching spaces restores the last saved selections including revisions fr
   browser,
 }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   const input = page.getByRole('textbox', { name: '批量作答' })
   await input.fill('A,B?,C')
   await expect(page.getByRole('status')).toContainText('已保存')
+  await openStudyActions(page)
   await page.getByRole('button', { name: '新建空间' }).click()
   await page.getByLabel('学科名称').fill('数学一')
   await page.getByLabel('当前章节').fill('草稿隔离')
@@ -206,7 +238,7 @@ test('an older offline draft cannot overwrite another device without an explicit
   browser,
 }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   const input = page.getByRole('textbox', { name: '批量作答' })
   await input.fill('B,A')
   await expect(page.getByRole('status')).toContainText('已保存')
@@ -223,7 +255,7 @@ test('an older offline draft cannot overwrite another device without an explicit
     await expect(input).toHaveValue('D,B,C,跳,D')
     await expect(page.getByRole('alert')).toContainText('A,?,跳,?,C')
     await expect(page.getByRole('button', { name: '确认交卷' })).toBeDisabled()
-    await openRightTab(page, '模型与隐私')
+    await openRightTab(page, '记忆与同步')
     await page.getByRole('button', { name: '返回答题卡核对' }).click()
     await expect(page.getByRole('button', { name: '采用已同步答案' })).toBeFocused()
     await page.getByRole('button', { name: '采用已同步答案' }).click()
@@ -257,27 +289,27 @@ test('denied storage explains the failure, preserves edits and allows an explici
   await expect(page.getByRole('alert')).toContainText('无法读取本机连接设置')
   await page.getByRole('button', { name: '使用本站地址' }).click()
   await page.getByRole('button', { name: '检查并连接' }).click()
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   const input = page.getByRole('textbox', { name: '批量作答' })
   await input.fill('C,D,D')
   await expect(page.getByRole('status')).toContainText('尚未保存')
   await expect(page.getByRole('status')).toContainText('本机')
   await expect(input).toHaveValue('C,D,D')
-  await page.getByRole('button', { name: '逐题练' }).click()
+  await chooseStudyMode(page, '逐题练')
   const practice = page.getByRole('region', { name: '变式练习' })
   const option = practice.getByRole('radio').nth(3)
   await option.check()
   await expect(practice.getByRole('status')).toContainText('尚未保存')
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   await expect(input).toHaveValue('C,D,D')
   await expect(page.getByRole('status')).toContainText('尚未保存')
-  await page.getByRole('button', { name: '逐题练' }).click()
+  await chooseStudyMode(page, '逐题练')
   await expect(option).toBeChecked()
   await expect(practice.getByRole('status')).toContainText('尚未保存')
   await expect(practice.getByRole('status')).toContainText('本机存储不可用')
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   await expect(input).toHaveValue('C,D,D')
-  await openRightTab(page, '模型与隐私')
+  await openRightTab(page, '记忆与同步')
   const connection = page.getByRole('region', { name: '后端连接与同步' })
   await expect(connection).toContainText('本机存储不可用')
   await expect(connection).not.toContainText('离线暂存')
@@ -292,11 +324,11 @@ test('denied storage explains the failure, preserves edits and allows an explici
 
 test('a deleted quiz cannot reappear from a local draft on an offline refresh', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   await page.getByRole('textbox', { name: '批量作答' }).fill('C,跳,A')
   await expect(page.getByRole('status')).toContainText('已保存')
-  await openPane(page, '资料与目录')
-  await page.getByRole('button', { name: '删除空间', exact: true }).click()
+  await openDataManagement(page)
+  await page.getByRole('button', { name: '删除当前空间', exact: true }).click()
   await page.route('**/api/**', async (route) => {
     if (route.request().method() === 'DELETE') return route.fulfill({ status: 204 })
     await route.abort('internetdisconnected')
@@ -313,7 +345,7 @@ test('a deleted quiz cannot reappear from a local draft on an offline refresh', 
 
 test('assessment bundle withholds the worked queue example on direct reload', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   await expect(page.getByRole('heading', { name: '章节测验' })).toBeVisible()
   await page.reload()
   await expect(page.getByRole('heading', { name: '章节测验' })).toBeVisible()
@@ -336,7 +368,7 @@ test('50 local selections give visible feedback and an in-flow route back to the
   page,
 }, info) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   const preview = page.getByRole('navigation', { name: '测验题号' })
   const last = page.getByRole('group', { name: /^5\./ })
   await expect(last).toBeVisible()
@@ -370,7 +402,7 @@ test('compact sheet previews positional blanks and blocks malformed or excess en
   page,
 }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   const input = page.getByRole('textbox', { name: '批量作答' })
   await expect(input).toBeVisible()
   await input.fill('A,,?,跳,D')
@@ -383,7 +415,7 @@ test('compact sheet previews positional blanks and blocks malformed or excess en
   await input.fill('A,B?,?,跳,D,')
   const error = preview.getByRole('alert')
   await expect(error).toContainText('第 6 项超出题数')
-  await expect(error).toHaveCSS('color', test.info().project.use.colorScheme === 'dark' ? 'rgb(248, 113, 113)' : 'rgb(185, 28, 28)')
+  await expect(error).toHaveCSS('color', test.info().project.use.colorScheme === 'dark' ? 'rgb(255, 156, 146)' : 'rgb(185, 28, 28)')
   await expect(submit).toBeDisabled()
   await input.fill('A,√,?,跳,D')
   await expect(error).toContainText('第 2 项无法识别')
@@ -392,7 +424,7 @@ test('compact sheet previews positional blanks and blocks malformed or excess en
   await expect(preview.getByRole('link').nth(1)).toHaveText('2B 不确定')
   await expect(page.getByRole('group', { name: /^2\./ }).getByRole('radio').nth(1)).toBeChecked()
   await expect(submit).toBeEnabled()
-  await expect(page.getByText(/标准答案|解析|提示|6、7、0/)).toHaveCount(0)
+  await expectNoQuizHints(page)
   await page.getByRole('button', { name: '回到讲解' }).click()
   await openPane(page, '资料与目录')
   await expect(page.getByRole('navigation', { name: '本章目录' })).toBeVisible()
@@ -400,7 +432,7 @@ test('compact sheet previews positional blanks and blocks malformed or excess en
 
 test('button picks keep blank positions and support uncertainty, editing and undo', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   const sheet = page.getByRole('textbox', { name: '批量作答' })
   await sheet.fill('')
   const second = page.getByRole('group', { name: /^2\./ })
@@ -427,7 +459,7 @@ test('saved draft restores the identical prompts, options and partial picks in a
   browser,
 }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   const input = page.getByRole('textbox', { name: '批量作答' })
   await input.fill('A，B?\nC')
   await expect(page.getByRole('status')).toContainText('已保存')
@@ -451,12 +483,12 @@ test('saved draft restores the identical prompts, options and partial picks in a
 
 test('unsynced edits survive reload locally, stay ungraded and can be retried', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   const input = page.getByRole('textbox', { name: '批量作答' })
   await page.route('**/draft', (route) => route.abort('internetdisconnected'))
   await input.fill('D,,A？，跳')
   await expect(page.getByRole('status')).toContainText('尚未保存')
-  await openRightTab(page, '模型与隐私')
+  await openRightTab(page, '记忆与同步')
   const connection = page.getByRole('region', { name: '后端连接与同步' })
   await page.context().setOffline(true)
   await expect(connection).toContainText('连接异常')
@@ -481,7 +513,7 @@ test('unsynced edits survive reload locally, stay ungraded and can be retried', 
 
 test('unreachable backend keeps the last local quiz usable across refresh', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   const input = page.getByRole('textbox', { name: '批量作答' })
   await input.fill('A,B?,C')
   await expect(page.getByRole('status')).toContainText('已保存')
@@ -493,7 +525,7 @@ test('unreachable backend keeps the last local quiz usable across refresh', asyn
   await expect(page.getByRole('alert').filter({ hasText: /离线/ })).toBeVisible()
   await input.fill('A,B?,C,跳')
   await expect(page.getByRole('status')).toContainText('尚未保存')
-  await openRightTab(page, '模型与隐私')
+  await openRightTab(page, '记忆与同步')
   const privacy = page.getByRole('region', { name: '后端连接与同步' })
   await expect(privacy).toContainText('连接异常')
   await expect(privacy).toContainText('答题卡 · 离线暂存')
@@ -512,7 +544,7 @@ test('lost confirmation receipt can be retried without duplicating the five grad
   page,
 }, info) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   const input = page.getByRole('textbox', { name: '批量作答' })
   await input.fill('A,,?,跳,D')
   const second = page.getByRole('group', { name: /^2\./ })
@@ -555,7 +587,7 @@ test('lost confirmation receipt can be retried without duplicating the five grad
   await expect(review).toContainText('(1 − 6 + 8) mod 8 = 3')
   await page.screenshot({ path: info.outputPath('summary.png') })
   await page.reload()
-  await openRightTab(page, '掌握账本')
+  await openRightTab(page, '掌握进度')
   await expect(summary).toContainText('独立通过 0/3')
   await expect(input).toHaveCount(0)
   await page.getByRole('button', { name: '重新作答' }).click()
@@ -576,7 +608,7 @@ test('confirmed blanks have no retest denominator and can inspect the source and
   page,
 }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   await page.getByRole('textbox', { name: '批量作答' }).fill('稍后,,跳,跳,')
   await page.getByRole('checkbox', { name: '确认留空' }).check()
   await page.getByRole('button', { name: '确认交卷' }).click()
@@ -587,12 +619,12 @@ test('confirmed blanks have no retest denominator and can inspect the source and
   const last = page.getByRole('button', { name: '回到原文' }).last()
   await expect(last).toBeVisible()
   await last.press('Enter')
-  await expect(page.getByRole('region', { name: '原文证据' })).toContainText('第 2 页')
+  await expect(page.getByRole('region', { name: '原文出处' })).toContainText('第 2 页')
   await page.getByRole('button', { name: '收起原文' }).press('Enter')
   await expect(last).toBeFocused()
   await page.getByText('查看下标回绕图').click()
   await expect(page.getByRole('figure')).toContainText('6 → 7 → 0')
-  await openRightTab(page, '掌握账本')
+  await openRightTab(page, '掌握进度')
   await page.getByRole('button', { name: '重新作答' }).click()
   await expect(page.getByRole('textbox', { name: '批量作答' })).toHaveValue('')
   await page.getByRole('button', { name: '回到讲解' }).click()
@@ -604,7 +636,7 @@ test('T02 · a question stays with its item until the chapter review without rev
   page,
 }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   const input = page.getByLabel('批量作答')
   const item = page.getByRole('group', { name: /^5\./ })
   const doubt = '为什么 rear 会回绕？'
@@ -619,7 +651,7 @@ test('T02 · a question stays with its item until the chapter review without rev
   await expect(item).toContainText(doubt)
   await expect(input).toHaveValue('跳,跳,跳,跳,?')
   await expect(page.getByRole('region', { name: 'AI 辅导' })).toHaveCount(0)
-  await expect(page.getByText(/标准答案|解析|提示|6、7、0/)).toHaveCount(0)
+  await expectNoQuizHints(page)
   await page.getByRole('button', { name: '回到讲解' }).click()
   await expect(page.getByRole('article')).toContainText('统测尚未交卷')
   await expect(page.getByRole('figure')).toHaveCount(0)
@@ -645,6 +677,7 @@ test('T02 · a question stays with its item until the chapter review without rev
   await expect(ask).toBeFocused()
   await openPane(page, '资料与目录')
   const materials = page.getByRole('region', { name: '学习资料' })
+  await page.getByRole('button', { name: '导入资料' }).click()
   await materials.getByRole('button', { name: '粘贴文字' }).click()
   await materials.getByLabel('资料名称').fill('回绕笔记')
   await materials.getByLabel('资料正文').fill('栈与队列\nrear 回绕的第一条笔记。\n\nrear 回绕的第二条笔记。')
@@ -655,11 +688,12 @@ test('T02 · a question stays with its item until the chapter review without rev
     await ask.click()
     await expect(preview).toContainText(passage)
     await expect(preview.getByRole('button', { name: '授权并发送' })).toBeVisible()
-    await openRightTab(page, '模型与隐私')
+    await openRightTab(page, '记忆与同步')
     const pending = page.getByRole('region', { name: '待外发片段' })
     await expect(pending).toContainText(passage)
     await openPane(page, '资料与目录')
     if (passage === '第一条笔记') {
+      await materials.getByRole('button', { name: /回绕笔记/ }).click()
       await materials.getByLabel('排除第 1 页').check()
       await materials.getByRole('button', { name: '保存范围' }).click()
       await expect(materials).toContainText('已排除第 1 页')
@@ -668,7 +702,7 @@ test('T02 · a question stays with its item until the chapter review without rev
       await materials.getByRole('button', { name: '永久删除资料' }).click()
       await expect(materials).toContainText('已删除资料')
     }
-    await openRightTab(page, '模型与隐私')
+    await openRightTab(page, '记忆与同步')
     await expect(pending).toHaveCount(0)
     await openPane(page, '学习主区')
     await expect(ask).toBeVisible()
@@ -676,7 +710,7 @@ test('T02 · a question stays with its item until the chapter review without rev
     await expect(page.locator('blockquote').filter({ hasText: passage })).toHaveCount(0)
     await expect(page.getByRole('button', { name: '授权并发送' })).toHaveCount(0)
   }
-  await openRightTab(page, '掌握账本')
+  await openRightTab(page, '掌握进度')
   await expect(page.getByRole('region', { name: '交卷摘要' })).toContainText('共 5 题')
   await page.getByRole('button', { name: '重新作答' }).click()
   await expect(input).toHaveValue('')
@@ -690,6 +724,7 @@ test('T02 · only the confirmed item uses aided practice and the rest of the she
   page,
 }, info) => {
   await page.goto('/')
+  await openStudyActions(page)
   await page.getByRole('button', { name: '直接测' }).press('Enter')
   const sheet = page.getByLabel('批量作答')
   const item = page.getByRole('group', { name: /^2\./ })
@@ -697,8 +732,8 @@ test('T02 · only the confirmed item uses aided practice and the rest of the she
   await expect(page.getByRole('status')).toContainText('已保存')
   const help = item.getByRole('button', { name: '请求解答' })
   await help.press('Enter')
-  await expect(item).toContainText('本题不计入掌握证据')
-  await expect(page.getByText(/标准答案|解析|提示/)).toHaveCount(0)
+  await expect(item).toContainText('本题不计入掌握记录')
+  await expectNoQuizHints(page)
   await item.getByRole('button', { name: '继续独立作答' }).press('Enter')
   await expect(help).toBeFocused()
   await help.press('Enter')
@@ -724,7 +759,7 @@ test('T02 · only the confirmed item uses aided practice and the rest of the she
   await openPane(page, '学习主区')
   await expect(page.locator('#queue-empty')).toContainText('已查看解析')
   await expect(page.locator('#queue-empty')).toContainText('待独立验证')
-  await openRightTab(page, '掌握账本')
+  await openRightTab(page, '掌握进度')
   await page.getByRole('button', { name: '重新作答' }).click()
   await expect(sheet).toHaveValue('')
   await expect(page.getByText(/标准答案/)).toHaveCount(0)
@@ -746,10 +781,23 @@ test('keyboard only · choose, mark confidence, confirm blanks and submit with t
     await expect(target).toBeFocused()
   }
   await page.goto('/')
+  if (info.project.name === 'mobile') {
+    await tabTo(page.getByRole('button', { name: '更多学习操作' }))
+    await press('Enter')
+  }
   await tabTo(page.getByRole('button', { name: '直接测' }))
   await press('Enter')
+  const entry = page.getByRole('link', { name: /^答题卡/ })
   const input = page.getByLabel('批量作答')
-  await tabTo(input)
+  if (info.project.name === 'mobile') {
+    await tabTo(entry)
+    await press('Enter')
+    await expect(page.getByRole('navigation', { name: '测验题号' })).toBeFocused()
+    await press('Tab')
+    await expect(input).toBeFocused()
+  } else {
+    await tabTo(input)
+  }
   await press('Control+A')
   await press('Backspace')
   const first = page.getByRole('link', { name: '第 1 题' })
@@ -769,7 +817,13 @@ test('keyboard only · choose, mark confidence, confirm blanks and submit with t
   await expect(group.getByText('已选 B 不确定')).toBeVisible()
   await expect(first).toContainText('B 不确定')
   await page.screenshot({ path: info.outputPath('keyboard-selection.png') })
-  await tabTo(page.getByLabel('确认留空'), 'Shift+Tab')
+  if (info.project.name === 'mobile') {
+    await tabTo(entry, 'Shift+Tab')
+    await press('Enter')
+    await tabTo(page.getByLabel('确认留空'))
+  } else {
+    await tabTo(page.getByLabel('确认留空'), 'Shift+Tab')
+  }
   await press('Space')
   await press('Tab')
   await expect(page.getByRole('button', { name: '确认交卷' })).toBeFocused()

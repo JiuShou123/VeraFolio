@@ -1,8 +1,11 @@
 import { server, tokenForServer } from './storage'
+import { toolArgGuard } from './askUser'
+import { diagnostic, fileLabel } from './filePrivacy'
 
 
 export type Space = { id: string; subject: string; chapter: string }
 export type SourceDocument = {
+  media?: import('./media').Track
   id: string
   name: string
   page_count: number
@@ -18,6 +21,7 @@ export type SourceDocument = {
 export const stages = ['reading', 'parsing', 'extracting', 'chunking', 'indexing'] as const
 export type IngestionStage = typeof stages[number]
 export type Citation = {
+  page_image?: string
   label?: string
   figure_hashes?: string[]
   document_id?: string
@@ -26,7 +30,14 @@ export type Citation = {
   page_text: string
   passage: string
 }
+export type TutorBudget = { window: number; system: number; memory: number; materials: number; messages: number }
+export type AskUserQuestion = { id: string; prompt: string; options: string[]; multi_select: boolean; allow_free_text: boolean }
+export type AskUser = { call_id: string; questions: AskUserQuestion[] }
+export type TutorHistory = { role: 'assistant' | 'user'; content: string }
 export type TutorPreview = {
+  budget: TutorBudget
+  history: TutorHistory[]
+  backups: { provider: string; model: string }[]
   playbook: string
   manifest: import('./retrieval').WorkspaceManifest
   token: string
@@ -50,7 +61,7 @@ export type Card = {
   comparison?: string[][]
   citation?: Citation
 }
-export type Question = { verification_status?: Attempt["verification_status"]; id: string; prompt: string; options: string[] }
+export type Question = { verification_status?: Attempt["verification_status"]; corrected?: boolean; hints_used?: number; id: string; prompt: string; options: string[] }
 export function choiceKeys(options: string[]) {
   return options.length === 2 ? '√×' : 'ABCD'
 }
@@ -124,7 +135,7 @@ export type Action =
   | { generate_quiz: QuizScope }
   | { coverage: Workbench['coverage'] }
   | { batch_token: string; question_id: string; doubt: string }
-  | { batch_token: string; question_id: string; confirm_aid: true }
+  | { batch_token: string; question_id: string; confirm_aid: true; scratchpad?: true }
   | { batch_token: string; question_id: string; disputed: boolean; corrected_answer?: string }
   | { active_convention: 'tail' | 'next_slot' }
   | { position: number }
@@ -170,6 +181,7 @@ export type Workbench = Space & {
   study_mode: 'learn_then_test' | 'direct_test' | 'practice_one_by_one'
   coverage: Record<string, string[]>
   available_chapters: string[]
+  quiz_topics: Record<string, string[]>
   position: number
   cards: Card[]
   diagram: QueueDiagram | null
@@ -218,7 +230,7 @@ async function send(path: string, init: RequestInit, address = server, token = t
     const { detail, preview } = (await response.json().catch(() => null)) ?? {}
     if (response.status === 403 && validPreview(preview, path))
       throw new EmbeddingApproval(preview)
-    if (typeof detail === 'string') throw new Error(detail)
+    if (typeof detail === 'string') throw new Error(diagnostic(detail))
     throw new Error(response.status === 422 ? '请检查填写内容。' : '无法打开学习空间，请检查连接后重试。')
   }
   return response
@@ -241,7 +253,7 @@ function spaces(path: string, method: string, body?: object, signal?: AbortSigna
 export async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
   if (!server) return (await import('./localVault')).localRequest<T>(path, method, body)
   const response = await spaces(path, method, body)
-  if (path.endsWith('/deck.apkg')) return new Uint8Array(await response.arrayBuffer()) as T
+  if (path.endsWith('/deck.apkg') || path.endsWith('/recording') || path.endsWith('/podcast/audio')) return new Uint8Array(await response.arrayBuffer()) as T
   if (response.status === 204) return undefined as T
   return response.json()
 }
@@ -276,7 +288,7 @@ export async function importDocument(
   const path = '/' + space + '/documents/stream'
   if (!server) return request(path, 'POST', { file, stage, embedding_consent })
   const form = new FormData()
-  form.append('file', file)
+  form.append('file', file, fileLabel(file.name))
   if (embedding_consent) form.append('embedding_consent', JSON.stringify(embedding_consent))
   const response = await spaces(path, 'POST', form)
   for await (const { event, data } of events(response)) {
@@ -284,7 +296,7 @@ export async function importDocument(
     else if (event === 'ready' && data?.id) return data
     else if (event === 'approval' && validPreview(data, '/spaces' + path))
       throw new EmbeddingApproval(data)
-    else if (event === 'failed' && typeof data === 'string') throw new Error(data)
+    else if (event === 'failed' && typeof data === 'string') throw new Error(diagnostic(data))
     else break
   }
   throw new Error('导入连接中断，请检查资料列表。')
@@ -305,23 +317,42 @@ export async function tutorStream(
   signal: AbortSignal,
   progress: (text: string) => void,
   answer: (text: string) => void,
-): Promise<{ kind: 'answer' | 'variant'; citations: Citation[] }> {
+  onAsk?: (card: AskUser, draft: boolean) => void,
+  backups: number[] = [],
+): Promise<{ kind: 'answer' | 'variant'; citations: Citation[]; context?: string }> {
   const path = '/' + space + '/tutor/stream'
   if (!server) {
     const { localRequest } = await import('./localVault')
-    const { reply, citations } = await localRequest<{ reply: Promise<string>; citations: Citation[] }>(
-      path, 'POST', { token, confirm: true, signal },
+    const { reply, citations } = await localRequest<{ reply: () => Promise<string>; citations: Citation[] }>(
+      path, 'POST', { token, confirm: true, signal, backups, progress, answer, onAsk },
     )
-    answer(await reply)
-    return { kind: 'answer', citations }
+    return { kind: 'answer', citations, context: await reply() }
   }
-  const response = await spaces(path, 'POST', { token, confirm: true }, signal)
+  const response = await spaces(path, 'POST', { token, confirm: true, backups }, signal)
+  const english: Record<string, string> = {
+    '正在生成，请稍候…': 'Generating…',
+    '推理已耗尽输出额度，正在重试…': 'Reasoning used all output tokens. Retrying…',
+    '推理已耗尽输出额度，未生成正文。': 'Reasoning used all output tokens. No answer was generated.',
+    '正文已截断，正在用同一模型续写…': 'Continuing with the same model…',
+    '模型服务中断，请重试。': 'Connection interrupted. Retry.',
+    '授权或资料已变化，生成已停止。': 'Consent or materials changed. Generation stopped.',
+  }
   for await (const { event, data } of events(response)) {
     if (event === 'done' && ['answer', 'variant'].includes(data?.kind) && Array.isArray(data.citations))
       return data
+    if (event === 'ask_user' || event === 'ask_user_draft') {
+      const draft = event === 'ask_user_draft'
+      if (!onAsk || typeof data?.call_id !== 'string' || !data.call_id.trim() || data.call_id.length > 200) break
+      const questions = draft && Array.isArray(data.questions) && !data.questions.length
+        ? [] : toolArgGuard({ questions: data.questions })
+      if (!questions) break
+      onAsk({ call_id: data.call_id, questions }, draft)
+      continue
+    }
     if (typeof data?.text !== 'string') break
-    if (event === 'error') throw new Error(data.text)
-    if (event === 'progress') progress(data.text)
+    const text = document.documentElement.lang === 'en-US' && Object.hasOwn(english, data.text) ? english[data.text] : data.text
+    if (event === 'error') throw new Error(diagnostic(text))
+    if (event === 'progress') progress(diagnostic(text))
     if (event === 'delta') answer(data.text)
   }
   throw new Error('模型服务中断，请重试。')

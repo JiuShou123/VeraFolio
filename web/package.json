@@ -1,6 +1,6 @@
 {
   "name": "verafolio-web",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.15.0",
@@ -9,6 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri",
     "test": "playwright test",
+    "test:production": "playwright test -c production.config.ts",
     "test:ledger": "node --test tests/*.test.ts",
     "test:standalone": "playwright test -c standalone.config.ts"
   },

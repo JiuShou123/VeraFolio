@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ScanText } from 'lucide-react'
 import { useLanguage } from './language'
 import { Figures, locator } from './Reading'
 import { recognize } from './vision'
@@ -34,7 +35,7 @@ export function ScanPreview({ doc, page, space, save }: {
     }, () => { if (!controller.signal.aborted) setFailed(true) })
     return () => controller.abort()
   }, [path, hashes, draft])
-  return <form onSubmit={event => {
+  return <form className="source-scan" onSubmit={event => {
     event.preventDefault()
     save(suffix, 'PUT', { text: draft })
   }}>
@@ -42,16 +43,18 @@ export function ScanPreview({ doc, page, space, save }: {
       <strong>{preview.data.provider} · {preview.data.model}</strong>
       {preview.data.images.map((image, i) => <img key={i} className="w-full" alt={t('外发图片 ', 'Outgoing image ') + (i + 1)} src={image} />)}
       <p>{t('将发送以上完整图片及其元数据。识别结果会替换下方草稿。', 'Sends these full images including metadata. The result will replace the draft below.')}</p>
-      <button type="button" onClick={() => preview.reset()}>{t('取消外发', 'Cancel')}</button>
-      <button type="button" className="primary" onClick={() => {
-        extract.mutate(preview.data.token)
-        preview.reset()
-      }}>{t('授权并提取', 'Allow once and extract')}</button>
+      <div className="source-actions">
+        <button type="button" onClick={() => preview.reset()}>{t('取消外发', 'Cancel')}</button>
+        <button type="button" className="primary" onClick={() => {
+          extract.mutate(preview.data.token)
+          preview.reset()
+        }}>{t('授权并提取', 'Allow once and extract')}</button>
+      </div>
     </section> : <>
       <Figures citation={citation} />
       {!!hashes.length && <button type="button" disabled={preview.isPending || extract.isPending}
         onClick={() => { extract.reset(); preview.mutate() }}>
-        {extract.isPending ? t('正在提取…', 'Extracting…') : t('预览图像外发', 'Preview image request')}
+        <ScanText aria-hidden />{extract.isPending ? t('正在提取…', 'Extracting…') : t('预览图像外发', 'Preview image request')}
       </button>}
     </>}
     {(preview.error || extract.error) && <p role="alert">{t('请检查主模型是否支持图像，或使用本机识别结果。', 'Check that the main model supports images or use local OCR.')}</p>}
@@ -63,6 +66,6 @@ export function ScanPreview({ doc, page, space, save }: {
     <label>{t('补录', 'Enter text for ') + locator(t, citation)}
       <textarea disabled={extract.isPending} name="text" required rows={4} value={draft ?? ''} onChange={event => setDraft(event.target.value)} />
     </label>
-    <button disabled={extract.isPending || !!preview.data}>{t('保存补录', 'Save text')}</button>
+    <button className="primary" disabled={extract.isPending || !!preview.data}>{t('保存补录', 'Save text')}</button>
   </form>
 }

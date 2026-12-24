@@ -17,7 +17,7 @@
       "rubric": [["写明定义域与已知条件", "State domain and assumptions"], ["每行注明等价变形的依据", "Justify each transformation"], ["验算边界和增根", "Check endpoints and extraneous roots"]]},
     {"subject": "英语一", "title": ["英语一 · 语境辨义", "English I · word sense"], "mode": "sense",
       "rubric": [["指出词性和搭配", "Identify grammatical role and collocation"], ["用上下文排除另一词义", "Rule out another sense with context"]]},
-    {"subject": "政治", "title": ["政治 · 材料辨析", "Politics · evidence"], "mode": "claim",
-      "rubric": [["标出原文依据", "Quote evidence"], ["区分原文陈述与推论", "Distinguish source from inference"], ["核对结论的适用范围", "Check the scope of the claim"]]}
+    {"subject": "政治", "title": ["政治 · 材料辨析", "Politics · claims"], "mode": "claim",
+      "rubric": [["标出原文依据", "Quote the relevant passage"], ["区分原文陈述与推论", "Distinguish source from inference"], ["核对结论的适用范围", "Check the scope of the claim"]]}
   ]
 }

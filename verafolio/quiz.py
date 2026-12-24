@@ -25,17 +25,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
-from .curated import (
-    DIAGRAM,
-    QUESTIONS,
-    REAR_TOPICS,
-    TAIL_ANSWERS,
-    TAIL_DIAGRAM,
-    TAIL_VARIANTS,
-    VARIANTS,
-    Citation,
-    QueueDiagram,
-)
+from .curated import Citation, Curriculum, QueueDiagram
 from .learning_ledger import Attempt, Replay, replay, submit
 from .vault import ConventionConflict
 from .workflow import checkpoint_quiz, checkpointer
@@ -113,6 +103,7 @@ class Doubt(QuizItem):
 
 class ConfirmAid(QuizItem):
     confirm_aid: StrictBool
+    scratchpad: StrictBool = False
 
 
 class Assistance(BaseModel):
@@ -248,7 +239,7 @@ def verify_candidate(question, verify_variant):
     return verify_variant(script, question["options"]["ABCD".index(question["answer"])])
 
 
-def candidate_variants(candidates, space_id, review, session=None, *, parents=QUESTIONS):
+def candidate_variants(candidates, space_id, review, session=None, *, parents):
     for card in session["cards"].values() if session else ():
         if (
             not card["attempt"]
@@ -258,7 +249,7 @@ def candidate_variants(candidates, space_id, review, session=None, *, parents=QU
     parents = {(q["id"], q["topic"]): q for q in parents}
     seen = {
         (q["topic"], q.get("citation", {}).get("document_id"), _stem(dict(q, prompt=q[part])))
-        for q in chain(QUESTIONS, VARIANTS, review.bank, review.snapshots.values())
+        for q in chain(review.curriculum.variants if review.curated else (), review.bank, review.snapshots.values())
         for part in ("prompt", "submitted_prompt")
         if part in q
     }
@@ -348,7 +339,7 @@ def available_variants(history, session, review, *, sprint=False):
         and card.get("question", {}).get("verification_status") == "rule_verified"
         and review.matches_parent(card["question"])
     }
-    variants = VARIANTS if review.curated else review.bank
+    variants = review.curriculum.variants if review.curated else review.bank
     for q in unseen_variants(variants, history, session, sprint=sprint):
         if q["verification_status"] in ("curated", "rule_verified", "user_confirmed"):
             pool.setdefault(q["topic"], q)
@@ -365,8 +356,8 @@ async def read_history(db, space_id: UUID) -> list[Attempt]:
     return [attempt.validate_python(fact) for fact in (await db.scalars(query))]
 
 
-def _convention(conflict: ConventionConflict | None, question_id: str, topic: str):
-    if (question_id, topic) in TAIL_ANSWERS or (question_id, topic) in TAIL_VARIANTS:
+def _convention(course, conflict: ConventionConflict | None, question_id: str, topic: str):
+    if course and ((question_id, topic) in course.tail_answers or (question_id, topic) in course.tail_variants):
         return conflict.active if conflict else "next_slot"
     return None
 
@@ -379,6 +370,7 @@ def _version(question):
 class Review:
     conflict: ConventionConflict | None
     bank: list[dict]
+    curriculum: Curriculum | None
     current_round: UUID | None = None
     snapshots: dict[tuple[UUID, str], dict] = field(default_factory=dict)
     candidates: dict[str, dict] = field(default_factory=dict)
@@ -389,14 +381,14 @@ class Review:
 
     @property
     def curated(self):
-        return any(q["verification_status"] == "curated" for q in self.bank)
+        return self.curriculum is not None
 
     @property
     def suspended(self):
         if not self.conflict:
             return set()
         if self.curated:
-            return REAR_TOPICS if self.conflict.active is None else set()
+            return self.curriculum.rear_topics if self.conflict.active is None else set()
         return {
             q["topic"]
             for q in chain(self.bank, self.snapshots.values())
@@ -407,8 +399,8 @@ class Review:
         if not question.get("parent_id"):
             return True
         identity = question["parent_id"], question["topic"]
-        convention = question.get("convention", _convention(None, *identity))
-        return convention == _convention(self.conflict, *identity)
+        convention = question.get("convention", _convention(self.curriculum, None, *identity))
+        return convention == _convention(self.curriculum, self.conflict, *identity)
 
     def question(self, original):
         q = original.copy()
@@ -417,8 +409,8 @@ class Review:
             q["answer"] = None
             return q
         identity = q["id"], q["topic"]
-        tail = TAIL_ANSWERS.get(identity)
-        variant = TAIL_VARIANTS.get(identity)
+        tail = self.curriculum and self.curriculum.tail_answers.get(identity)
+        variant = self.curriculum and self.curriculum.tail_variants.get(identity)
         if (tail or variant) and self.conflict:
             if self.conflict.active == "tail":
                 if variant:
@@ -457,9 +449,9 @@ class Review:
         )
 
 
-async def read_review(db, space_id: UUID, conflict: ConventionConflict | None, bank):
+async def read_review(db, space_id: UUID, conflict: ConventionConflict | None, bank, curriculum):
     query = select(disputes).where(disputes.c.space_id == space_id).order_by(disputes.c.id)
-    review = Review(conflict, bank)
+    review = Review(conflict, bank, curriculum)
     snapshots = (
         select(batches.c.batch_token, batches.c.questions, drafts.c.batch_token.label("active"))
         .outerjoin(drafts, drafts.c.space_id == batches.c.space_id)
@@ -477,7 +469,7 @@ async def read_review(db, space_id: UUID, conflict: ConventionConflict | None, b
         else:
             review.disputed.discard(key)
         if event.corrected_answer and event.convention == _convention(
-            conflict, event.question_id, review.snapshots[key]["topic"]
+            curriculum, conflict, event.question_id, review.snapshots[key]["topic"]
         ):
             version = _version(review.snapshots[key])
             review.corrections.setdefault(version, []).append(event.corrected_answer)
@@ -513,7 +505,7 @@ async def record_dispute(db, state, action: Dispute):
             await db.execute(
                 insert(disputes).values(
                     space_id=state.id,
-                    convention=_convention(state.review.conflict, a.question_id, a.topic),
+                    convention=_convention(state.review.curriculum, state.review.conflict, a.question_id, a.topic),
                     **action.model_dump(),
                 )
             )
@@ -537,8 +529,8 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
             questions[row.batch_token, q["id"]] = review.question(q)
         keys = {key: q["answer"] for key, q in questions.items()}
         diagram = None
-        if not suspended and any(q.get("diagram_type") == "circular_queue" for q in row.questions):
-            diagram = TAIL_DIAGRAM if conflict and conflict.active == "tail" else DIAGRAM
+        if review.curated and not suspended and any(q.get("diagram_type") == "circular_queue" for q in row.questions):
+            diagram = review.curriculum.tail_diagram if conflict and conflict.active == "tail" else review.curriculum.diagram
         return BatchResult(
             attempts=current,
             doubts=_doubts(row.questions),
@@ -584,13 +576,13 @@ def batch_result(history: list[Attempt], row, review: Review, session) -> BatchR
 
 
 async def submit_batch(
-    db, space_id: UUID, batch: ConfirmBatch, conflict: ConventionConflict | None
+    db, space_id: UUID, batch: ConfirmBatch, conflict: ConventionConflict | None, curriculum
 ):
     if not batch.confirm_submission:
         raise HTTPException(422, "请先确认交卷")
     row = await locked_draft(db, space_id, batch)
     history = await read_history(db, space_id)
-    review = await read_review(db, space_id, conflict, row.questions)
+    review = await read_review(db, space_id, conflict, row.questions, curriculum)
     try:
         questions = [review.question(q) for q in row.questions]
         facts = submit(
@@ -684,7 +676,10 @@ async def quiz_help(db, state, action: Doubt | ConfirmAid):
             raise HTTPException(422, "请先确认将本题转为有辅助练习")
         if not state.review.can_explain(state.review.question(question)):
             raise HTTPException(409, "教材约定或答案待确认，暂时无法提供解析")
-        question["solution_viewed"] = True
+        if action.scratchpad:
+            question["hints_used"] = 1
+        else:
+            question["solution_viewed"] = True
     await db.execute(
         update(drafts).where(drafts.c.space_id == state.id).values(questions=row.questions)
     )
@@ -760,6 +755,7 @@ async def current_quiz(db, space_id: UUID, review: Review):
         else None,
         "questions": [
             {"id": q["id"], "prompt": q["prompt"], "options": q["options"],
+             **({"hints_used": q["hints_used"]} if "hints_used" in q else {}),
              **({"verification_status": q["verification_status"]} if q.get("generated") else {})}
             for q in questions
         ],

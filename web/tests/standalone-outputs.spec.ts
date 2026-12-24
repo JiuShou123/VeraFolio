@@ -1,26 +1,193 @@
 import { test, expect, type Page } from '@playwright/test'
-import { openPane } from './nav'
+import type { BatchResult, Workbench } from '../src/api'
+import type { Archive } from '../src/syncVault'
+import { openPane, openStudyActions, openStudyTool } from './nav'
 
-async function source(page: Page) {
+async function source(page: Page, content = '定义：速度是位移随时间的变化率。公式 $v=s/t$。2 + 3 = 5。') {
   await page.goto('/')
   const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await openStudyActions(page)
   await button('新建空间').click()
   await page.getByLabel('学科名称').fill('物理')
   await page.getByLabel('当前章节').fill('运动')
   await button('创建并进入').click()
   await expect(page.getByRole('heading', { name: '运动' })).toBeVisible()
   await openPane(page, '资料与目录')
+  await page.getByRole('button', { name: '导入资料' }).click()
   await button('粘贴文字').click()
   await page.getByLabel('资料名称').fill('运动讲义')
-  await page.getByLabel('资料正文').fill('定义：速度是位移随时间的变化率。公式 $v=s/t$。2 + 3 = 5。')
+  await page.getByLabel('资料正文').fill(content)
   await button('导入文字').click()
   await expect(page.getByText('已导入，请核对学习范围。')).toBeVisible()
   return button
 }
 
+test('study tasks keep the reader, outline and deck edits in their own views', async ({ page }, info) => {
+  const button = await source(page, '定义：速度是位移随时间的变化率。'.repeat(100))
+  await openPane(page, '学习主区')
+  const study = page.getByRole('region', { name: '学习主区' })
+  const lesson = study.getByRole('article', { name: '学习区' })
+  await lesson.getByText('从本页录入试题').click()
+  const prompt = lesson.getByLabel('题干')
+  await prompt.fill('未录完的题目')
+  const offset = await study.evaluate(el => el.scrollTop)
+  expect(offset).toBeGreaterThan(0)
+  await openPane(page, '资料与目录')
+  const launch = button('学习工具')
+  await launch.press('Enter')
+  const gallery = study.getByRole('region', { name: '学习工具' })
+  await expect(gallery).toBeFocused()
+  await expect(lesson).toBeHidden()
+  await page.keyboard.press('Tab')
+  await expect(button('返回学习')).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(button('资料信息汇总')).toBeFocused()
+  await page.keyboard.press('Enter')
+  const summary = study.getByRole('region', { name: '资料信息汇总' })
+  const title = summary.getByLabel('小节标题 1')
+  await expect(title).toBeInViewport({ ratio: 1 })
+  await expect(lesson).toBeHidden()
+  await expect(summary).toBeFocused()
+  await title.fill('速度 · Page 1')
+  await openStudyTool(page, '生成闪卡')
+  const deck = study.getByRole('region', { name: '记忆卡组' })
+  await expect(deck).toBeFocused()
+  await expect(summary).toBeHidden()
+  await expect(lesson).toBeHidden()
+  await page.goBack()
+  await expect(prompt).toHaveValue('未录完的题目')
+  await expect.poll(() => study.evaluate(el => el.scrollTop)).toEqual(offset)
+  await expect(info.project.name === 'mobile' ? study : launch).toBeFocused()
+  await page.goForward()
+  await expect(deck).toBeFocused()
+  await openPane(page, '资料与目录')
+  await launch.click()
+  await gallery.getByRole('button', { name: '资料信息汇总' }).click()
+  await expect(title).toHaveValue('速度 · Page 1')
+  await button('按大纲生成').click()
+  await expect(summary.getByRole('heading', { name: '速度 · Page 1' })).toBeVisible()
+  await openStudyTool(page, '生成闪卡')
+  const front = deck.getByLabel('正面 1')
+  await front.fill('保留导出时的改动')
+  await button('收起卡组').click()
+  await expect(prompt).toHaveValue('未录完的题目')
+  await openStudyTool(page, '生成闪卡')
+  await expect(front).toHaveValue('保留导出时的改动')
+})
+
+test('generated practice uses a whole quantity and ignores fenced code and headings', async ({ page }) => {
+  const sentence = '每段最多显示 8 个图示，每个图示的内容最多 16,384 个字符'
+  const button = await source(page, [
+    '# 交互图示', '~~~py', '9 + 8 = 17', '~~~', '```openmind-html', '<input value="3">', '```',
+    '在讲义或辅导回答中用以下代码块嵌入图示。' + sentence + '。',
+    'Each leg measures 1,250.75 km, including the return leg of 1,250.75 km.', '## 结尾',
+  ].join('\n'))
+  await openStudyTool(page, '按需组卷')
+  const count = page.getByLabel('题数', { exact: true })
+  await count.fill('4')
+  await button('生成测验').click()
+  await expect(page.getByRole('alert')).toContainText('范围内只有 3 道题')
+  await count.fill('3')
+  await button('生成测验').click()
+  const prompts = page.getByRole('region', { name: '学习主区' }).locator('legend')
+  await expect(prompts.nth(0)).toContainText(/按原文，「每段最多显示 ____ 个图示」的空格应填「(8|16,384)」吗？/)
+  await expect(prompts.nth(1)).toContainText('按原文，「Each leg measures ____ km」的空格应填「1,250.75」吗？')
+  await expect(prompts.nth(2)).toContainText('在讲义或辅导回答中用以下代码块嵌入____')
+  await expect(page.getByText('未核验 · 仅供练习')).toHaveCount(3)
+  await page.getByLabel('批量作答').fill('√,×,√')
+  await button('确认交卷').click()
+  await expect(page.getByRole('region', { name: '交卷摘要' })).toBeVisible()
+  await openPane(page, '学习主区')
+  await expect(page.getByText('仅供练习，不计分')).toHaveCount(3)
+  await expect(page.getByText(sentence, { exact: true }).first()).toBeVisible()
+})
+
+test('LocalVault keeps old generated records separate from new questions and translated prompts', async ({ page }) => {
+  await page.goto('/')
+  const state = await page.evaluate(async () => {
+    const { localRequest: run } = await import('../src/localVault.ts')
+    const root = '/' + (await run<{ id: string }>('', 'POST', { subject: 'Math', chapter: 'Area' })).id
+    const line = 'Each square measures 3.5 cm²'
+    const doc = await run<{ id: string }>(root + '/documents', 'POST', { name: 'Notes', text: line + '.' })
+    await run(root + '/documents/' + doc.id, 'PATCH', { chapter: 'Area', topics: ['Square'], excluded_pages: [] })
+    const legacy = JSON.stringify([doc.id, 1, line, 'Square', 'zh-CN'])
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(legacy))
+    const old = 'generated-' + Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('')
+    const archive = await run<import('../src/syncVault').Archive>('/sync', 'GET')
+    const event = archive.events.find(e => e.space_id === root.slice(1) && e.entity_kind === 'questions')!
+    const payload = { ...event.payload, id: old, topic: 'Square', prompt: '原来的练习题', verification_status: 'unverified' }
+    await run('/sync', 'PUT', { events: [{ ...event, event_id: crypto.randomUUID(), entity_id: old, payload }], blobs: {} })
+    const ask = async (output_language: string) => {
+      const generate_quiz = { chapters: ['Area'], topics: ['Square'], count: 1, output_language }
+      const quiz = await run<import('../src/api').Workbench>(root, 'PATCH', { generate_quiz })
+      await run(root + '/submissions', 'POST', { ...quiz.draft, sheet: '√', confirm_submission: true })
+      return quiz.questions[0]
+    }
+    const zh = await ask('zh-CN'), en = await ask('en-US'), again = await ask('zh-CN')
+    const { events } = await run<import('../src/syncVault').Archive>('/sync', 'GET')
+    return { old, zh, en, again, prior: events.filter(e => e.entity_id === old).map(e => e.payload.prompt) }
+  })
+  expect(state.prior).toEqual(['原来的练习题'])
+  expect(state.zh).toEqual(state.again)
+  expect(new Set([state.old, state.zh.id, state.en.id]).size).toBe(3)
+  expect(state.zh.prompt).toBe('按原文，「Each square measures ____ cm²」的空格应填「3.5」吗？')
+  expect(state.en.prompt).toBe('According to the source, does “3.5” fill the blank in “Each square measures ____ cm²”?')
+})
+
+test('arithmetic history stays on the original page revision after refresh and archive replay', async ({ page, browser }) => {
+  const url = 'https://github.com/owner/arithmetic'
+  let revision = 'a'
+  await page.route('https://api.github.com/**', route => {
+    const tree = [{ path: 'guide.md', type: 'blob', sha: revision.repeat(40) }]
+    return route.request().url().includes('/trees/') ? route.fulfill({ json: { tree, truncated: false } }) :
+      route.fulfill({ body: '1 + 2 = 3\n\n2 + 2 = 4\n' + (revision === 'a' ? 'Original note' : 'Revised note') })
+  })
+  const vault = (device: Page) => <T>(path: string, method = 'GET', body?: object) =>
+    device.evaluate(async args => {
+      const { localRequest } = await import('../src/localVault.ts')
+      return localRequest<T>(args.path, args.method, args.body)
+    }, { path, method, body })
+  await page.goto('/')
+  const run = vault(page)
+  const root = '/' + (await run<{ id: string }>('', 'POST', { subject: 'Math', chapter: 'Arithmetic' })).id
+  const generate_quiz = { chapters: ['Arithmetic'], topics: ['Arithmetic'], count: 2, output_language: 'zh-CN' }
+  const practice = async () => {
+    await run(root + '/sources', 'POST', { url, approved: url })
+    const { questions, draft } = await run<Workbench>(root, 'PATCH', { generate_quiz })
+    const sheet = questions.map((q, i) => 'ABCD'[q.options.indexOf(String(3 + i))]).join(',')
+    const result = await run<BatchResult>(root + '/submissions', 'POST', { ...draft, sheet, confirm_submission: true })
+    expect(result.feedback.map(f => f!.answer)).toEqual(sheet.split(','))
+    return { questions, result, archive: await run<Archive>('/sync') }
+  }
+  const before = await practice()
+  revision = 'b'
+  const after = await practice()
+  expect(after.questions[0]).toEqual(before.questions[0])
+  expect(after.questions[1].options).toEqual(before.questions[1].options)
+  expect(after.result.feedback[1]!.citation.page_text).toContain('Revised note')
+  expect(before.result.feedback[1]!.citation.page_text).toContain('Original note')
+  expect(after.result.previous.map(r => r.attempt)).toEqual([before.result.attempts[0]])
+  expect(after.questions[1].id).not.toBe(before.questions[1].id)
+  const peer = await browser.newPage()
+  await peer.goto(page.url())
+  const copy = vault(peer)
+  for (const snapshot of [before.archive, after.archive, before.archive, after.archive]) {
+    await copy('/sync', 'PUT', snapshot)
+  }
+  const restored = await copy<Workbench>(root, 'PATCH', { study_mode: 'learn_then_test' })
+  expect(restored.personal_history.map(h => h.attempt)).toEqual([before.result.attempts[0], ...after.result.attempts])
+  expect(restored.personal_history[2].feedback!.citation.page_text).toContain('Revised note')
+  const doc = after.result.feedback[1]!.citation.document_id
+  await copy(root + '/documents/' + doc, 'PATCH', { excluded_pages: [2] })
+  await expect(copy(root, 'PATCH', { generate_quiz })).rejects.toThrow(/只有 1 道题/)
+  const retry = await copy<Workbench>(root, 'PATCH', { generate_quiz: { ...generate_quiz, count: 1 } })
+  expect(retry.questions).toEqual([before.questions[0]])
+  await peer.close()
+})
+
 test('offline generated practice preserves a scoped draft and never grades unverified answers', async ({ page }) => {
   const button = await source(page)
-  await button('按需组卷').click()
+  await openStudyTool(page, '按需组卷')
   await page.getByLabel('题数', { exact: true }).fill('3')
   await button('生成测验').click()
   await expect(page.getByText('未核验 · 仅供练习')).toHaveCount(3)
@@ -41,15 +208,78 @@ test('offline generated practice preserves a scoped draft and never grades unver
   await expect(page.getByText('仅供练习，不计分')).toHaveCount(3)
 })
 
+test('custom quiz opens at its scope and starts at the first question after a long reading', async ({ page }) => {
+  const button = await source(page, '定义：速度是位移随时间的变化率。'.repeat(100) + '公式 v=s/t。')
+  await openPane(page, '学习主区')
+  const study = page.getByRole('region', { name: '学习主区' })
+  await button('阅读设置').click()
+  await page.getByRole('slider', { name: '字号' }).press('End')
+  await button('阅读设置').click()
+  await study.getByText('从本页录入试题').click()
+  await study.getByRole('button', { name: '学完本章，开始测验' }).scrollIntoViewIfNeeded()
+  const offset = await study.evaluate(el => el.scrollTop)
+  expect(offset).toBeGreaterThan(300)
+  await openStudyTool(page, '按需组卷')
+  const form = study.getByRole('region', { name: '按需组卷' })
+  await expect(form).toBeFocused()
+  await expect(form.getByLabel('题数')).toBeInViewport({ ratio: 1 })
+  const chapter = form.getByRole('group', { name: '章节' }).getByRole('checkbox')
+  const topic = form.getByRole('group', { name: '考点' }).getByRole('checkbox')
+  const start = button('生成测验')
+  await expect(chapter).toBeInViewport({ ratio: 1 })
+  await expect(topic).toBeInViewport({ ratio: 1 })
+  await expect(start).toBeInViewport({ ratio: 1 })
+  await chapter.uncheck()
+  await expect(start).toBeDisabled()
+  await chapter.check()
+  await topic.uncheck()
+  await expect(start).toBeDisabled()
+  await topic.check()
+  await button('关闭组卷').click()
+  await expect.poll(() => study.evaluate(el => el.scrollTop)).toEqual(offset)
+  await openStudyTool(page, '按需组卷')
+  await form.getByLabel('题数').fill('30')
+  await start.click()
+  await expect(form.getByRole('alert')).toContainText('范围内只有 2 道题')
+  await form.getByLabel('题数').fill('2')
+  await start.click()
+  await expect(study.locator('legend').first()).toBeInViewport({ ratio: 1 })
+  await expect(study.getByRole('heading', { name: '章节测验' })).toBeInViewport({ ratio: 1 })
+  await expect.poll(() => study.evaluate(el => el.scrollTop)).toEqual(0)
+  await expect(form).toBeHidden()
+  await expect(page.getByText('从本页录入试题')).toHaveCount(0)
+  await expect(page.getByRole('region', { name: '资料信息汇总', includeHidden: true })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: '记忆卡组', includeHidden: true })).toHaveCount(0)
+  await button('回到讲解').click()
+  await expect(study.getByRole('heading', { name: '章节测验' })).toBeHidden()
+  await expect.poll(() => study.evaluate((el, top) => el.scrollTop - Math.min(top, el.scrollHeight - el.clientHeight), offset)).toBe(0)
+})
+
 test('edited Q&A and cloze cards download as a real SQLite collection and TSV', async ({page}, info) => {
   const button = await source(page)
-  await button('资料信息汇总').click()
+  await openStudyTool(page, '资料信息汇总')
+  await expect(page.getByLabel('小节标题 1')).toHaveValue('运动讲义 · 第 1 页')
   await button('按大纲生成').click()
-  await expect(page.getByText('核心定义 · 运动讲义')).toBeVisible()
-  await openPane(page, '资料与目录')
-  await button('生成闪卡').click()
+  const summary = page.getByRole('region', { name: '资料信息汇总' })
+  await expect(summary.getByRole('heading', { name: '运动讲义 · 第 1 页', exact: true })).toBeVisible()
+  await expect(summary.getByRole('heading', { name: '核心定义', exact: true })).toBeVisible()
+  await expect(summary.getByText('定义：速度是位移随时间的变化率。', { exact: true })).toBeVisible()
+  await page.getByText('复习播客', { exact: true }).click()
+  const podcast = page.getByRole('region', { name: '复习播客' })
+  await expect(podcast.getByRole('checkbox', { name: '运动讲义 · 第 1 页' })).toBeChecked()
+  await podcast.getByLabel('引文 1').fill('位移随时间的变化率')
+  await page.getByText('复习播客', { exact: true }).click()
+  await page.getByText('复习播客', { exact: true }).click()
+  await expect(podcast.getByLabel('引文 1')).toHaveValue('位移随时间的变化率')
+  await openStudyTool(page, '生成闪卡')
   const deck = page.getByRole('region', { name: '记忆卡组' })
   await expect(deck).toContainText('填空')
+  await expect(deck.getByLabel('正面 1')).toHaveValue('运动讲义 · 第 1 页 · 核心定义是什么？')
+  await expect(button('导出 .apkg')).toBeInViewport({ ratio: 1 })
+  await expect(deck.getByText('定义：速度是位移随时间的变化率。', { exact: true }).last()).toBeHidden()
+  await deck.getByText(/查看原文出处/).first().click()
+  await expect(deck.getByRole('blockquote').first()).toHaveText('定义：速度是位移随时间的变化率。')
+  await expect(deck.getByRole('blockquote').first()).toBeVisible()
   await deck.getByLabel('正面 1').fill('速度是什么？')
   for (const format of ['tsv', 'apkg']) {
     const download = page.waitForEvent('download')
@@ -78,6 +308,23 @@ test('edited Q&A and cloze cards download as a real SQLite collection and TSV', 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
 })
 
+test('a failed export keeps card edits without displaying the save path', async ({ page }) => {
+  const button = await source(page)
+  await openStudyTool(page, '资料信息汇总')
+  await button('按大纲生成').click()
+  await expect(button('编辑大纲')).toBeVisible()
+  await openStudyTool(page, '生成闪卡')
+  const deck = page.getByRole('region', { name: '记忆卡组' })
+  await deck.getByLabel('正面 1').fill('保留此题')
+  await page.evaluate(() => {
+    URL.createObjectURL = () => { throw new Error('Unable to write file:///private/export.tsv') }
+  })
+  await button('导出 .tsv').click()
+  await expect(deck.getByRole('alert')).toContainText('导出失败')
+  await expect(deck).not.toContainText('file:///private')
+  await expect(deck.getByLabel('正面 1')).toHaveValue('保留此题')
+})
+
 test('user-confirmed question with uncertain answer creates one scoped mistake card', async ({ page }) => {
   const button = await source(page)
   await openPane(page, '学习主区')
@@ -89,17 +336,20 @@ test('user-confirmed question with uncertain answer creates one scoped mistake c
   await form.getByLabel('我已核对题目、答案和出处').check()
   await button('确认录入').click()
   await expect(form.getByLabel('题干')).toHaveValue('')
-  await openPane(page, '资料与目录')
-  await button('按需组卷').click()
+  await openStudyTool(page, '按需组卷')
   await button('生成测验').click()
   await expect(page.getByText('自行确认', {exact:true})).toBeVisible()
   await page.getByLabel('批量作答').fill('√?')
   await button('确认交卷').click()
   await expect(page.getByRole('region', { name: '交卷摘要' })).toBeVisible()
-  await openPane(page, '资料与目录')
-  await button('生成闪卡').click()
+  await openStudyTool(page, '生成闪卡')
   const deck = page.getByRole('region', {name:'记忆卡组'})
   await expect(deck.getByLabel('正面 1')).toHaveValue(/速度有方向吗/)
   await expect(deck).toContainText('运动讲义 · 第 1 页')
   await expect(deck).toContainText('速度是位移随时间的变化率')
+  await openPane(page, '解析与进度')
+  const answer = page.getByRole('navigation', { name: '补弱队列' }).getByRole('link').first()
+  await answer.click()
+  await expect(deck).toBeHidden()
+  await expect(page.getByRole('region', { name: /^第 1 题/ })).toBeFocused()
 })

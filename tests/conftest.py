@@ -9,7 +9,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.engine import make_url
 
-from verafolio.main import create_app
+from course import create_app
 from verafolio.sandbox import LocalDeterministicSandboxAdapter
 
 

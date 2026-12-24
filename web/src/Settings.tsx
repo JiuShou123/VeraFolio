@@ -1,13 +1,15 @@
 import { preferenceKey } from './persistence'
 import { DomainSettings } from './packs/DomainPack'
-import { ArrowLeft, Brain, Check, CircleUserRound, Info, KeyRound, Languages, ListChecks, Palette, RefreshCw, Search, SlidersHorizontal } from 'lucide-react'
+import { ArrowLeft, Brain, Check, CircleUserRound, Database, Info, KeyRound, ListChecks, Palette, RefreshCw, Search, SlidersHorizontal } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Workbench, Space } from './api'
-import { MemoryEditor } from './LearnerMemory'
-import { server } from './storage'
+import { ClearMemory, MemoryEditor } from './LearnerMemory'
+import { Remove } from './Materials'
+import { removeDrafts, server } from './storage'
 import { HubSync } from './HubSync'
 import { Connection } from './Connection'
+import { lessonText } from './lessonText'
 import { LanguageControls, useLanguage } from './language'
 import { MiddlewareSettings } from './Middleware'
 import './settings.css'
@@ -21,13 +23,14 @@ function Appearance() {
     setTheme(choice)
   }
   return <>
-    <p>{t('选择适合当前环境的阅读配色。更改立即生效，仅保存在此设备。', 'Choose a reading palette. Changes apply immediately on this device.')}</p>
-    <h2>{t('主题', 'Theme')}</h2>
-    <div className="om-themes">
+    <div className="om-themes" role="group" aria-label={t('主题', 'Theme')}>
       {[
         ['light', t('浅色', 'Light')],
         ['dark', t('深色', 'Dark')],
         ['system', t('跟随系统', 'System')],
+        ['cream', t('奶油', 'Cream')],
+        ['snow', t('雪白', 'Snow')],
+        ['glass', t('玻璃', 'Glass')],
       ].map(([choice, label]) => (
         <button key={choice} type="button" aria-pressed={theme === choice} onClick={() => choose(choice)}>
           <svg viewBox="0 0 240 144" className="om-thumbnail" aria-hidden>
@@ -35,6 +38,7 @@ function Appearance() {
               <g key={mode} className={mode} clipPath={index ? 'inset(0 0 0 50%)' : undefined}>
                 <rect width="240" height="144" fill="var(--paper)"/>
                 <rect width="64" height="144" fill="var(--panel)"/>
+                <rect x="74" y="16" width="152" height="114" rx="7" fill="var(--bg-surface)" stroke="var(--border)"/>
                 <rect x="7" y="40" width="50" height="16" rx="5" fill="var(--paper)"/>
                 <path d="M14 24h36 M14 71h32 M14 86h36 M14 101h27 M82 54h134 M82 68h112 M82 82h122"
                   fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" opacity=".4"/>
@@ -48,7 +52,7 @@ function Appearance() {
         </button>
       ))}
     </div>
-    <p>{t('选择「跟随系统」后，工作台会随设备在浅色和深色之间切换。', 'System switches between light and dark when your device does.')}</p>
+    <p>{t('外观仅保存在此设备。跟随系统会自动切换浅色和深色。', 'Saved on this device. System follows your device’s light or dark mode.')}</p>
   </>
 }
 
@@ -57,53 +61,67 @@ function Avatar({name}: {name: string}) {
   return initial ? <span className="om-initial" aria-hidden>{initial.toUpperCase()}</span> : <CircleUserRound aria-hidden/>
 }
 
-function Settings({space, catalog, close, name, setName}: {
-  space: Workbench; catalog: Space[]; close: () => void; name: string; setName: (name: string) => void
+type StudySettings = { space: Workbench; refreshHistory: () => Promise<void> }
+
+function Settings({study, catalog, close, name, setName, initial}: {
+  study?: StudySettings; catalog: Space[]; close: () => void; name: string; setName: (name: string) => void; initial: string
 }) {
-  const { t } = useLanguage()
+  const space = study?.space
+  const { t, ui } = useLanguage()
   const [goal, setGoal] = useState(() => localStorage.getItem(preferenceKey('goal')) ?? '')
   const groups = [
     {
       title: t('个人', 'Personal'),
       items: [
-        { id: 'general', terms: '显示名称 姓名 学习目标 name study goal avatar 头像',
-          label: t('通用', 'General'), icon: SlidersHorizontal, title: t('个人中心', 'Profile') },
-        { id: 'language', terms: '界面语言 模型输出语言 interface language model output language',
-          label: t('语言', 'Language'), icon: Languages, title: t('语言偏好', 'Language preferences') },
-        { id: 'appearance', terms: '主题 浅色 深色 跟随系统 theme light dark system',
+        { id: 'general', terms: '显示名称 姓名 学习目标 name study goal avatar 头像 界面语言 模型输出语言 interface language model output language',
+          label: t('通用', 'General'), icon: SlidersHorizontal, title: t('通用设置', 'General preferences') },
+        { id: 'appearance', terms: '主题 浅色 深色 跟随系统 奶油 雪白 玻璃 theme light dark system cream snow glass',
           label: t('外观', 'Appearance'), icon: Palette, title: t('外观', 'Appearance') },
       ],
     },
     {
       title: t('模型与服务', 'Models and services'),
       items: [
-        { id: 'models', terms: '服务地址 密钥 主模型 任务模型 嵌入模型 向量数据库 向量提供方 检索索引 provider URL API key main model task model embedding model search index vector database qdrant',
-          label: t('中间件', 'Middleware'), icon: KeyRound, title: t('模型与检索', 'Models and retrieval') },
-        { id: 'readiness', terms: '能力就绪矩阵 阅读与解析 AI 辅导 图像提取 沙箱核验 编译 readiness capability sandbox vision OCR docker',
+        { id: 'models', terms: '中间件 middleware 备用模型 重试 推理耗尽额度时 本机用量 backup model recovery reasoning device usage tokens 服务地址 API 密钥 主模型 任务模型 嵌入模型 向量数据库 向量提供方 检索索引 provider URL API key main model task model embedding model search index vector database qdrant',
+          label: t('模型与检索', 'Models and retrieval'), icon: KeyRound, title: t('模型设置', 'Model settings') },
+        { id: 'readiness', terms: '能力就绪矩阵 阅读与解析 AI 辅导 图像提取 沙箱核验 编译 复习播客 同步状态 readiness capability sandbox vision OCR docker podcast FFmpeg',
           label: t('就绪度', 'Readiness'), icon: ListChecks, title: t('服务状态', 'Service status') },
       ],
     },
     {
-      title: t('学习空间', 'Space'),
+      title: study ? t('空间与应用', 'Space and app') : t('应用', 'App'),
       items: [
-        { id: 'memory', terms: '学科包 简报 学习档案 domain pack learnerprofile.md skill.md',
+        { id: 'memory', terms: '学科包 督学简报 学习档案 记忆图谱 domain pack study briefs learner profile memory graph learnerprofile.md skill.md',
           label: t('记忆与技能', 'Memory and skills'), icon: Brain, title: t('学习记忆与技能', 'Learning memory and skills') },
-        { id: 'sync', terms: '导出 导入 服务器地址 同步中心地址 归档 备份 令牌 archive import export server url hub token webdav s3 fastapi',
+        { id: 'sync', terms: '导出所选空间 导入归档 离线归档 连接设置 服务器地址 同步中心地址 备份 访问令牌 同步令牌 存储地址 存储类型 用户名 应用密码 offline archive import archive export selected spaces connection settings server url sync hub url sync token access token webdav / s3 storage url username password fastapi',
           label: t('同步', 'Sync'), icon: RefreshCw, title: t('同步与连接', 'Sync and connections') },
+        { id: 'data', terms: '危险操作 清空学习记录 清除此空间记忆 清除全部记忆 删除当前空间 delete space clear history clear space memory clear all memory danger',
+          label: t('数据管理', 'Manage data'), icon: Database, title: t('数据管理', 'Data management') },
         { id: 'about', terms: 'VeraFolio 知隅',
           label: t('关于', 'About'), icon: Info, title: t('关于知隅', 'About VeraFolio') },
       ],
     },
   ]
-  const [current, setCurrent] = useState('general')
+  const [current, setCurrent] = useState(initial)
   const [search, setSearch] = useState('')
   const term = search.trim().toLowerCase()
   const results = groups.map(group => ({
     ...group,
     items: group.items.filter(item =>
+      (study || (item.id !== 'memory' && item.id !== 'data')) &&
       [item.label, item.title, item.terms].some(text => text.toLowerCase().includes(term))),
   })).filter(group => group.items.length)
   const heading = useRef<HTMLHeadingElement>(null)
+  const sync = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const container = sync.current!
+    function reveal(event: Event) {
+      const panel = event.target as HTMLDetailsElement
+      if (panel.open && !panel.querySelector(':focus:not(summary)')) panel.scrollIntoView({ block: 'start' })
+    }
+    container.addEventListener('toggle', reveal, true)
+    return () => container.removeEventListener('toggle', reveal, true)
+  }, [])
   const active = groups.flatMap(group => group.items).find(item => item.id === current)!
   function select(id: string) {
     flushSync(() => {
@@ -112,13 +130,17 @@ function Settings({space, catalog, close, name, setName}: {
     })
     const body = heading.current!.parentElement!
     body.scrollTop = 0
-    const match = term && Array.from(body.querySelectorAll('label')).find(label =>
-      label.getClientRects().length && label.innerText.toLowerCase().includes(term))
-    if (match && match.control) match.control.focus()
-    else heading.current!.focus({ preventScroll: true })
+    const match = term && Array.from(body.querySelectorAll<HTMLElement>('label, summary, button')).find(field =>
+      !field.closest('[hidden]') && field.textContent.toLowerCase().includes(term))
+    if (match) {
+      const section = match.closest('details')
+      if (section) section.open = true
+      const target = match instanceof HTMLLabelElement ? match.control : match
+      target?.focus()
+    } else heading.current!.focus({ preventScroll: true })
   }
 
-  return <section id="om-settings" data-page={current} aria-label={t('个人设置', 'Personal settings')}>
+  return <section id="om-settings" aria-label={t('个人设置', 'Personal settings')}>
     <nav aria-label={t('设置分类', 'Settings categories')} onKeyDown={event => {
       if (event.key === 'Escape' && search && !event.nativeEvent.isComposing) {
         event.preventDefault()
@@ -151,16 +173,9 @@ function Settings({space, catalog, close, name, setName}: {
     </nav>
     <div className="om-settings-body">
       <h1 tabIndex={-1} ref={heading}>{active.title}</h1>
-      {current === 'general' && <>
-        <p>{t('个人资料与语言偏好自动保存在此设备。', 'Your changes save automatically on this device.')}</p>
-        <div className="om-profile">
-          <Avatar name={name}/>
-          <div>
-            <strong>{name.trim() || t('学习者', 'Learner')}</strong>
-            <p>{goal.trim() || t('写下这周想完成的学习目标。', 'What would you like to study this week?')}</p>
-          </div>
-        </div>
-        <div className="om-preferences">
+      <div hidden={current !== 'general'}>
+        <h2>{t('个人资料', 'Profile')}</h2>
+        <div className="om-setting-rows">
           <label>{t('显示名称', 'Display name')}
             <input maxLength={48} value={name} onChange={event => {
               localStorage.setItem(preferenceKey('name'), event.target.value)
@@ -168,48 +183,60 @@ function Settings({space, catalog, close, name, setName}: {
             }}/>
           </label>
           <label>{t('学习目标', 'Study goal')}
-            <input maxLength={160} value={goal} onChange={event => {
+            <textarea rows={2} maxLength={160} value={goal} onChange={event => {
               localStorage.setItem(preferenceKey('goal'), event.target.value)
               setGoal(event.target.value)
             }}/>
           </label>
         </div>
-      </>}
-      <div hidden={current !== 'general' && current !== 'language'}>
-        {current === 'general' && <h2>{t('语言偏好', 'Language preferences')}</h2>}
-        <div className="om-preferences"><LanguageControls /></div>
+        <h2>{t('语言偏好', 'Language preferences')}</h2>
+        <div className="om-setting-rows"><LanguageControls /></div>
+        <p>{t('更改自动保存在此设备。', 'Changes save automatically on this device.')}</p>
       </div>
       {current === 'appearance' && <Appearance />}
       <div hidden={!['general', 'models', 'readiness'].includes(current)}>
-        <MiddlewareSettings space={space.id} modelsVisible={current === 'models'} />
+        <MiddlewareSettings space={space?.id} page={current} openReadiness={() => select('readiness')} />
       </div>
-      <div hidden={current !== 'sync'}>
+      <div ref={sync} className="om-sync" hidden={current !== 'sync'}>
         <HubSync catalog={catalog} />
-        <p>{t('切换服务器会打开独立的学习空间，本机资料保留在此设备。', 'Switching servers opens separate spaces. Local materials stay on this device.')}</p>
-        <Connection open />
+        <Connection open={!!server} sync />
       </div>
-      <div hidden={current !== 'memory'}>
-        <p>{space.subject} · {space.chapter}</p>
+      {space && <div hidden={current !== 'memory'}>
+        <p>{space.subject} · {lessonText(space.id, ui)(space.chapter)}</p>
         {!server && <MemoryEditor space={space} />}
         <DomainSettings space={space} />
-        <p>{t('本空间的掌握记录见掌握账本。', 'See the mastery ledger for learning evidence from this space.')}</p>
-      </div>
+      </div>}
+      {space && study && current === 'data' && <div className="om-manage-data">
+        <p>{space.subject} · {space.chapter}</p>
+        <h2>{t('危险操作', 'Danger zone')}</h2>
+        {!server && <ClearMemory key={space.id} space={space} />}
+        <Remove type="学习记录" name={space.subject + ' · ' + space.chapter}
+          path={'/' + space.id + '/history'} onRemoved={study.refreshHistory} />
+        <Remove type="空间" name={space.subject + ' · ' + space.chapter}
+          path={'/' + space.id} onRemoved={async () => {
+            try {
+              await removeDrafts(id => id === space.id)
+            } finally {
+              window.location.replace('/')
+            }
+          }} />
+      </div>}
       {current === 'about' && <figure className="om-about">
         <img src="/brand/color-full.svg" alt="VeraFolio · 知隅" width="334" height="77" />
         <img src="/brand/dark-full.svg" alt="VeraFolio · 知隅" width="334" height="77" />
-        <figcaption><span lang="zh-CN">举一隅而以三隅反</span> · <span lang="en">Evidence-grounded adaptive study workbench</span></figcaption>
+        <figcaption>{t('举一隅而以三隅反', 'Adaptive study with your own materials')}</figcaption>
       </figure>}
     </div>
   </section>
 }
 
-export function useSettings(space: Workbench, catalog:Space[]) {
+export function useSettings(catalog: Space[], study?: StudySettings) {
   const { t } = useLanguage()
   const [name, setName] = useState(() => localStorage.getItem(preferenceKey('name')) ?? '')
-  const [opener, setOpener] = useState<HTMLButtonElement>()
+  const [opener, setOpener] = useState<{ element: HTMLElement; page: string }>()
   function close() {
     flushSync(() => setOpener(undefined))
-    opener!.focus()
+    opener!.element.focus()
   }
   useEffect(() => {
     if (!opener) return
@@ -220,12 +247,15 @@ export function useSettings(space: Workbench, catalog:Space[]) {
     return () => window.removeEventListener('keydown', escape)
   }, [opener])
   const trigger = (
-    <button type="button" className="om-avatar" aria-label={t('设置', 'Settings')}
+    <button type="button" className="om-avatar" title={t('设置', 'Settings')} aria-label={t('设置', 'Settings')}
       aria-expanded={!!opener} aria-controls="om-settings"
-      onClick={event => opener ? close() : setOpener(event.currentTarget)}>
-      <Avatar name={name}/>
+      onClick={event => opener ? close() : setOpener({ element: event.currentTarget, page: 'general' })}>
+      <Avatar name={name}/>{t('设置', 'Settings')}
     </button>
   )
-  const drawer = opener && <Settings space={space} catalog={catalog} close={close} name={name} setName={setName} />
-  return { trigger, drawer }
+  const drawer = opener && <Settings initial={opener.page} study={study} catalog={catalog} close={close} name={name} setName={setName} />
+  function configure() {
+    setOpener({ element: document.activeElement as HTMLElement, page: 'models' })
+  }
+  return { trigger, drawer, configure }
 }

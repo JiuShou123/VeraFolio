@@ -1,130 +1,176 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/dark-full.png" />
-  <img src="docs/assets/brand/color-full.png" width="480" alt="VeraFolio · 知隅" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/dark-full.svg" />
+  <img src="docs/assets/brand/color-full.svg" width="440" alt="VeraFolio · 知隅" />
 </picture>
 
-<h1>VeraFolio · 知隅</h1>
+<h1>用自己的讲义出题，带着错题回到原文</h1>
 
-<p><strong>举一隅而以三隅反 · Evidence-grounded adaptive study workbench</strong></p>
-<p>导入自己的讲义，边读边批注。交卷后，从错题回到原文，再用新题检验理解。</p>
+<p>在 Windows、Android 和 Web 上读书、批注、做题、安排复习。独立模式把资料和进度保存在本机。</p>
 
-<p>
-  <a href="#quick-start">运行开发版</a> ·
-  <a href="#interface-preview">界面预览</a> ·
-  <a href="#client-downloads">客户端下载</a> ·
-  <a href="#bank">11408 题库</a> ·
-  <a href="#sync">备份与同步</a> ·
-  <a href="#english">English</a>
-</p>
-
+<p><strong><a href="https://github.com/Koala-No/VeraFolio/releases/download/v0.3.0/VeraFolio_0.3.0_x64-setup.exe">下载 Windows x64 安装版</a></strong> · <a href="#downloads">其他下载</a> · <a href="#web">运行 Web 版</a> · <a href="docs/migration.md">升级前备份</a></p>
 </div>
 
-| 版本 | 适合谁 | 入口 |
-|---|---|---|
-| **v0.2.0 开发版**（`main`，尚未发布） | 想离线学习，或体验下方截图中的新工作台 | [从源码启动 Web 版](#quick-start) · [自行构建 Windows 和 Android 客户端](#build) |
-| **v0.1.0 已发布** | 已有配套服务端，需要 Windows 或 Android 客户端 | [下载历史版本](#client-downloads) · [配套服务端说明](https://github.com/Koala-No/VeraFolio/blob/v0.1.0/README.md#快速开始) |
+<a href="docs/assets/v03/graded-1440.png"><img src="docs/assets/v03/graded-1440.png" alt="桌面逐题回顾，第 1 题答错可以回到原文并补弱，第 2 题答对但标了不确定" /></a>
+<p align="center"><sub>同一章的两道题，一道答错，一道答对却没把握。点「回到原文」核对出处。</sub></p>
 
-<a id="english"></a>
-**English quick start** · To study offline with your own notes, use the unreleased v0.2.0 workbench on `main`. Install Git, Node.js 24 and pnpm 12.15.0, then [run the commands below](#quick-start). Open the avatar menu and set **界面语言** to English. Try **Quiz now** in the sample chapter. The [v0.1.0 downloads](#client-downloads) require a backend and still display the previous app name.
+<p align="center"><a href="#lesson">跟做一章</a> · <a href="#materials">换成自己的教材</a> · <a href="#privacy">离线与外发</a> · <a href="#sync">换设备</a> · <a href="#bank">11408 题库</a> · <a href="#development">开发与部署</a></p>
 
-If upgrading, [keep the existing vault and Hub database](docs/migration.md). From the v0.2.0 standalone workbench, export a `.verafolio.zip` from **Sync** before switching devices. Both archive generations can be imported.
+<a id="downloads"></a>
+## 安装知隅 v0.3.0
 
-<a id="quick-start"></a>
-## 从源码启动独立工作台
+首次使用 Windows，选择安装版即可。已有学习记录请先按[升级指南](docs/migration.md)备份，保留原应用数据。
 
-准备 Git、Node.js 24 和 pnpm 12.15.0。首次下载源码和安装依赖需要联网，独立学习无需 Python、Docker 或模型密钥。
+| 平台 | 从 [v0.3.0 发布页](https://github.com/Koala-No/VeraFolio/releases/tag/v0.3.0)下载 |
+| --- | --- |
+| Windows x64 安装版，推荐 | [VeraFolio_0.3.0_x64-setup.exe](https://github.com/Koala-No/VeraFolio/releases/download/v0.3.0/VeraFolio_0.3.0_x64-setup.exe) |
+| Windows x64 MSI | [VeraFolio_0.3.0_x64_en-US.msi](https://github.com/Koala-No/VeraFolio/releases/download/v0.3.0/VeraFolio_0.3.0_x64_en-US.msi) |
+| Windows x64 免安装 | [verafolio.exe](https://github.com/Koala-No/VeraFolio/releases/download/v0.3.0/verafolio.exe) |
+| Android arm64-v8a 已签名安装包 | [VeraFolio_0.3.0_android-arm64.apk](https://github.com/Koala-No/VeraFolio/releases/download/v0.3.0/VeraFolio_0.3.0_android-arm64.apk) |
+| Web | [下载源码](https://github.com/Koala-No/VeraFolio/archive/refs/tags/v0.3.0.zip)，[从本地启动](#web) |
+
+**Windows 文件未签名。** 在下载目录打开 PowerShell，运行 `Get-FileHash .\VeraFolio_0.3.0_x64-setup.exe -Algorithm SHA256`。将结果与 [SHA256SUMS.txt](https://github.com/Koala-No/VeraFolio/releases/download/v0.3.0/SHA256SUMS.txt) 中同名文件的值逐位核对。校验其他安装包时请换成对应的文件名。
+
+<a id="lesson"></a>
+## 跟做一章 · 正方形的面积
+
+边长变成两倍，面积也会变成两倍吗？下面用两句话做一次小测。第一次打开知隅时没有预置课程。安装后可以离线跟做，无需模型、账号或自托管服务。
+
+### 1. 导入原文
+
+点「新建空间」，在「学科名称」填“数学”，在「当前章节」填“正方形的面积”，点「创建并进入」。从资料栏打开「导入资料」→「粘贴文字」，把「资料名称」填成“面积与边长”，将下面这段粘进「资料正文」。
+
+> 正方形的面积等于边长的平方。边长由 3 厘米变成 6 厘米，面积由 9 平方厘米变成 36 平方厘米。
+
+点「导入文字」，核对学习范围。在右栏展开「查看原文出处」，确认资料名称和数字。手机上用「资料」「学习」「解析」切换三栏，点顶部的「更多学习操作」可调整范围和学习模式。
+
+### 2. 把容易混淆的地方录成一道题
+
+回到「学习」，展开「从本页录入试题」。保留默认考点和「单选题」，题干填“正方形的边长变为原来的 2 倍，面积变为原来的几倍？”在「四个选项」里按顺序粘贴，每行一个。
+
+```text
+2 倍
+4 倍
+6 倍
+8 倍
+```
+
+面积从 9 变成 36，36 ÷ 9 = 4，所以「标准答案」选 B。勾选「我已核对题目、答案和出处」，点「确认录入」。
+
+### 3. 答两道题，把没把握的答案标出来
+
+选「直接测」。第 1 题问原文是否以题中引文结尾。回忆最后一句，相符选 `√`，不符选 `×`。第 2 题就是刚才的单选题。如果觉得选 B 却拿不准，选 B 后点「不确定」，答题卡会记成 `B?`。
+
+也可以在「批量作答」中用逗号分隔两题。图中输入 `√,B?`。按题号核对后再点「确认交卷」。
+
+[![桌面章节测验的两道题和批量答题卡，第 2 题标为 B?](docs/assets/v03/batch-1440.png)](docs/assets/v03/batch-1440.png)
+<p align="center"><sub>图中的「正方形的面积等于边长的平方」在开头。为演示补弱，这里故意选错。你的题干可能不同，请按实际引文判断。</sub></p>
+
+### 4. 找到错因，独立做一道新题
+
+图中这一轮的「交卷摘要」显示答对 1 题、答错 1 题。点「先回顾第 1 题」，在「逐题回顾」里点「回到原文」，对照句尾。第 2 题虽然选对了，仍显示「答对（不确定）」。录题时已知答案，这次作答不计为独立通过。
+
+点第 1 题下的「补弱」。这次问的是原文的**开头**。不看提示和答案，独立判断，再点「提交本题」。
+
+[![补弱后的新判断题已独立答对一次，页面提示还需另一道已核验的新题](docs/assets/v03/first-pass-1440.png)](docs/assets/v03/first-pass-1440.png)
+<p align="center"><sub>「新题独立通过 1 次」只记这次复测。还需独立答对另一道已核验的新题，重做原题不增加次数。</sub></p>
+
+### 5. 安排下一次复习
+
+点「返回逐题回顾」，在资料栏底部打开「学习工具」→「错题本与计划」。刚才答错的判断题会排在答题设备当地的次日零点。到期后点「开始复习」，也可以提前点「重做」。
+
+[![桌面错题本列出刚才答错的判断题及下一次复习时间](docs/assets/v03/book-1440.png)](docs/assets/v03/book-1440.png)
+<p align="center"><sub>新题复测已通过一次，原来的错题仍在复习计划里。</sub></p>
+
+即使重做答对，仍会安排复习。选「标为已攻克」可暂停复习，掌握状态保持不变。想把复习放进手机日历，选「日历」→「导出日历」。[查看复习间隔、看板和日历用法](docs/v0.3-study-guide.md#review)
+
+### 手机上只练刚录入的题
+
+完成第 2 步后，也可以从「资料」→「学习工具」→「按需组卷」开始。保留本章和考点，把「题数」设为 1，点「生成测验」。这次只做边长与面积的单选题。
+
+<p align="center">
+  <a href="docs/assets/v03/chosen-360.png"><img src="docs/assets/v03/chosen-360.png" width="42%" alt="手机作答页，选中 B 的 4 倍，并点亮不确定" /></a>
+  &nbsp;
+  <a href="docs/assets/v03/result-360.png"><img src="docs/assets/v03/result-360.png" width="42%" alt="手机交卷摘要，单选题答对，仍待独立验证" /></a>
+</p>
+<p align="center"><sub>左图选 B 并标记「不确定」。点「核对并交卷」再点「确认交卷」，右图显示这次作答结果。它不计为新题独立通过。</sub></p>
+
+<a id="materials"></a>
+## 换成自己的教材
+
+在「导入资料」点「选择文件」。支持 PDF、DOCX、PPTX、XLSX、Markdown、EPUB、XMind、MM、OPML、PNG、JPEG 和 WebP。先核对解析结果和章节，排除答案页，再录题。独立模式下，排除部分页面会隐藏相关试题，恢复原页后可再次查看已提交的作答。**Hub 会清除相关题目内容，已交卷的题目会显示「题源已删除」。**
+
+| 想做什么 | 从哪里开始 |
+| --- | --- |
+| 读一章长教材 | 用「搜索资料」查找原句，点「进入精读」。在标题旁调字号、行宽和纸张，放大 PDF 插图，用触控笔批注。 |
+| 看懂一道题 | 在「演算草稿纸」写下步骤，核对原图、表格和出处。带有[交互图示](docs/interactive-widgets.md)的讲义可以逐步操作，在「AI 解析与图解」还能查看代码执行轨迹。 |
+| 整理复习资料 | 从「学习工具」打开「资料信息汇总」或「生成闪卡」。问答卡和填空卡可编辑后导出为 Anki `.apkg` 或 TSV。未核验的题只供练习。 |
+| 回听一段课 | 导入音视频和字幕，点字幕跳到对应时刻，写时间笔记。把带出处的段落整理成双人复习播客脚本。 |
+
+[阅读、追问与笔记](docs/v0.3-study-guide.md#reading) · [视频、播客、公开资料与论文](docs/v0.3-study-guide.md#sources) · [命令行检索与诊断](docs/v0.3-study-guide.md#cli)
+
+<a id="privacy"></a>
+## 哪些内容会离开设备
+
+独立模式默认在本机保存和检索资料。**外部模型默认关闭。** 在资料栏底部点「设置」。进入「通用」可分别选择界面和模型输出语言，切换界面不会翻译资料、题目、讲义或已有回答。
+
+- **离线可用**　阅读、答题、批注、错题复习和看板都可在本机完成。扫描页可用本机中英文 OCR，核对文字与公式后点「保存补录」。选段「朗读」需要设备安装对应语言的本地语音。
+- **按需外发**　要向模型追问、识别图像或诊断草稿，先在「模型与检索」配置服务，再到「就绪度」检查。授权前核对接收方和内容。交卷前点「确认发送草稿」，本题就记为借助提示，不影响以往成绩。仅预览或取消不会标记。图像外发包含完整图片和元数据，外部嵌入服务会收到用于检索的内容。[备用模型、重试与用量](docs/v0.3-study-guide.md#models)
+- **其他联网操作**　外部播放器、公开资料更新和论文查询会联系相应站点。导出播客脚本可以在本机完成，下载 MP3 需要自托管服务、对应语言的本地语音合成引擎（TTS）和支持 MP3 编码的 FFmpeg。
+
+<a id="sync"></a>
+## 备份与换设备
+
+打开「设置」→「同步」。只转移部分空间时，用「离线归档」。**在线同步会双向合并全部空间的原文件、学习记录和删除操作。** 首次同步前，分别备份两端的资料。
+
+| 方式 | 操作 |
+| --- | --- |
+| 离线归档 | 勾选空间，点「导出所选空间」。在另一台设备点「导入归档」。如目标空间已存在，先核对再「确认合并」。`.verafolio.zip` 含原文件和学习历史，不含设置和密钥。**归档未加密**，解压后上限为 256 MB。 |
+| 坚果云 | 在「WebDAV / S3」点「坚果云」，地址固定为 `https://dav.jianguoyun.com/dav/VeraFolio`。填写坚果云账号和[应用密码](https://help.jianguoyun.com/?p=2064)，请勿填登录密码。点「检查读写并保存」，再点「立即同步」。另一台设备用同一账号重复操作。 |
+| 其他 WebDAV 或 S3 | 填写自己的 HTTPS 文件夹或存储桶地址和凭据。S3 需填写区域，R2 填 `auto`。Web 端需允许跨域请求。点「检查读写并保存」，再点「立即同步」。 |
+| FastAPI 同步中心 | 输入自己的同步中心地址和所需令牌，点「同步全部空间」。同页的「连接设置」用于切换到服务端空间，本机资料仍保留在设备上。 |
+
+在坚果云网页端打开「账户信息 → 安全选项 → 第三方应用管理」，为 VeraFolio 添加应用密码。Windows 和 Android 客户端直连坚果云。用 `pnpm --dir web dev` 启动的[本机网页](http://127.0.0.1:5173/)由 Vite 将请求通过 HTTPS 转发到上述专用目录。纯静态网页需要坚果云允许跨域请求（CORS），如检查失败请改用本机网页或客户端。
+
+如果坚果云单次列出目录达到 750 项，知隅会停止同步以免遗漏资料，请改用离线归档。
+
+WebDAV、S3 的历史记录和旧备份可能保留已删除的原文。参见[数据保留与旧版恢复](docs/migration.md)。
+
+<a id="bank"></a>
+## 专项练习与 11408 题库
+
+在「设置」→「记忆与技能」切换「学科包」。国考包提供行测限时训练和申论材料批注。11408 考研包可以读取本机单题 Markdown 题卡。
+
+1. 单独下载 [VeraFolio-11408-MD-v2.zip](https://github.com/Koala-No/VeraFolio/releases/download/bank-11408-v2.0/VeraFolio-11408-MD-v2.zip)，解压并保留目录结构。来源、许可与校验值见[题库发布页](https://github.com/Koala-No/VeraFolio/releases/tag/bank-11408-v2.0)。
+2. 在本地独立模式把「学科包」设为「11408 考研」。回到「先学后测」，选「专项练习」，展开「打开本机题库」。
+3. 点「Obsidian-v2 / DeepTutor-v2」。只选其中一种格式的**题库根目录**，确认其中包含 `_assets`。下次重选原目录可恢复已提交的作答和批注。请保留题卡父目录、文件名、科目、题干和材料。整卷不会自动拆题。
+
+**两种格式对应同一套 5,206 张题卡，全部未核验，不计入掌握记录。** 题库涵盖 408、数学一、英语一和政治。4,078 张附有全部或部分答案，2,297 张暂停使用，2,909 张仅供练习。应用不会自动下载题库。
+
+<a id="web"></a>
+## 从源码运行 Web 版
+
+准备 Node.js 24 和 [pnpm 12.15.0](web/package.json)。解压 [v0.3.0 源码](https://github.com/Koala-No/VeraFolio/archive/refs/tags/v0.3.0.zip) 后，在仓库根目录执行以下命令。首次安装需联网，依赖版本由 [web/pnpm-lock.yaml](web/pnpm-lock.yaml) 锁定。
 
 ```sh
-git clone https://github.com/Koala-No/VeraFolio.git
-cd VeraFolio
 pnpm --dir web install --frozen-lockfile
 pnpm --dir web dev
 ```
 
-打开 [本地工作台](http://127.0.0.1:5173/)。保留运行 Vite 的终端，断开外网后也能继续学习。下次在仓库根目录运行 `pnpm --dir web dev`，用同一浏览器和地址打开工作台。清除站点数据前请先[导出学习空间](#sync)。
+打开[本地工作台](http://127.0.0.1:5173/)，保持 Vite 运行。下次只需执行 `pnpm --dir web dev`，使用同一浏览器配置和地址。清除站点数据前请[导出学习空间](#sync)。
 
-<a id="key-capabilities"></a>
-### 试一次离线测验
-
-1. 打开内置的「栈与队列」示例，选择「直接测」。答题时工作台会暂时隐藏讲义和原文。
-2. 逐题点选，也可以在「批量作答」里输入 `A, B?, ?, 跳, D`。`B?` 表示选 B 但不确定，`?` 表示不会，`跳` 表示跳过。
-3. 选择「确认交卷」，从「交卷摘要」进入错题。点「补弱」回看原文、查看提示或做变式练习。掌握账本会区分借助提示完成和独立答对。
-
-换成自己的资料时，点「新建空间」，填写学科与章节，选择「创建并进入」。在「资料与目录」中粘贴文字或选择文件，核对学习范围，排除无需复习的页。支持 PDF、Word（DOCX）、PowerPoint（PPTX）、Excel（XLSX）、Markdown、EPUB、思维导图（XMind、MM、OPML）和图片（PNG、JPEG、WebP）。
-
-<a id="interface-preview"></a>
-## 工作台预览
-
-以下是 v0.2.0 开发版在 Chrome 中的实拍。桌面左栏选章节，中间阅读和手写批注，右栏对照原文或逐步演示队列变化。手机上通过「资料与目录」「学习主区」「证据与账本」切换。
-
-<table>
-  <thead>
-    <tr>
-      <th width="72%" align="center">桌面三栏（1440 × 900）</th>
-      <th width="28%" align="center">手机单栏（360 × 800）</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td align="center" valign="middle">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="docs/assets/desktop-workbench-dark.png" />
-          <img src="docs/assets/desktop-workbench.png" alt="桌面工作台的章节目录、栈与队列讲解和原文证据" />
-        </picture>
-      </td>
-      <td align="center" valign="middle">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="docs/assets/mobile-workbench-dark.png" />
-          <img src="docs/assets/mobile-workbench.png" alt="手机学习主区的手写工具、顺序对照表和翻页按钮" />
-        </picture>
-      </td>
-    </tr>
-  </tbody>
-</table>
-
-查看原图 · [浅色桌面](docs/assets/desktop-workbench.png) · [浅色手机](docs/assets/mobile-workbench.png) · [深色桌面](docs/assets/desktop-workbench-dark.png) · [深色手机](docs/assets/mobile-workbench-dark.png)
-
-点击右上角或资料栏底部的头像进入[个人中心](docs/assets/desktop-profile.png)，可分别设置界面语言和模型输出语言。在[外观](docs/assets/desktop-appearance.png)中选择浅色、深色或跟随系统。要查找某个选项，可直接搜索「嵌入模型」并按回车。
-
-<a id="client-downloads"></a>
-## 下载 v0.1.0 客户端
-
-**这些客户端需要连接配套的 FastAPI 与 PostgreSQL 服务端。** 附件已更名，程序内容未变，安装后仍显示旧名称。请在 [v0.1.0 发布页](https://github.com/Koala-No/VeraFolio/releases/tag/v0.1.0) 核对 SHA-256。
-
-| 平台 | 下载 |
-|---|---|
-| Windows x64 安装版（NSIS，未签名） | [VeraFolio_0.1.0_x64-setup.exe](https://github.com/Koala-No/VeraFolio/releases/download/v0.1.0/VeraFolio_0.1.0_x64-setup.exe) |
-| Windows x64 便携版 | [verafolio.exe](https://github.com/Koala-No/VeraFolio/releases/download/v0.1.0/verafolio.exe) |
-| Android arm64-v8a（已签名） | [VeraFolio_0.1.0_android-arm64.apk](https://github.com/Koala-No/VeraFolio/releases/download/v0.1.0/VeraFolio_0.1.0_android-arm64.apk) |
-
-<a id="bank"></a>
-## 可选题库 · 11408 考研
-
-下载 [VeraFolio-11408-MD-v2.zip](https://github.com/Koala-No/VeraFolio/releases/download/bank-11408-v2.0/VeraFolio-11408-MD-v2.zip)，可直接阅读 Markdown，或在 **v0.2.0 开发版**中练习。应用不会自动下载题库。来源、许可和校验值见[题库发布页](https://github.com/Koala-No/VeraFolio/releases/tag/bank-11408-v2.0)。
-
-1. 解压题库，保留 `_assets` 目录及原有文件结构。
-2. 在本地独立模式下打开「设置 → 记忆与技能」，将「学科包」设为「11408 考研」。
-3. 切换到「先学后测」，在「11408 考研」下展开「使用示例题 · 打开本机题库」，选择包含 `_assets` 的 Obsidian-v2 或 DeepTutor-v2 题库根目录。
-
-自备题库请参照[单题 Markdown 题卡示例](web/src/packs/11408/examples/q001.md)，一题一个文件。整卷 Markdown 不会自动拆题。要恢复已提交的练习与批注，请重新选择原题库，保留题卡的父目录、文件名、科目、题干和材料。
-
-题库共 5,206 张题卡，涵盖 408、数学一、英语一和政治。4,078 张附有全部或部分答案。题库中有 2,297 张暂停使用，其余 2,909 张仅供练习。全部题卡均按未核验处理，不计入掌握证据。
-
-<a id="sync"></a>
-## 备份与同步
-
-在 v0.2.0 独立模式下，点击头像进入「同步」。第一次同步前，建议先导出一份 `.verafolio.zip` 归档。旧版备份可直接导入，详见[升级与数据保留](docs/migration.md)。在线同步会合并全部空间的原文件、学习记录和删除操作。
-
-- 在「**离线归档**」中勾选空间，点「导出所选空间」，在另一台设备上选择「导入归档」。归档包含原文件和学习历史，不含设置与密钥。文件未加密，解压后上限为 256 MB。
-- 选择 **WebDAV 或 S3**，输入自己的 HTTPS 文件夹或存储桶地址和凭据。S3 还需填写区域，R2 填 `auto`。网页端需允许跨域请求。点「检查读写并保存」，再点「立即同步」。
-- 在 **FastAPI Sync Hub** 中填写同步中心地址和所需令牌，点「同步全部空间」。同页的「连接设置」会切换到服务端的独立空间，本机资料仍留在设备上。
-
-<a id="system-architecture"></a>
+<a id="development"></a>
 ## 开发与部署
 
-Web、Windows 和 Android 共用 React 19 与 Vite 前端。Windows 和 Android 由 Tauri v2 打包。独立模式使用本机 SQLite，自托管服务使用 PostgreSQL 17。以下说明适用于 `main`。
+Web、Windows 和 Android 共用 React 19 与 Vite 前端。Windows 和 Android 由 Tauri v2 打包。独立模式使用本机 SQLite，自托管服务使用 PostgreSQL 17。
+
+<details>
+<summary><strong>为新学科添加练习方式</strong></summary>
+
+参考[学科包目录](web/src/packs/)。在新目录的 `pack.json` 中声明课程、约定和练习视图，在技能子目录中编写 `SKILL.md`，并将子目录名列入 `skills`。重新构建前端后即可在「记忆与技能」选用。只需调整辅导方法时，在空间中点「添加 SKILL.md」即可。
+
+</details>
 
 <details>
 <summary><strong>运行可选的 FastAPI 服务端</strong></summary>
@@ -150,32 +196,28 @@ uv run --locked python -m verafolio
 <details>
 <summary><strong>模型、检索与代码验算</strong></summary>
 
-外部模型默认关闭。需要辅导时，先核对服务商和待发送的原文片段，再按空间授权。点头像进入「中间件」可选择本地词项向量或已探测的嵌入模型。更换模型、维度或数据库后，点「重建索引」。重建完成前仍可查看原文和使用旧索引。
+外部模型默认关闭。需要辅导时，先核对服务商和待发送的原文片段，再按空间授权。进入「设置」→「模型与检索」可选择本地词项向量或已探测的嵌入模型。更换模型、维度或数据库后，点「重建索引」。重建完成前仍可查看原文和使用旧索引。
 
 | 服务端选项 | 配置 |
 |---|---|
-| 本机演示 | `VERAFOLIO_FAKE_LLM` 设为 `1`，或设为 `fail_once` 验证断流恢复。接入真实模型前先移除此变量。 |
 | 兼容 OpenAI 的模型 | `VERAFOLIO_LLM_BASE_URL`、`VERAFOLIO_LLM_MODEL`、`VERAFOLIO_LLM_API_KEY` |
 | 嵌入模型 | `VERAFOLIO_EMBEDDING_BASE_URL`、`VERAFOLIO_EMBEDDING_MODEL`、`VERAFOLIO_EMBEDDING_API_KEY` |
 | Qdrant | `VERAFOLIO_QDRANT_BASE_URL` 和可选的 `VERAFOLIO_QDRANT_API_KEY`。保留旧端点访问权限直至旧索引清理完成。 |
 
-在「证据与图示」打开代码执行轨迹图。离线示例支持逐行 Python 赋值、整数数组和 `Node(值)`。服务端通过禁用网络的 Docker 沙箱运行 Python 或编译带 `main` 的 C/C++ 程序。原生程序从标准输入读取空格分隔的整数，建议每行只写一条语句，便于观察栈帧、数组和指针。
+在「AI 解析与图解」打开代码执行轨迹图。离线支持逐行 Python 赋值、整数数组和 `Node(值)`。服务端通过禁用网络的 Docker 沙箱运行 Python 或编译带 `main` 的 C/C++ 程序。原生程序从标准输入读取空格分隔的整数，建议每行只写一条语句，便于观察栈帧、数组和指针。
 
-在仓库根目录构建并测试沙箱。
+在仓库根目录构建沙箱。
 
 ```powershell
 docker build -t verafolio-verifier:2 verifier
-$env:VERAFOLIO_TEST_DOCKER = '1'
-uv run --locked pytest tests/test_sandbox.py tests/test_trace.py -q
 ```
 
 </details>
 
-<a id="build"></a>
 <details>
 <summary><strong>构建 Windows 与 Android 客户端</strong></summary>
 
-先按[独立工作台](#quick-start)的步骤安装前端依赖，再按 [Tauri 前置条件](https://v2.tauri.app/start/prerequisites/) 准备目标平台的工具链。
+先按[Web 版](#web)的步骤安装前端依赖，再按 [Tauri 前置条件](https://v2.tauri.app/start/prerequisites/) 准备目标平台的工具链。
 
 - Windows x64 需要 MSVC、Windows SDK、WebView2 和 Rust MSVC。构建后可在 `web/src-tauri/target/release/` 找到 `verafolio.exe`，在 `bundle/msi/` 和 `bundle/nsis/` 找到安装包。
 - Android arm64 需要 JDK、Android SDK Platform 36、Build-Tools 36.0.0、NDK 与目标架构 Rust 工具链。配置 `JAVA_HOME`、`ANDROID_HOME`、`NDK_HOME`。构建产物在 `web/src-tauri/gen/android/app/build/outputs/apk/` 下，未签名 APK 需[对齐和签名](https://developer.android.com/studio/publish/app-signing)后安装。
@@ -193,20 +235,33 @@ pnpm --dir web tauri android build --apk --target aarch64
 </details>
 
 <details>
-<summary><strong>运行隔离测试</strong></summary>
+<summary><strong>按变更运行隔离测试</strong></summary>
 
-安装前端依赖，准备 uv、Python 3.12、Docker 和 Chrome。测试脚本会构建验算镜像，创建临时 pgvector 数据库，分配随机端口并在退出时清理测试容器。
+独立端检查需要前端依赖和浏览器。后端与 Hub 隔离用例另需 uv、Python 3.12 和 Docker。
+
+默认复用已有结果。需要补查时，按改动选一个相关用例。只有明确要求时才运行完整套件。
 
 ```powershell
+# 后端选段续写与撤回授权
+uv run --locked --no-env-file scripts/check.py backend tests/test_runtime.py::test_selection_continues_only_with_its_own_live_approval
+
+# 使用本机 Chrome 运行浏览器用例
 $env:PLAYWRIGHT_CHANNEL = 'chrome'
-uv run --locked scripts/check.py all
+
+# Hub 桌面端就绪提示
+uv run --locked --no-env-file scripts/check.py web desktop settings.spec.ts -g "hub readiness"
+
+# 独立端图解被截断
+pnpm --dir web test:standalone standalone-insights --project=desktop -g "truncated diagram"
 ```
 
-将 `all` 改为 `backend`、`web` 或 `golden` 可单独运行对应套件。使用 Playwright 内置 Chromium 时，先运行 `pnpm --dir web exec playwright install chromium --only-shell` 并省略 `PLAYWRIGHT_CHANNEL`。
+使用 Playwright 内置 Chromium 时，先运行 `pnpm --dir web exec playwright install chromium --only-shell` 并省略 `PLAYWRIGHT_CHANNEL`。
 
 </details>
 
 ## 项目文档
+
+- [使用指南](docs/v0.3-study-guide.md) · [本版更新](docs/releases/v0.3.0.md) · [设计档案](Aesthetics/README.md) · [字体版权说明](web/public/fonts/NOTICE.txt) · [Noto 字体许可](web/public/fonts/OFL.txt)
 
 - [产品需求与验收基线](docs/product-requirements.md) · [领域术语](GLOSSARY.md) · [设计规范](DESIGN.md) · [工程约束](AGENTS.md)
 - [三端架构](docs/adr/0001-vite-spa-and-tauri-over-nextjs-ssr.md) · [混合检索](docs/adr/0002-postgres-hybrid-rag-over-llamaindex.md) · [掌握记录与验算](docs/adr/0003-event-replay-mastery-and-sandbox-verified-variants.md) · [向量与嵌入模型](docs/adr/0004-pluggable-vector-and-embedding-ports.md)

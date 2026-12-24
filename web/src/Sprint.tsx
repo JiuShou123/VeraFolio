@@ -1,11 +1,28 @@
-import { useLanguage } from './language'
+import { lessonText } from './lessonText'
+import { useLanguage, type Language } from './language'
 import { useMutation } from '@tanstack/react-query'
-import { Timer } from 'lucide-react'
+import { ChevronDown, ListChecks, Timer } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { request, type Action, type SprintOverlay, type SprintRequest, type Workbench } from './api'
 
+const reasons = new Map(Object.entries({
+  '手动指定': 'Selected', '重要': 'Important', '回看资料': 'Review materials',
+  '答错或不会，先核对关键一步': 'Check the step you missed or left unanswered',
+  '待独立验证，换一道新题': 'Try another question on your own',
+  '尚未验证': 'Unverified', '已独立通过一次': 'One independent pass',
+  '暂时掌握，巩固迁移': 'Try applying this in a new situation',
+  '暂停计分，需确认约定或异议': 'Scoring paused until the convention or dispute is resolved',
+  '本轮跳过': 'Skipped this round', '待补题': 'Needs questions',
+  '单卡暂缓': 'Deferred in single-card mode', '时间不足': 'Not enough time',
+}))
+
+export function sprintReason(reason: string, ui: Language) {
+  return ui === 'zh-CN' ? reason : reason.split(' · ').map(part => reasons.get(part) ?? part).join(' · ')
+}
+
 export function SprintClock({ space }: { space: Workbench }) {
-  const { t } = useLanguage()
+  const { t, ui } = useLanguage()
+  const lesson = lessonText(space.id, ui)
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const tick = window.setInterval(() => setNow(Date.now()), 1000)
@@ -29,7 +46,7 @@ export function SprintClock({ space }: { space: Workbench }) {
           {remaining.length > 1
             ? remaining
                 .slice(1)
-                .map((item) => item.topic)
+                .map((item) => lesson(item.topic))
                 .join(t('、', ', ')) + t(' 留到下次。', ' can wait until next time.')
             : t('未完成的练习可留到下次。', 'Resume unfinished practice next time.')}
         </p>
@@ -47,7 +64,8 @@ export function Sprint({
   study: (action: Action) => void
   pending: boolean
 }) {
-  const { t } = useLanguage()
+  const { t, ui } = useLanguage()
+  const lesson = lessonText(space.id, ui)
   const preview = useMutation({
     networkMode: 'always',
     mutationFn: (options: SprintRequest) =>
@@ -55,61 +73,64 @@ export function Sprint({
   })
   const plan = preview.data
   const excluded = Object.entries(space.coverage).flatMap(([name, chapters]) => {
-    if (!chapters.length) return [name]
+    if (!chapters.length) return [lesson(name)]
     const missing = chapters.filter((c) => !space.available_chapters?.includes(c))
-    return missing.length ? [name + ' · ' + missing.join(t('、', ', ')) + t('待补资料', ' · Needs materials')] : []
+    return missing.length ? [lesson(name) + ' · ' + missing.map(lesson).join(t('、', ', ')) + t('待补资料', ' · Needs materials')] : []
   })
   return (
     <section className="sprint">
       <div className="sprint-actions">
-        <button disabled={pending || preview.isPending} onClick={() => preview.mutate({ minutes: 10 })}>
+        <button aria-pressed={plan?.minutes === 10} disabled={pending || preview.isPending} onClick={() => preview.mutate({ minutes: 10 })}>
           <Timer aria-hidden />
           {t('还剩 10 分钟', '10 minutes left')}
         </button>
         <button
+          aria-pressed={!!plan?.brief}
           disabled={pending || preview.isPending}
           onClick={() => preview.mutate({ minutes: null, brief: true })}
         >
-          {t('只看关键步骤', 'Key steps only')}
+          <ListChecks aria-hidden /> {t('只看关键步骤', 'Key steps only')}
         </button>
       </div>
-      {preview.error && <p role="alert">{preview.error.message}</p>}
+      {preview.error && <p role="alert">{t('无法预览冲刺计划，请重试。', 'Couldn’t preview the sprint. Try again.')}</p>}
       {plan && (
         <section className="sprint-plan" aria-label={t('冲刺预览', 'Sprint preview')}>
           {!plan.covered.length ? (
             <>
-              <strong>{t('只回看一条要点 · 未复测', 'One key point · No retest')}</strong>
+              <h2>{t('只回看一条要点 · 未复测', 'One key point · No retest')}</h2>
               <p>
-                {space.cards[space.position]?.body ??
+                {space.cards[space.position] ? lesson(space.cards[space.position].body) :
                   t('先回想「', 'Recall the steps for “') +
-                    (plan.deferred[0]?.topic ?? space.chapter) +
+                    lesson(plan.deferred[0]?.topic ?? space.chapter) +
                     t('」的解题步骤，待时间充足再独立复测。', '”. Retest independently when you have time.')}
               </p>
             </>
           ) : (
-            <strong>
-              {plan.brief ? t('只练一张卡', 'One card') : t('预计覆盖', 'Planned coverage')} · {space.subject}
-            </strong>
+            <header>
+              <h2>{plan.brief ? t('只练一张卡', 'One card') : t('预计覆盖', 'Planned coverage')} · {space.subject}</h2>
+              {plan.review_minutes > 0 && <span>{t(`留 ${plan.review_minutes} 分钟复盘`, `Save ${plan.review_minutes} min for review`)}</span>}
+            </header>
           )}
           {!plan.brief && !plan.minutes && <p>{t('只按优先级排序，不预估每天用时。', 'Sorted by priority without daily time estimates.')}</p>}
           {plan.covered.map(({ topic, minutes, reason }) => (
-            <div key={topic}>
+            <div className="sprint-topic" key={topic}>
               <strong>
-                {topic} · {minutes} {t('分钟', 'min')}
+                {lesson(topic)} · {minutes} {t('分钟', 'min')}
               </strong>
-              <p>{reason}</p>
+              <p>{sprintReason(reason, ui)}</p>
             </div>
           ))}
-          {plan.review_minutes > 0 && <strong>{t(`留 ${plan.review_minutes} 分钟复盘`, `Save ${plan.review_minutes} min for review`)}</strong>}
-          <strong>{t('本轮未覆盖', 'Outside this round')}</strong>
-          {plan.deferred.map(({ topic, reason }) => (
-            <p key={topic}>
-              {topic} · {reason}
-            </p>
-          ))}
-          <p>{excluded.join(t('、', ', '))}</p>
+          {(plan.deferred.length > 0 || excluded.length > 0) && (
+            <details>
+              <summary>{t('本轮未覆盖', 'Outside this round')} <ChevronDown aria-hidden /></summary>
+              {plan.deferred.map(({ topic, reason }) => (
+                <p key={topic}>{lesson(topic)} · {sprintReason(reason, ui)}</p>
+              ))}
+              {excluded.length > 0 && <p>{excluded.join(t('、', ', '))}</p>}
+            </details>
+          )}
           <details>
-            <summary>{t('调整顺序和用时', 'Adjust order and time')}</summary>
+            <summary>{t('调整顺序和用时', 'Adjust order and time')} <ChevronDown aria-hidden /></summary>
             <form
               onSubmit={(e) => {
                 e.preventDefault()
@@ -151,7 +172,7 @@ export function Sprint({
                 <select name="focus" defaultValue={preview.variables?.focus}>
                   <option value="">{t('按掌握状态', 'By mastery')}</option>
                   {[...plan.covered, ...plan.deferred].map(({ topic }) => (
-                    <option key={topic}>{topic}</option>
+                    <option key={topic} value={topic}>{lesson(topic)}</option>
                   ))}
                 </select>
               </label>
@@ -165,7 +186,7 @@ export function Sprint({
                       value={topic}
                       defaultChecked={preview.variables?.important?.includes(topic)}
                     />
-                    {topic}
+                    {lesson(topic)}
                   </label>
                   <input
                     type="number"
@@ -174,24 +195,26 @@ export function Sprint({
                     min={1}
                     max={1440}
                     defaultValue={minutes}
-                    aria-label={topic + t('用时', ' · Minutes')}
+                    aria-label={lesson(topic) + t('用时', ' · Minutes')}
                   />
                 </div>
               ))}
               <button>{t('更新预览', 'Update preview')}</button>
             </form>
           </details>
-          <p>{t('原范围和未交卷草稿都会保留。', 'Your scope and unfinished draft will stay intact.')}</p>
-          <button
-            className="primary"
-            disabled={pending || !plan.covered.length}
-            onClick={() => study({ start_sprint: preview.variables!, confirmed_plan: plan })}
-          >
-            {t('开始冲刺', 'Start sprint')}
-          </button>
-          <button disabled={pending} onClick={() => preview.reset()}>
-            {t('取消预览', 'Cancel preview')}
-          </button>
+          <footer>
+            <p>{t('原范围和未交卷草稿都会保留。', 'Your scope and unfinished draft will stay intact.')}</p>
+            <button disabled={pending} onClick={() => preview.reset()}>
+              {t('取消预览', 'Cancel preview')}
+            </button>
+            <button
+              className="primary"
+              disabled={pending || !plan.covered.length}
+              onClick={() => study({ start_sprint: preview.variables!, confirmed_plan: plan })}
+            >
+              {t('开始冲刺', 'Start sprint')}
+            </button>
+          </footer>
         </section>
       )}
     </section>

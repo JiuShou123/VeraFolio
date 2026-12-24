@@ -1,3 +1,4 @@
+import base64
 import json
 from uuid import uuid4
 
@@ -6,8 +7,8 @@ import pytest
 from conftest import events, workbench_client
 from httpx import ASGITransport, AsyncClient, MockTransport, Response
 
-from verafolio.main import create_app
-from verafolio.tutor import DeterministicFakeLLM
+from course import create_app
+from fake_llm import DeterministicFakeLLM
 from verafolio.vault import OpenAICompatibleEmbedder
 from scripts.ingestion_fixtures import generate
 
@@ -20,6 +21,36 @@ async def client(database_url):
         AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http,
     ):
         yield http
+
+
+async def test_excluded_headings_leave_reading_quiz_and_research_until_restored(database_url):
+    def offline(request):
+        pytest.fail("An excluded topic cannot reach the external provider")
+
+    async with workbench_client(database_url, public_transport=MockTransport(offline)) as client:
+        state = await client.post("/api/spaces", json={"subject": "Ocean", "chapter": "Waves"})
+        root = "/api/spaces/" + state.json()["id"]
+        response = await client.post(root + "/documents", json={
+            "name": "Ocean.md",
+            "text": "# Waves\nSurface currents\n\n## Hidden lagoon\nPrivate page.\n\n## Surface currents\nAnother paragraph.",
+        })
+        doc = response.json()
+        assert doc["page_count"] == 3
+        assert doc["topics"] == ["Surface currents", "Hidden lagoon"]
+        path = root + "/documents/" + doc["id"]
+        search = {"topic": "Hidden lagoon", "query": "ocean currents"}
+        preview = (await client.post(root + "/frontier", json=search)).json()["preview"]
+        assert (await client.patch(path, json={"excluded_pages": [2, 3]})).status_code == 204
+        state = (await client.get(root)).json()
+        assert state["cards"][0]["topics"] == ["Surface currents"]
+        assert state["quiz_topics"] == {"Waves": ["Surface currents"]}
+        assert (await client.get(root + "/frontier")).json() == [{"topic": "Surface currents", "reason": "unverified"}]
+        assert (await client.post(root + "/frontier", json=dict(search, consent=preview))).status_code == 409
+        await client.patch(path, json={"excluded_pages": []})
+        assert (await client.get(root)).json()["quiz_topics"]["Waves"] == doc["topics"]
+        custom = {"chapter": "Waves", "excluded_pages": [2], "topics": ["Teacher notes"]}
+        assert (await client.patch(path, json=custom)).status_code == 204
+        assert (await client.get(root)).json()["quiz_topics"]["Waves"] == ["Teacher notes"]
 
 
 async def test_t01_follow_up_never_cites_an_excluded_page_and_keeps_the_reading_spot(client):
@@ -358,3 +389,20 @@ async def test_material_reading_topic_keeps_its_slide_number_when_a_prior_slide_
     (card,) = (await client.get(url)).json()["cards"]
     assert card["topic"].endswith("Slide 2")
     assert card["citation"]["label"] == "Slide 2" and card["citation"]["figure_hashes"] == []
+
+async def test_pdf_crop_is_clipped_to_the_illustration_and_revoked_with_the_page(client, tmp_path):
+    generate(tmp_path)
+    sample = (await client.get("/api/spaces")).json()[0]["id"]
+    url = f"/api/spaces/{sample}/documents"
+    files = {"file": ("lesson.pdf", (tmp_path / "lesson.pdf").read_bytes())}
+    _, doc = events(await client.post(url + "/stream", files=files))[-1]
+    path = f"{url}/{doc['id']}"
+    crop = f"{path}/pages/1/crop/{doc['figure_hashes'][0][0]}"
+    data = (await client.get(crop)).json()
+    assert data["box"] == pytest.approx([40 / 595, 60 / 842, 168 / 595, 140 / 842])
+    png = base64.b64decode(data["src"].split(",")[1])
+    width = int.from_bytes(png[16:20])
+    height = int.from_bytes(png[20:24])
+    assert width >= 512 and width / height == pytest.approx(1.6, abs=0.01)
+    await client.patch(path, json={"excluded_pages": [1]})
+    assert (await client.get(crop)).status_code == 404

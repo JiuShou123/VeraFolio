@@ -1,4 +1,5 @@
 import { preferenceKey } from './persistence'
+import { Server } from 'lucide-react'
 import { useState } from 'react'
 import { serverURL } from './Connection'
 import { useLanguage } from './language'
@@ -41,33 +42,37 @@ export function HubSync({catalog}: {catalog:Space[]}) {
   }
   const last = localStorage.getItem(hubKey + ':last')
   const result = last && JSON.parse(last)
-  return <div className="om-connection">
-    <form autoComplete="off" onSubmit={event => {event.preventDefault(); void sync()}}>
-      <fieldset disabled={pending}>
-        <legend>FastAPI Sync Hub</legend>
-        <label>{t('同步中心地址','Sync hub URL')}
-          <input required inputMode="url" placeholder="https://hub.example.org" value={address}
-            onChange={e => {setAddress(e.target.value);setTrusted(false);setToken('');setError('')}} />
-        </label>
-        <label>{t('同步令牌（可选，仅本次使用）','Sync token (optional, used once)')}
-          <input type="password" value={token} onChange={e => setToken(e.target.value)} />
-        </label>
-        <p>{t('只连接自己的同步中心。双向合并全部空间的原文件、学习记录和删除操作，保留本机设置。',
-          'Use your own hub. Sync original files, study records and deletions across all spaces. Settings stay local.')}</p>
-        {plaintext && <label className="om-connection-trust">
-          <input type="checkbox" checked={trusted} onChange={e => setTrusted(e.target.checked)} />
-          {t('我同意用 HTTP 明文发送资料和令牌至 ','I agree to send materials and the token over unencrypted HTTP to ')}{url.host}
-        </label>}
-        {error && <p role="alert">{error}</p>}
-        {result && address === localStorage.getItem(hubKey) && <p role="status">
-          {t('上次同步上传 ','Last sync sent ')}{result.sent}{t(' 条，接收 ', ' changes and received ')}{result.received}{t(' 条。','.')}
-        </p>}
-        <button className="primary" disabled={plaintext && !trusted}>
-          {pending ? t('同步中…','Syncing…') : t('同步全部空间','Sync all spaces')}
-        </button>
-      </fieldset>
-    </form>
+  return <>
+    <details name="settings-sync" className="om-connection">
+      <summary><Server aria-hidden/>{t('同步中心', 'Sync hub')}</summary>
+      <form autoComplete="off" onSubmit={event => {event.preventDefault(); void sync()}}>
+        <fieldset disabled={pending}>
+          <div className="om-preferences">
+            <label>{t('同步中心地址','Sync hub URL')}
+              <input required inputMode="url" value={address}
+                onChange={e => {setAddress(e.target.value);setTrusted(false);setToken('');setError('')}} />
+            </label>
+            <label>{t('同步令牌（可选，仅本次使用）','Sync token (optional, used once)')}
+              <input type="password" autoComplete="new-password" value={token} onChange={e => setToken(e.target.value)} />
+            </label>
+          </div>
+          <p>{t('只连接自己的 FastAPI 同步中心。双向合并全部空间的原文件、学习记录和删除操作，保留本机设置。',
+            'Use your own FastAPI hub. Sync original files, study records and deletions across all spaces. Settings stay local.')}</p>
+          {plaintext && <label className="om-connection-trust">
+            <input type="checkbox" checked={trusted} onChange={e => setTrusted(e.target.checked)} />
+            {t('我同意用 HTTP 明文发送资料和令牌至 ','I agree to send materials and the token over unencrypted HTTP to ')}{url.host}
+          </label>}
+          {error && <p role="alert">{error}</p>}
+          {result && address === localStorage.getItem(hubKey) && <p role="status">
+            {t('上次同步上传 ','Last sync sent ')}{result.sent}{t(' 条，接收 ', ' changes and received ')}{result.received}{t(' 条。','.')}
+          </p>}
+          <button className="om-settings-submit" disabled={plaintext && !trusted}>
+            {pending ? t('同步中…','Syncing…') : t('同步全部空间','Sync all spaces')}
+          </button>
+        </fieldset>
+      </form>
+    </details>
     <StorageSettings />
     <ArchiveSettings catalog={catalog} />
-  </div>
+  </>
 }

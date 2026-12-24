@@ -5,8 +5,8 @@ import pytest
 from conftest import events, workbench_client
 from httpx import ASGITransport, AsyncClient
 
-from verafolio.curated import QUESTIONS, VARIANTS
-from verafolio.main import create_app
+from course import QUESTIONS, VARIANTS
+from course import create_app
 from verafolio.sandbox import LocalDeterministicSandboxAdapter
 
 
@@ -1780,6 +1780,20 @@ async def test_sprint_on_same_topic_cannot_edit_a_pending_card_or_remove_its_hin
     assert done["practice"]["attempt"]["hints_used"] == 1
     fresh = (await client.patch(url, json=start)).json()["practice"]
     assert fresh["id"] not in (card["id"], overlay["id"])
+
+
+async def test_markdown_reading_keeps_the_full_unit_and_short_citation(client):
+    space = (await client.post("/api/spaces", json={"subject": "地理", "chapter": "潮汐"})).json()
+    url = "/api/spaces/" + space["id"]
+    source = "# 潮汐\n\n## 月球\n\n" + "潮位记录。" * 95 + "\n```py\nx = 0\n```"
+    doc = (await client.post(
+        url + "/documents", json={"name": "Ocean.MD", "text": source}
+    )).json()
+    assert (doc["chapter"], doc["topics"]) == ("潮汐", ["月球"])
+    (card,) = (await client.get(url)).json()["cards"]
+    assert card["body"] == card["citation"]["page_text"] == source
+    assert card["citation"]["passage"] == source[:400]
+    assert not card["formula"]
 
 
 async def test_same_named_sources_keep_both_pages_in_preview_sprint_and_after_exclusions(client):

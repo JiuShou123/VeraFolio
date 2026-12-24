@@ -1,3 +1,4 @@
+import { Cable } from 'lucide-react'
 import { useLanguage } from './language'
 import { useState } from 'react'
 import { AccessDenied, checkServer } from './api'
@@ -7,12 +8,13 @@ export function serverURL(address: string) {
   if (!/^https?:\/\/[^/?#@\\\s]+\/?$/i.test(address)) return null
   try {
     return new URL(address)
-  } catch {
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error
     return null
   }
 }
 
-export function Connection({ open = false, onReady }: { open?: boolean; onReady?: () => void }) {
+export function Connection({ open = false, onReady, sync }: { open?: boolean; onReady?: () => void; sync?: boolean }) {
   const { t } = useLanguage()
   const [address, setAddress] = useState(server)
   const [token, setToken] = useState(tokenForServer)
@@ -38,7 +40,9 @@ export function Connection({ open = false, onReady }: { open?: boolean; onReady?
     try {
       await checkServer(url.origin, token.trim())
     } catch (reason) {
-      setError(reason instanceof AccessDenied ? reason.message : t('连接失败，请检查服务器地址和网络。', 'Connection failed. Check the server address and network.'))
+      setError(reason instanceof AccessDenied
+        ? t(reason.message, 'Invalid access token. Check VERAFOLIO_ACCESS_TOKEN.')
+        : t('连接失败，请检查服务器地址和网络。', 'Connection failed. Check the server address and network.'))
       setPending(false)
       return
     }
@@ -55,8 +59,9 @@ export function Connection({ open = false, onReady }: { open?: boolean; onReady?
     return <p>{t('本机连接设置不可用，刷新后可选择临时连接。', 'Connection settings unavailable. Refresh to connect temporarily.')}</p>
 
   return (
-    <details className="om-connection" open={open}>
-      <summary>{t('连接设置', 'Connection settings')}</summary>
+    <details className="om-connection" name={sync ? 'settings-sync' : undefined} open={open}>
+      <summary><Cable aria-hidden/>{t('连接设置', 'Connection settings')}</summary>
+      {sync && <p>{t('切换服务器会打开独立的学习空间，本机资料保留在此设备。', 'Switching servers opens separate spaces. Local materials stay on this device.')}</p>}
       {server && !storageUnavailable && (
         <button type="button" disabled={pending} onClick={() => saveConnection('', '').catch(() =>
           setError(t('切换失败，请检查本机存储。', 'Unable to switch. Check local storage.')))}>{t('返回本地独立模式', 'Return to standalone mode')}</button>
@@ -69,23 +74,25 @@ export function Connection({ open = false, onReady }: { open?: boolean; onReady?
         }}
       >
         <fieldset disabled={pending}>
-          <label>
-            {t('服务器地址（Server URL）', 'Server URL')}
-            <input
-              required
-              inputMode="url"
-              placeholder="http://127.0.0.1:8000"
-              value={address}
-              onChange={(event) => changeAddress(event.target.value)}
-            />
-          </label>
+          <div className="om-preferences">
+            <label>
+              {t('服务器地址', 'Server URL')}
+              <input
+                required
+                inputMode="url"
+                value={address}
+                onChange={(event) => changeAddress(event.target.value)}
+              />
+            </label>
+            <label>
+              {t('访问令牌（可选）', 'Access token (optional)')}
+              <small>VERAFOLIO_ACCESS_TOKEN</small>
+              <input type="password" autoComplete="new-password" value={token} onChange={(event) => setToken(event.target.value)} />
+            </label>
+          </div>
           {webOrigin && address !== webOrigin && (
             <button type="button" onClick={() => changeAddress(webOrigin)}>{t('使用本站地址', 'Use this site')}</button>
           )}
-          <label>
-            {t('访问令牌（VERAFOLIO_ACCESS_TOKEN，可选）', 'Access token (optional)')}
-            <input type="password" value={token} onChange={(event) => setToken(event.target.value)} />
-          </label>
           <p>
             {storageUnavailable
               ? t('只可临时连接可信服务器。刷新后需重新检查连接。', 'Only connect to trusted servers. Check the connection again after refreshing.')
@@ -98,7 +105,7 @@ export function Connection({ open = false, onReady }: { open?: boolean; onReady?
             </label>
           )}
           {error && <p role="alert">{error}</p>}
-          <button className="primary" disabled={!!plaintext && !trusted}>
+          <button className="om-settings-submit" disabled={!!plaintext && !trusted}>
             {pending ? t('正在检查连接…', 'Checking connection…') : t('检查并连接', 'Check and connect')}
           </button>
         </fieldset>

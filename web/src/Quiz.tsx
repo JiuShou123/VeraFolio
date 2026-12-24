@@ -1,10 +1,12 @@
+import { lessonText, practiceExplanation } from './lessonText'
 import { Scratchpad } from './Ink'
 import { useLanguage, type Translate } from './language'
 import { useMutation, useQueryClient, type UseMutateFunction } from '@tanstack/react-query'
-import { List } from 'lucide-react'
+import { ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, CircleHelp, ListChecks, MessageSquarePlus, Undo2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  AccessDenied,
   choiceKeys,
   request,
   type Action,
@@ -22,7 +24,7 @@ function preview(t: Translate, question: Question, raw = '') {
   const answer = parseAnswer(raw, choiceKeys(question.options))
   if (!answer) return { invalid: true, label: t('无效', 'Invalid') }
   const { choice, confidence } = answer
-  if (!choice) return { confidence, label: confidence === 'unknown' ? t('不会', 'Unsure how') : confidence === 'self_skipped' ? t('跳过', 'Skipped') : t('未答', 'Unanswered') }
+  if (!choice) return { confidence, label: confidence === 'unknown' ? t('不会', 'I don’t know') : confidence === 'self_skipped' ? t('跳过', 'Skipped') : t('未答', 'Unanswered') }
   const uncertain = confidence === 'uncertain'
   return { choice, uncertain, label: uncertain ? choice + t(' 不确定', ' (unsure)') : choice }
 }
@@ -33,8 +35,37 @@ type QuizProps = {
   study: UseMutateFunction<Workbench, Error, Action>
 }
 
-function QuizHelp({ space, pending, study, id }: QuizProps & { id: string }) {
-  const { t } = useLanguage()
+export function QuestionChoices({ question, lesson, selected, pick }: {
+  question: Question
+  lesson: (text: string) => string
+  selected?: string
+  pick: (key: string) => void
+}) {
+  const keys = choiceKeys(question.options)
+  return question.options.map((option, i) => {
+    const key = keys[i]
+    const text = key === option ? '' : lesson(option)
+    return (
+      <label className="question-choice" key={key}>
+        <input
+          type="radio"
+          name={question.id}
+          value={key}
+          aria-label={text ? key + ' · ' + text : key}
+          checked={selected === key}
+          onChange={() => pick(key)}
+        />
+        <span className="choice-key">{key}{text && '.'}</span>
+        <span>{text}</span>
+        {selected === key && <Check aria-hidden />}
+      </label>
+    )
+  })
+}
+
+function QuizHelp({ space, pending, study, question }: QuizProps & { question: Question }) {
+  const { t, ui } = useLanguage()
+  const { id } = question
   const [open, setOpen] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -43,22 +74,29 @@ function QuizHelp({ space, pending, study, id }: QuizProps & { id: string }) {
   const aid = space.assistance?.[id]
   const item = { batch_token: space.draft!.batch_token, question_id: id }
   return (
-    <div className="mt-1">
+    <div className="quiz-help">
       {space.doubts?.[id]?.map((note) => (
         <p key={note} className="whitespace-pre-wrap">
           {t('已记录 ·', 'Saved ·')} {note}
         </p>
       ))}
-      <div className="flex flex-wrap gap-2">
+      <div className="question-tools">
+        <Scratchpad question={question} aid={aid || question.hints_used ? undefined : {
+          pending,
+          confirm: send => study({ ...item, confirm_aid: true, scratchpad: true }, { onSuccess: send }),
+        }} />
         <button ref={trigger} aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? t('收起疑问', 'Close note') : t('标记疑问', 'Note a question')}
+          <MessageSquarePlus aria-hidden />
+          {open ? t('收起疑问', 'Close note') : t('标记疑问', 'Add note')}
         </button>
         {!aid && (
           <button ref={help} aria-expanded={confirm} onClick={() => setConfirm(!confirm)}>
+            <CircleHelp aria-hidden />
             {t('请求解答', 'Show solution')}
           </button>
         )}
       </div>
+      {!!question.hints_used && !aid && <p role="status">{t('本题已转为辅助练习', 'This question now counts as assisted practice.')}</p>}
       {open && (
         <form
           className="detail"
@@ -100,13 +138,16 @@ function QuizHelp({ space, pending, study, id }: QuizProps & { id: string }) {
         >
           {aid ? (
             <>
-              <strong>{t('已转为辅助练习 · 本题不计入掌握证据', 'Assisted practice · Excluded from mastery evidence')}</strong>
+              <strong>{t('已转为辅助练习 · 本题不计入掌握记录', 'Assisted practice · Excluded from mastery')}</strong>
               <p>{t('标准答案', 'Answer key')} {aid.answer}</p>
-              <WidgetText text={aid.explanation} space={space} />
+              <WidgetText
+                text={practiceExplanation(space.id, ui, question, aid.explanation)}
+                space={space}
+              />
             </>
           ) : (
             <>
-              <p>{t('确认后将显示答案与解法，操作不可撤销。本题不计入掌握证据，其他题仍可独立作答。', 'Revealing the answer and solution cannot be undone. This question will no longer count toward mastery. You can still solve the others independently.')}</p>
+              <p>{t('确认后将显示答案与解法，操作不可撤销。本题不计入掌握记录，其他题仍可独立作答。', 'Revealing the answer and solution cannot be undone. This question will no longer count toward mastery. You can still solve the others independently.')}</p>
               <div className="flex flex-wrap gap-x-2">
                 <button
                   autoFocus
@@ -136,6 +177,8 @@ function QuizHelp({ space, pending, study, id }: QuizProps & { id: string }) {
   )
 }
 
+type LocalSave = { draft: DraftSubmission; unsaved?: DraftSubmission }
+
 export function Quiz({
   space,
   pending,
@@ -148,13 +191,15 @@ export function Quiz({
   progressHost?: HTMLElement | null
   onSubmitted?: () => void
 }) {
-  const { t } = useLanguage()
+  const { t, ui } = useLanguage()
+  const lesson = lessonText(space.id, ui)
   const { questions } = space
   const [sheet, setSheet] = useState(space.draft?.sheet ?? '')
   const saved = useRef(space.draft!)
   const [status, setStatus] = useState<SaveStatus>('restoring')
   const syncing = useRef(Promise.resolve())
-  const version = useRef(0)
+  const latest = useRef<DraftSubmission | undefined>(undefined)
+  const mounted = useRef(false)
   const [previous, setPrevious] = useState<string>()
   const [conflict, setConflict] = useState(false)
   const [confirmed, setConfirmed] = useState(false)
@@ -178,29 +223,47 @@ export function Quiz({
     },
   })
   useEffect(() => {
-    const initial = version.current
+    mounted.current = true
+    function restore(draft: DraftSubmission, local: boolean) {
+      latest.current = draft
+      setSheet(draft.sheet)
+      setConflict(draft.revision < saved.current.revision && draft.sheet !== saved.current.sheet)
+      setStatus({ local })
+    }
+    const key = ['draft', space.id, saved.current.batch_token]
+    const previousSave = !server && client.getQueryData<Promise<LocalSave>>(key)
     const memory = unsavedSheet(space.id, saved.current.batch_token)
-    if (memory) {
-      setSheet(memory.sheet)
-      setConflict(memory.revision < saved.current.revision && saved.current.sheet !== memory.sheet)
-      setStatus({ local: false })
-    } else localDraft(space.id)
-      .then(async (local) => {
-        if (version.current !== initial) return
-        const draft = local?.space.draft
-        if (local?.pending && draft?.batch_token === saved.current.batch_token) {
-          setConflict(draft.revision < saved.current.revision && saved.current.sheet !== draft.sheet)
-          setSheet(draft.sheet)
-          setStatus({ local: true })
-        } else {
-          if (!space.sprint) await localDraft(space.id, { space, pending: false })
+    if (previousSave) {
+      // Returning to a space can read the vault before the last queued edit reaches it.
+      void previousSave.then(({ draft, unsaved }) => {
+        if (!mounted.current) return
+        if (draft.revision > saved.current.revision) saved.current = draft
+        if (unsaved) restore(unsaved, false)
+        else {
+          setSheet(saved.current.sheet)
           setStatus('saved')
         }
+        client.removeQueries({ queryKey: key })
       })
-      .catch(() => setStatus({ local: false }))
+    } else if (!server) setStatus('saved')
+    else if (memory) restore(memory, false)
+    else localDraft(space.id)
+      .then(async (local) => {
+        if (!mounted.current) return
+        const draft = local?.space.draft
+        if (local?.pending && draft?.batch_token === saved.current.batch_token) {
+          restore(draft, true)
+        } else {
+          if (!space.sprint) await localDraft(space.id, { space, pending: false })
+          if (mounted.current) setStatus('saved')
+        }
+      })
+      .catch(() => { if (mounted.current) setStatus({ local: false }) })
     return () => {
-      // A reply from this visit must not replace a later edit after switching spaces.
-      version.current++
+      mounted.current = false
+      if (!server && latest.current) {
+        client.setQueryData(key, syncing.current.then(() => ({ draft: saved.current, unsaved: latest.current })))
+      }
     }
   }, [space.id])
   const tokens = sheet.split(/\r\n|[,，\r\n]/)
@@ -219,10 +282,12 @@ export function Quiz({
     setPrevious(undo ? undefined : sheet)
     setSheet(value)
     setConfirmed(false)
-    const editNumber = ++version.current
+    const change = { ...saved.current, sheet: value }
+    latest.current = change
+    const current = () => mounted.current && latest.current === change
     setStatus('saving')
     const local = localDraft(space.id, {
-      space: { ...space, draft: { ...saved.current, sheet: value } },
+      space: { ...space, draft: change },
       pending: true,
     }).then(
       () => true,
@@ -231,24 +296,26 @@ export function Quiz({
     syncing.current = syncing.current
       .then(async () => {
         const stored = await local
-        if (version.current !== editNumber) return
+        if (latest.current !== change || (server && !mounted.current)) return
         if (!stored) return setStatus({ local: false })
-        saved.current = await request<DraftSubmission>('/' + space.id + '/draft', 'PUT', {
-          ...saved.current,
-          sheet: value,
-        })
-        if (version.current === editNumber) {
+        change.revision = saved.current.revision
+        saved.current = await request<DraftSubmission>('/' + space.id + '/draft', 'PUT', change)
+        if (!server && latest.current === change) {
+          latest.current = undefined
+          if (mounted.current) setStatus('saved')
+        } else if (current()) {
           await localDraft(space.id, { space: { ...space, draft: saved.current }, pending: false })
+          if (!current()) return
           await client.refetchQueries({
             predicate: ({ queryKey, state }) =>
               state.status === 'error' && (queryKey[0] === 'spaces' || queryKey[0] === 'space'),
           })
-          if (version.current === editNumber) setStatus('saved')
+          if (current()) setStatus('saved')
         }
       })
       .catch((error) => {
-        if (version.current !== editNumber) return
-        const reason = error instanceof TypeError ? t('请检查网络连接。', 'Check your connection.') : error.message
+        if (!current()) return
+        const reason = error instanceof TypeError ? 'network' : error instanceof AccessDenied ? 'access' : undefined
         setStatus({ local: !!server, reason })
       })
   }
@@ -264,36 +331,40 @@ export function Quiz({
   const desktop = window.matchMedia('(min-width: 1100px)').matches
   const filled = answers.filter(answer => !answer.invalid && answer.confidence !== 'unanswered').length
   const sheetNav = (
-    <nav className="quiz-sheet" aria-label={t('测验题号', 'Quiz questions')}>
-      <div className="flex flex-wrap justify-between items-center gap-2">
+    <nav id="answer-sheet" tabIndex={-1} className="quiz-sheet" aria-label={t('测验题号', 'Quiz questions')}>
+      <header>
         <h2>
-          <List aria-hidden />
-          {t('批量答题卡', 'Answer sheet')}
+          <ListChecks aria-hidden />
+          <label htmlFor="sheet">{t('批量作答', 'Batch answers')}</label>
         </h2>
         <p role="status" className={typeof status === 'object' ? 'unsaved' : 'om-muted-note'}>
           {saveMessage(t, status)}
         </p>
-      </div>
-      <div className="flex items-start gap-2">
-        <label className="sr-only" htmlFor="sheet">{t('批量作答', 'Batch answers')}</label>
-        <textarea
-          id="sheet"
-          aria-describedby="sheet-help"
-          disabled={submit.isPending || conflict}
-          value={sheet}
-          maxLength={2048}
-          rows={sheetHost ? 2 : 1}
-          placeholder={t('逐题选择或在此批量输入', 'Pick answers or type here')}
-          onChange={(e) => edit(e.target.value)}
-          onKeyDown={(event) => {
-            if (!desktop || event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return
-            if (event.shiftKey || event.altKey || event.nativeEvent.isComposing) return
-            event.preventDefault()
-            if (!event.repeat) submitButton.current?.click()
-          }}
-        />
+      </header>
+      <textarea
+        id="sheet"
+        aria-invalid={!!error}
+        aria-describedby={error ? 'sheet-error' : 'sheet-help'}
+        disabled={submit.isPending || conflict}
+        value={sheet}
+        maxLength={2048}
+        rows={2}
+        onChange={(e) => edit(e.target.value)}
+        onKeyDown={(event) => {
+          if (!desktop || event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return
+          if (event.shiftKey || event.altKey || event.nativeEvent.isComposing) return
+          event.preventDefault()
+          if (!event.repeat) submitButton.current?.click()
+        }}
+      />
+      {error && <p role="alert" id="sheet-error">{error}</p>}
+      <div className="sheet-tools">
+        <details>
+          <summary>{t('输入格式', 'Input format')} <ChevronDown aria-hidden /></summary>
+          <p id="sheet-help">{t('用逗号或换行分隔，留空表示稍后再答。选项后加 ? 表示不确定，单写 ? 表示不会。会做但想跳过时写「跳」。点题号返回题目。', 'Separate answers with commas or line breaks. Leave a blank to answer later. Add ? after an answer if unsure, or type ? alone if you don’t know. Select a question number to return to it or skip a question you already know.')}</p>
+        </details>
         <button disabled={submit.isPending || previous === undefined} onClick={() => edit(previous!, true)}>
-          {t('撤销', 'Undo')}
+          <Undo2 aria-hidden /> {t('撤销', 'Undo')}
         </button>
       </div>
       {conflict ? (
@@ -307,7 +378,6 @@ export function Quiz({
       ) : (
         typeof status === 'object' && <button id="sync-action" onClick={() => edit(sheet)}>{t('重试保存', 'Retry save')}</button>
       )}
-      <p className="om-muted-note" id="sheet-help">{t('用逗号或换行分隔。A? 表示不确定，? 表示不会，跳表示跳过。点击题号可定位。', 'Use commas or line breaks. A? for unsure, ? for unknown, 跳 to skip. Select a number to jump.')}</p>
       <div className="quiz-preview">
         {questions.map(({ id }, i) => (
           <a
@@ -315,16 +385,16 @@ export function Quiz({
             aria-label={t(`第 ${i + 1} 题`, `Question ${i + 1}`)}
             aria-describedby={'answer-' + id}
             href={'#' + id}
-            className={answers[i].invalid ? 'invalid' : answers[i].confidence === 'unanswered' ? sheet ? 'invalid' : 'blank' : ''}
+            className={answers[i].invalid ? 'invalid' : answers[i].confidence === 'unanswered' ? sheet ? 'missing' : 'blank' : ''}
           >
-            <span>{i + 1}</span>
+            <span>{questions.length === 1 ? t('第 1 题', 'Question 1') : i + 1}</span>
             <strong id={'answer-' + id}>{answers[i].confidence === 'unanswered' ? t('未答', 'Blank') : answers[i].label}</strong>
+            {questions.length === 1 && (sheetHost ? <ChevronRight className="rotate-180" aria-hidden /> : <ArrowUp aria-hidden />)}
           </a>
         ))}
       </div>
-      {error && <p role="alert">{error}</p>}
       {submit.error && <p role="alert">{t('未收到交卷结果，答案已保留。请再次确认交卷。', 'No results received. Your answers are saved. Submit again.')}</p>}
-      <div className="flex items-center gap-3">
+      <footer>
         {blanks && (
           <label className="flex items-center gap-2 min-h-[44px] cursor-pointer">
             <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
@@ -333,7 +403,7 @@ export function Quiz({
         )}
         <button
           ref={submitButton}
-          className="primary flex-1"
+          className="primary"
           aria-keyshortcuts={desktop ? 'Control+Enter Meta+Enter' : undefined}
           title={desktop ? 'Ctrl+Enter' : undefined}
           onClick={() => submit.mutate()}
@@ -341,38 +411,49 @@ export function Quiz({
         >
           {submit.isPending ? t('正在交卷…', 'Submitting…') : t('确认交卷', 'Submit quiz')}
         </button>
-      </div>
+      </footer>
     </nav>
   )
   return (
     <>
       <SyncStatus label={t('答题卡', 'Answer sheet')} status={status} conflict={conflict} />
       {progressHost && createPortal(
-        <nav className="om-outline" aria-label={t('作答进度', 'Quiz progress')}>
+        <nav className="quiz-progress" aria-label={t('作答进度', 'Quiz progress')}>
           <h2>{t('已填写', 'Completed')} {filled}/{questions.length}</h2>
+          <progress value={filled} max={questions.length} aria-label={t('已填写', 'Completed')} />
           {questions.map(({ id }, i) => (
-            <a key={id} href={'#' + id} className="om-topic-btn min-h-[44px]">
-              <span className="om-topic-idx">{i + 1}</span>
-              {answers[i].choice && !answers[i].uncertain ? t('已选', 'Answered') : answers[i].label}
+            <a key={id} href={'#' + id}>
+              <span>{i + 1}</span>
+              {answers[i].choice && !answers[i].uncertain ? t('已选 ', 'Selected ') + answers[i].choice : answers[i].label}
             </a>
           ))}
         </nav>,
         progressHost,
       )}
-      {sheetHost ? createPortal(sheetNav, sheetHost) : sheetNav}
       <article className="om-card quiz-body" aria-label={t('学习区', 'Study area')}>
-        <div className="om-card-header">
+        <header className="quiz-header">
           <div>
-            <div className="eyebrow">{space.material_space ? t('个人题库', 'My question bank') : t('自编样题', 'Samples')} · {questions.length} {t('题', questions.length === 1 ? 'question' : 'questions')}</div>
             <h1>{t('章节测验', 'Chapter quiz')}</h1>
+            {space.material_space && questions.every(q => !q.verification_status || q.verification_status === 'user_confirmed') && (
+              <dl className="quiz-source"><dt>{t('题源', 'Source')}</dt><dd>{t('个人题库', 'My questions')}</dd></dl>
+            )}
           </div>
+          {!sheetHost && (
+            <a className="quiz-jump" href="#answer-sheet">
+              <ListChecks aria-hidden />
+              {t('答题卡', 'Answer sheet')} {filled}/{questions.length}
+            </a>
+          )}
           <button
+            aria-label={t('回到讲解', 'Return to lesson')}
+            title={t('回到讲解', 'Return to lesson')}
             onClick={() => study({ study_mode: 'learn_then_test' })}
             disabled={pending || submit.isPending}
           >
-            {t('回到讲解', 'Return to lesson')}
+            <BookOpen aria-hidden />
+            <span>{t('回到讲解', 'Return to lesson')}</span>
           </button>
-        </div>
+        </header>
         {questions.map((question, index) => (
           <fieldset
             className="question"
@@ -382,32 +463,20 @@ export function Quiz({
             tabIndex={-1}
           >
             <legend>
-              {index + 1}. {question.prompt}
+              <span>{index + 1}.</span> {lesson(question.prompt)}
             </legend>
-            {question.verification_status && question.verification_status !== 'curated' &&
-              <span className="om-badge">{question.verification_status === 'unverified'
-                ? t('未核验 · 仅供练习', 'Unverified · Practice only')
-                : question.verification_status === 'user_confirmed'
-                  ? t('自行确认', 'User confirmed') : t('规则核验通过', 'Rule verified')}</span>}
-            {question.options.map((option, i) => {
-              const key = choiceKeys(question.options)[i]
-              return (
-                <label key={option}>
-                  <input
-                    type="radio"
-                    name={question.id}
-                    value={key}
-                    checked={answers[index].choice === key}
-                    onChange={() => pick(index, key)}
-                  />
-                  {key === option ? key : key + ' · ' + option}
-                </label>
-              )
-            })}
-            <span className="eyebrow" aria-live="polite">
-              {answers[index].choice ? t('已选 ', 'Selected ') : t('本题 · ', 'Answer · ')}
-              {answers[index].label}
-            </span>
+            <div className="question-meta">
+              {question.verification_status === 'user_confirmed' && (
+                <dl className="quiz-source"><dt>{t('答案来源', 'Key')}</dt><dd>{t('自行确认', 'Confirmed by you')}</dd></dl>
+              )}
+              {question.verification_status === 'unverified' && <span>{t('未核验 · 仅供练习', 'Unverified · Practice only')}</span>}
+              {question.verification_status === 'rule_verified' && <span>{t('规则核验通过', 'Rule verified')}</span>}
+              <span aria-live="polite">
+                {answers[index].choice && t('已选 ', 'Selected ')}
+                {answers[index].label}
+              </span>
+            </div>
+            <QuestionChoices question={question} lesson={lesson} selected={answers[index].choice} pick={key => pick(index, key)} />
             <div className="answer-flags">
               <button
                 disabled={!answers[index].choice}
@@ -416,9 +485,10 @@ export function Quiz({
               >
                 {t('不确定', 'Unsure')}
               </button>
-              {[[t('不会', 'Unsure how'), '?'], [t('跳过', 'Skipped'), '跳'], [t('稍后', 'Later'), '']].map(([label, value]) => (
+              {[[t('不会', 'I don’t know'), '?'], [t('会做，跳过', 'Skip (I know)'), '跳'], [t('稍后再答', 'Later'), '']].map(([label, value]) => (
                 <button
                   key={value}
+                  className={value === '' ? 'answer-later' : undefined}
                   aria-pressed={answers[index].confidence === preview(t, question, value).confidence}
                   onClick={() => pick(index, value)}
                 >
@@ -426,16 +496,18 @@ export function Quiz({
                 </button>
               ))}
             </div>
-            <Scratchpad question={question} />
-            <QuizHelp space={space} pending={pending} study={study} id={question.id} />
+            <QuizHelp space={space} pending={pending} study={study} question={question} />
           </fieldset>
         ))}
-        <div className="om-card-footer">
-          <a href="#sheet" className="inline-flex items-center min-h-[44px] py-2 text-sm font-medium text-[var(--accent)] underline">
-            {t('回到答题卡', 'Back to answer sheet')}
+        <footer className="quiz-footer">
+          {!sheetHost && (sheet || status !== 'saved') && <span>{conflict ? t('请核对草稿', 'Check draft') : saveMessage(t, status)}</span>}
+          <a href="#answer-sheet" className="quiz-jump">
+            {sheetHost || questions.length > 1 ? t('回到答题卡', 'Back to answer sheet') : t('核对并交卷', 'Review and submit')}
+            {sheetHost ? <ChevronRight aria-hidden /> : <ChevronDown aria-hidden />}
           </a>
-        </div>
+        </footer>
       </article>
+      {sheetHost ? createPortal(sheetNav, sheetHost) : sheetNav}
     </>
   )
 }

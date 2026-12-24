@@ -1,7 +1,7 @@
 import type { Card, Citation } from './api'
-import type { LocalQuestion } from './demo'
+import type { LocalQuestion } from './convention'
 import type { Workspace } from './localVault'
-import { digest, fingerprint, studySummary } from './study'
+import { digest, fingerprint, resolveSelection, studySummary } from './study'
 
 export type Note = {
   guid: string; track: 'definition' | 'formula' | 'selection' | 'mistake'
@@ -25,11 +25,9 @@ export async function deck(space: Workspace, cards: Card[], questions: Map<strin
     }
   }
   for (const row of space.flashcards) {
-    const card = sources.get(row.document_id + ':' + row.unit_index)
-    if (!card || await fingerprint(card.citation!) !== row.fingerprint) continue
-    const text = row.field === 'source' ? card.citation!.page_text : card[row.field]
-    if (Array.from(text).slice(row.start).join('').startsWith(row.quote))
-      await add('selection', row.id, row.front, row.back, { ...card.citation!, passage: row.quote })
+    const selected = await resolveSelection(space.id, cards, row)
+    if (selected)
+      await add('selection', row.id, row.front, row.back, { ...selected.source, passage: row.quote })
   }
   for (const id of Object.keys(mistakes)) {
     const q = questions.get(id)!

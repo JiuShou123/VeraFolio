@@ -1,3 +1,6 @@
+import { validInsight } from './study.ts'
+import { validPlan } from './planning.ts'
+import { validTrack, type Track } from './media.ts'
 import type { Workspace } from './localVault'
 
 export type InkTarget = {document_id:string; unit_index:number; question_id:string | null}
@@ -15,8 +18,9 @@ export function validStroke(p: Record<string, unknown>): p is Stroke {
     p.points.every(pt => Array.isArray(pt) && pt.length === 3 && pt.every(n => Number.isFinite(n) && n >= 0 && n <= 1))
 }
 
-export const tables = ['documents', 'units', 'questions', 'attempts', 'disputes', 'strokes', 'threads', 'flashcards', 'summaries', 'drills', 'memory'] as const
+export const tables = ['documents', 'units', 'questions', 'attempts', 'disputes', 'strokes', 'threads', 'flashcards', 'summaries', 'summary_notes', 'insights', 'media_notes', 'drills', 'memory', 'planning'] as const
 type Session = Workspace['session']
+type Batch = NonNullable<Session['batch']>
 type HLC = [number, number]
 export type SyncEnvelope = {
   event_id: string; space_id: string; hlc: HLC; device_id: string
@@ -59,11 +63,17 @@ function valid(e: SyncEnvelope) {
     case 'excluded_pages': return Number.isInteger(p.page) && Number(p.page) > 0 && id === p.document_id + ':' + p.page
     case 'disputes': return p.batch ? id === p.id + ':' + p.batch : id === p.id && Array.isArray(p.corrections)
     case 'figures': return hashes.length === 1 && hashes[0] === id && /^image\/(jpeg|png|gif|webp|bmp)$/.test(String(p.mime))
-    case 'documents': return p.id === id && typeof p.name === 'string' && Number.isInteger(p.page_count) &&
-      Array.isArray(p.topics) && Array.isArray(p.scan_pages) && p.source_hash === hashes[0]
+    case 'documents': {
+      const media = p.media as Track
+      return p.id === id && typeof p.name === 'string' && Number.isInteger(p.page_count) &&
+        Array.isArray(p.topics) && Array.isArray(p.scan_pages) && p.source_hash === hashes[0] &&
+        (!('media' in p) || !!media && validTrack(media,Number(p.page_count)) &&
+          hashes.length === (media.source === 'local' ? 1 : 0))
+    }
     case 'units': return p.id === id && id === p.document_id + ':' + p.page && typeof p.text === 'string' &&
       !('point' in p) && JSON.stringify(p.figure_hashes) === JSON.stringify(hashes)
     case 'questions': return p.id === id && !!p.citation && Array.isArray(p.options) && typeof p.prompt === 'string'
+    case 'planning': return id === p.id && !hashes.length && validPlan(p)
     case 'memory':
       if (id !== p.id || hashes.length) return false
       if (p.layer === 'L3') return Object.keys(p).length === 3 && id === 'LearnerProfile.md' && typeof p.markdown === 'string'
@@ -78,13 +88,29 @@ function valid(e: SyncEnvelope) {
     case 'drills': return id === p.id && hash.test(id) && !hashes.length && typeof p.answer === 'string' &&
       p.answer.length <= 16000 && Array.isArray(p.marked) && p.marked.every(Number.isInteger) &&
       Number.isSafeInteger(p.seconds) && Number(p.seconds) >= 0
+    case 'media_notes': {
+      const text = typeof p.text === 'string' && p.text.trim()
+      return Object.keys(p).length === 5 && id === p.id && uuid.test(id) && !hashes.length &&
+        typeof p.document_id === 'string' && uuid.test(p.document_id) && Number.isInteger(p.page) && Number(p.page) > 0 &&
+        Number.isFinite(p.time) && Number(p.time) >= 0 && Number(p.time) < 360000 &&
+        !!text && !text.includes('\0') && Array.from(text).length <= 2000
+    }
     case 'strokes': return id === p.id && !hashes.length && validStroke(p)
     case 'attempts': return p.id === id && typeof p.question_id === 'string' && typeof p.batch_token === 'string'
+    case 'insights':
+    case 'summary_notes':
     case 'summaries':
     case 'threads':
     case 'flashcards':
-      if (p.id !== id || !uuid.test(String(p.document_id)) || !Number.isInteger(p.unit_index) ||
-          Number(p.unit_index) < 1 || !hash.test(String(p.fingerprint))) return false
+      if (p.id !== id || typeof p.document_id !== 'string' || !uuid.test(p.document_id) ||
+          !Number.isSafeInteger(p.unit_index) || Number(p.unit_index) < 1 ||
+          typeof p.fingerprint !== 'string' || !hash.test(p.fingerprint)) return false
+      if (k === 'insights') return !hashes.length && Object.keys(p).length === 6 &&
+        Number.isSafeInteger(p.topic_index) && Number(p.topic_index) >= 0 &&
+        id === p.document_id + ':' + p.unit_index + ':' + p.topic_index && validInsight(p.content)
+      if (k === 'summary_notes') return !hashes.length && Object.keys(p).length === 6 &&
+        Number.isSafeInteger(p.start) && Number(p.start) >= 0 && id === p.document_id + ':' + p.unit_index + ':' + p.start &&
+        typeof p.text === 'string' && !!p.text.trim() && !p.text.includes('\0') && Array.from(p.text).length <= 16000
       if (k === 'summaries') return id === p.document_id + ':' + p.unit_index && typeof p.title === 'string' &&
         Number.isInteger(p.position) && Number(p.position) >= 0
       if (!['source', 'body', 'formula'].includes(String(p.field)) || typeof p.quote !== 'string' ||
@@ -112,6 +138,52 @@ export function mergeSync(events: SyncEnvelope[]) {
   return ordered.filter((e,i) => e.entity_kind !== 'memory' || !cleared.has(e.space_id) || i >= cleared.get(e.space_id)!)
 }
 
+export function compactDocuments(events: SyncEnvelope[]) {
+  const tombstones = events.filter(e => e.entity_kind === 'documents' && e.op === 'delete')
+  if (!tombstones.length) return events
+  const spaces = new Set(tombstones.map(e => e.space_id))
+  const deleted = new Set(tombstones.map(e => e.space_id + ':' + e.entity_id))
+  const retained = events.filter(({space_id,entity_kind,entity_id,op,payload}) => {
+    if (op === 'delete') return true
+    const doc = entity_kind === 'documents' ? entity_id : entity_kind === 'questions'
+      ? (payload.citation as {document_id:string}).document_id : payload.document_id
+    return !deleted.has(space_id + ':' + doc)
+  })
+  const figures = new Set(retained.filter(e => e.entity_kind === 'units')
+    .flatMap(e => e.blob_hashes.map(h => e.space_id + ':' + h)))
+  return retained.filter(e => e.entity_kind !== 'figures' || !spaces.has(e.space_id) ||
+    figures.has(e.space_id + ':' + e.entity_id))
+}
+
+// A device writes the submitted sheet before its attempts. Other devices' clocks can interleave them.
+function submissions(events: SyncEnvelope[]) {
+  type Sheet = { event: SyncEnvelope; missing: Set<string>; attempts: Set<string> }
+  const sheets = new Map<string,Sheet[]>()
+  const pending = new Map<string,Sheet>()
+  for (const event of events) {
+    if (event.op !== 'put') continue
+    const {entity_kind,entity_id,payload,device_id} = event
+    if (entity_kind === 'session' && entity_id === 'batch' && payload.value !== null) {
+      const {batch_token, submitted, ids} = payload.value as Batch
+      if (!submitted) continue
+      const sheet = {event, missing:new Set(ids), attempts:new Set<string>()}
+      pending.set(device_id + ':' + batch_token,sheet)
+      if (!sheets.has(batch_token)) sheets.set(batch_token,[])
+      sheets.get(batch_token)!.push(sheet)
+    } else if (entity_kind === 'attempts') {
+      const sheet = pending.get(device_id + ':' + payload.batch_token)
+      if (sheet?.missing.delete(String(payload.question_id))) sheet.attempts.add(entity_id)
+    }
+  }
+  const winners = new Map<string,Sheet>()
+  for (const [token,candidates] of sheets) {
+    const first = candidates.find(sheet => !sheet.missing.size)
+    if (first) winners.set(token,first)
+    else if (candidates.some(sheet => sheet.attempts.size)) throw new Error('Incomplete submission')
+  }
+  return winners
+}
+
 export function project(events: SyncEnvelope[]): Workspace | null {
   const first = events.find(e => e.entity_kind === 'spaces')
   if (!first || events.some(e => e.space_id !== first.space_id)) throw new Error('Invalid space')
@@ -121,14 +193,44 @@ export function project(events: SyncEnvelope[]): Workspace | null {
   const session = {...defaults}
   const rows = new Map<string, SyncEnvelope>()
   const deleted = new Set<string>()
+  const submitted = submissions(events)
+  const statuses: SyncEnvelope[] = []
+  const scored = new Set<string>()
   for (const event of events) {
     const { entity_kind: kind, entity_id: id, op, payload } = event
     const key = kind + ':' + id
+    if (kind === 'planning' && /^(file|conquered):/.test(id)) {
+      statuses.push(event)
+      continue
+    }
+    if (kind === 'session' && id === 'batch' && op === 'put' && payload.value !== null) {
+      const batch = payload.value as Batch
+      const winner = submitted.get(batch.batch_token)
+      if (winner && winner.event !== event) continue
+    }
+    if (kind === 'attempts' && op === 'put') {
+      const winner = submitted.get(String(payload.batch_token))
+      if (winner && !winner.attempts.has(id)) continue
+      if (!winner) {
+        const item = JSON.stringify([payload.batch_token,payload.question_id])
+        if (scored.has(item)) continue
+        scored.add(item)
+      }
+    }
     if (kind === 'session') Object.assign(session, { [id]: op === 'put' ? structuredClone(payload.value) : defaults[id as keyof Session] })
     else if (op === 'delete') {
       rows.delete(key)
       if (kind === 'documents') deleted.add(id)
     } else rows.set(key, event)
+  }
+  // Fold file and pause changes by question only after resolving which attempts survived.
+  for (const event of statuses) {
+    const [field, attempt] = event.entity_id.split(':')
+    const source = rows.get('attempts:'+attempt)
+    if (!source) continue
+    const key = 'mistake:'+field+':'+source.payload.question_id
+    if (event.op === 'delete') rows.delete(key)
+    else rows.set(key,event)
   }
   const space = { id: first.space_id, subject, chapter, session } as Workspace
   for (const table of tables) {
@@ -136,7 +238,12 @@ export function project(events: SyncEnvelope[]): Workspace | null {
     const entries = [...rows.values()].filter(e => e.entity_kind === table).map(e => ({ ...e.payload }))
     Object.assign(space, { [table]: entries })
   }
+  for (const record of space.planning) {
+    if (record.kind === 'task' && !rows.has('planning:date:'+record.id.slice(5))) throw new Error('Task has no date')
+  }
   space.documents = space.documents.filter(d => !deleted.has(d.id))
+  space.memory = space.memory.filter(m => m.layer === 'L3' || (m.layer === 'L1'
+    ? rows.has('attempts:' + m.id) : m.attempts.every(id => rows.has('attempts:' + id))))
   const docs = new Map(space.documents.map(d => [d.id, d]))
   for (const doc of docs.values()) doc.excluded_pages = []
   for (const table of tables) {

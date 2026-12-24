@@ -2,6 +2,10 @@
 
 Subject-agnostic adaptive learning workbench (Web, Windows, and Android) grounded in personal study materials, standalone local-first storage, conflict-free cross-device sync, and deterministic mastery replay. Exam specializations (such as 11408 and National Civil Service) mount strictly as pluggable **DomainPack** bundles without altering the subject-agnostic core.
 
+## 先完成，再完美
+
+先把用户要求的流程做完整，验证关键风险，达到验收标准就交付。后续根据实际使用和反馈改进细节，避免让局部打磨拖延交付。
+
 ## Stack & Toolchains
 
 - **Backend (Optional Sync & Heavy-Compute Hub)**: Python `3.12` managed via `uv` (`FastAPI`, `Pydantic v2`, `LangGraph`, `SQLAlchemy 2.0 async`, `psycopg3`, `PyMuPDF`, `python-docx`, `python-pptx`, `openpyxl`, `jieba`).
@@ -9,6 +13,13 @@ Subject-agnostic adaptive learning workbench (Web, Windows, and Android) grounde
 - **Storage & Vector Ports**: Authoritative relational storage (`LocalVault` SQLite on standalone clients; `PostgreSQL 17` in hub deployments) paired with selectable `VectorStorePort` (`LocalSqliteVec`, `pgvector`, `Qdrant` HTTP) and `EmbedderPort` (zero-config local lexical-vector fallback + OpenAI-compatible Embedding APIs).
 - **Sync**: HLC-ordered append-only **SyncEnvelope** event log + `SHA-256` content-addressed blobs over `FastApiSyncAdapter`, serverless `WebDavS3SyncAdapter` (Jianguoyun WebDAV / Nextcloud / Cloudflare R2), and `.verafolio.zip` archives.
 - **Verification & Code Traces**: Isolated `--network=none` Docker container runner (`SymPy` / Python / C / C++) for deterministic `VariantQuestion` verification and **ExecutionTraceDiagram** state snapshots.
+
+## 测试范围
+
+- 默认只做增量测试。只有用户明确要求时才做全量测试，禁止拆成多批变相跑全套。此约定同样适用于并行任务、合并验收和发布。
+- 先判断这次改动可能破坏什么，优先验证核心流程和数据、权限、兼容性方面的高风险问题。选择能覆盖关键风险的最少用例。局部核对足够时，不启动构建或端到端测试。
+- 复用本轮及其他智能体已有的有效结果。合并后只补查冲突和新增交互。相同逻辑选代表性场景，按实际差异增加平台、尺寸、语言或主题，避免遍历组合。
+- 关键风险已覆盖就停止。只有相关代码或环境变化、出现失败或发现具体覆盖缺口时，才针对该问题复测或扩大范围。不要为凑数量、刷覆盖率或重复确认而加测。
 
 ## Architecture: Deep Modules & Pre-agreed Test Seams
 
@@ -18,7 +29,7 @@ Build **deep modules** (small interface, substantial hidden implementation). Wri
 2. **`KnowledgeVault` & `LocalVault`** (*Seam 2: storage & retrieval module interface*): ingests `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.md`, `.epub`, `.xmind`/`.mm`/`.opml`, and images (`VisualExtractorPort`), extracts `SHA-256` embedded figures, enforces `Space` isolation with cascade purge (`T08`) and `ExcludedPage`/unit hard filters (`T01`), manages `VectorStorePort`/`EmbedderPort` versioned fingerprints and `WorkspaceManifest`, syncs linked local folders, loads `DomainPack` manifests (`SKILL.md` + `ExamQuestionBank` adapters), and persists `InkLayer`/`Scratchpad` strokes and three-layer `LearnerMemory` (`L1/L2/L3`).
 3. **`VerificationSandbox`** (*Seam 3: sandbox port interface*): verifies candidate `VariantQuestion` and `GeneratedQuiz` answer keys (`DockerSandboxAdapter` in production, restricted local/fake adapter in fast tests) and extracts bounded step-by-step heap/stack snapshots for **ExecutionTraceDiagram**.
 4. **`TutorWorkflow` & `SyncHub`** (*Seam 4: FastAPI HTTP and SSE endpoints + WebDAV/S3 sync contract*): orchestrates LangGraph sessions, `SKILL.md` prompt routing, `MicroTutorThread` anchored follow-ups, `OutboundConsent` gates (LLM, Vision OCR, `Scratchpad` step diagnosis), `StudySummary` / `GeneratedQuiz` / `.apkg` `FlashcardDeck` generation, middleware probe-before-save & `ReadinessMatrix`, delta `SyncEnvelope` push/pull + blob dedup, and `T01` to `T08` golden evaluation.
-5. **`WorkbenchUI`** (*Seam 5: Playwright E2E at `1440x900` desktop 3-pane and `360x800` mobile single-column*): verifies 100% standalone zero-server study loop, cross-context sync convergence, bottom-left & top-right collapsible Settings/Readiness drawer, independent UI vs. output language (`zh-CN`/`en-US`), live upload stage progress, `PointerEvents` stylus `InkLayer` & `Scratchpad`, `InteractiveWidget` & `ExecutionTraceDiagram` steppers, `DomainPack` views, and dismissible `ProactiveBrief` cards. All action controls remain in normal document flow and never float over content.
+5. **`WorkbenchUI`** (*Seam 5: Playwright E2E at `1440x900` desktop 3-pane and `360x800` mobile single-column*): verifies 100% standalone zero-server study loop, cross-context sync convergence, Settings and Readiness from the sidebar footer, UI localization (`zh-CN`/`en-US`) independent of model output and original content, live upload stage progress, `PointerEvents` stylus `InkLayer` & `Scratchpad`, `InteractiveWidget` & `ExecutionTraceDiagram` steppers, `DomainPack` views, and dismissible `ProactiveBrief` cards. All action controls remain in normal document flow and never float over content.
 
 ## Coding Discipline: Ponytail (Full Mode)
 
@@ -28,11 +39,12 @@ Write all code under **Ponytail (`full`)** rules alongside deep-module boundarie
 - **Reuse platform & stdlib first**: do not add a dependency for work a few clear standard lines handle (for example, stdlib `zipfile`/`sqlite3`/`xml.etree` for `.epub`, `.xmind`, `.mm`, `.opml`, and Anki `.apkg` packaging).
 - **Comments**: write one-line *why* comments only when code cannot show intent. Tag every deliberate deferral with `shortcut: <the limit>, <when to upgrade>` so `/ponytail-debt` can harvest it.
 - **Checks & guardrails**: pair every non-trivial branch, parser, or state transition with a focused test at its pre-agreed seam. Never cut boundary validation, data-loss prevention, security, or accessibility (`360px` readability, text-paired status badges, keyboard operation).
-- **Prose hygiene**: keep all repository Markdown docs, UI copy, and lecture templates free of em-dashes and AI hype filler words (`delve`, `underscore`, `pivotal`, `showcase`, `tapestry`, `testament`, `groundbreaking`, `vibrant`).
+- **Prose hygiene**: keep all repository Markdown docs, UI copy, and lecture templates free of em-dashes and AI hype filler words, including every term in [the exclusion list](docs/agents/prose-exclusions.txt).
 
 ## Context Pointers
 
 - Product requirements, acceptance script (`T01` to `T08`), and quality baselines: read `docs/product-requirements.md` and `.scratch/v0.2-full-platform-upgrade/spec.md`.
+- For the third version, see [.scratch/v0.3-study-workbench/spec.md](.scratch/v0.3-study-workbench/spec.md). Use [DESIGN.md](DESIGN.md) for VeraFolio and [Aesthetics/README.md](Aesthetics/README.md) for reusable visual examples. Keep the design notebook self-contained and distinguish confirmed preferences from product decisions.
 - Domain vocabulary and architecture trade-offs: read `GLOSSARY.md` before naming identifiers or tests, and check `docs/adr/` (`0001` through `0007`) before changing cross-platform, sync, RAG, visual, or mastery-state architecture.
 
 ## Agent skills

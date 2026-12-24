@@ -8,7 +8,7 @@ import pymupdf
 import pytest
 from httpx import ASGITransport, AsyncClient, MockTransport, Response
 
-from verafolio.main import CURATED_ID, create_app
+from course import CURATED_ID, create_app
 from verafolio.vault import (
     ConsentRequired,
     InvalidMaterial,
@@ -404,6 +404,53 @@ async def test_workspace_manifest_lists_every_source_including_scans_outside_top
     assert (await vault.manifest(CURATED_ID))["count"] == 6
 
 
+async def test_uploaded_files_omit_local_directories_but_pasted_titles_stay_literal(vault):
+    folder = uuid4().hex
+    for name in (
+        "\\".join(["Z:", folder, "Ocean.md"]),
+        "\\".join(["", "", folder, "Notes", "Ocean.md"]),
+        "/".join(["", folder, "Ocean.md"]),
+        "/".join(["file:", "", "", folder, "Ocean.md"]),
+        "/".join(["file:", "", "", "%5C".join(["Z:", folder, "Ocean.md"])]),
+    ):
+        doc = await vault.ingest(CURATED_ID, name, b"Moon")
+        citation = await vault.page(CURATED_ID, doc.id, 1)
+        assert doc.name == citation.document == "Ocean.md"
+    assert folder not in str(await vault.manifest(CURATED_ID))
+    title = "/".join(["", folder, "Ocean.md"])
+    pasted = await vault.ingest(CURATED_ID, title, title)
+    page = await vault.page(CURATED_ID, pasted.id, 1)
+    assert page.document == page.page_text == title
+
+
+async def test_legacy_pdf_labels_are_private_in_the_inventory_and_citations(vault, database_url):
+    import psycopg
+
+    upload = await vault.ingest(CURATED_ID, "Queues.pdf", lecture_pdf())
+    # A pre-upgrade upload can have the directory embedded in its stored filename.
+    with psycopg.connect(database_url) as db:
+        db.execute(
+            "UPDATE source_documents SET name=%s WHERE space_id=%s AND id=%s",
+            ("/".join(["", uuid4().hex, upload.name]), CURATED_ID, upload.id),
+        )
+    assert await vault.documents(CURATED_ID) == [upload]
+    assert (await vault.page(CURATED_ID, upload.id, 1)).document == upload.name
+    assert (await vault.search(CURATED_ID, "Queues"))[0].document == upload.name
+
+
+async def test_local_recording_uses_its_filename_for_chapter_and_transcript(client):
+    name = "\\".join(["Z:", uuid4().hex, "Ocean.mp4"])
+    root = f"/api/spaces/{CURATED_ID}"
+    media = dict(name=name, source="local", start=0, cues=[dict(start=0, end=3, text="Tides")])
+    response = await client.post(
+        root + "/media", data={"media": json.dumps(media)}, files={"file": ("Ocean.mp4", b"test")}
+    )
+    assert response.status_code == 201
+    doc = response.json()
+    transcript = (await client.get(root + "/documents/" + doc["id"] + "/media")).json()
+    assert doc["name"] == doc["chapter"] == transcript["name"] == "Ocean.mp4"
+
+
 async def test_markdown_keeps_page_labels_and_index_counts_on_readback(vault):
     doc = await vault.ingest(CURATED_ID, "Coast.MD", b"Tides\nCurrent\n\nMoon")
     assert doc.unit_labels == ["Page 1", "Page 2"]
@@ -412,6 +459,32 @@ async def test_markdown_keeps_page_labels_and_index_counts_on_readback(vault):
     assert await vault.documents(CURATED_ID) == [doc]
     (hit,) = await vault.search(CURATED_ID, "Moon")
     assert (hit.label, hit.figure_hashes) == ("Page 2", [])
+
+
+async def test_markdown_keeps_headings_with_prose_and_exact_page_text(vault):
+    pages = [
+        "# 海岸 🌊\r\n \r\n## Tides\r\n\r\nMoon and ocean",
+        "Current",
+        "# Alone",
+        "Next",
+        "#literal",
+        "### End",
+    ]
+    text = "\n\n".join(pages[:3]) + "\f" + "\n\n".join(pages[3:])
+    doc = await vault.ingest(CURATED_ID, "Coast.MD", text.encode("utf-8-sig"))
+    assert doc.page_count == 6
+    for n, expected in enumerate(pages, 1):
+        page = await vault.page(CURATED_ID, doc.id, n)
+        assert (page.label, page.page_text) == (f"Page {n}", expected)
+
+
+async def test_markdown_keeps_blank_lines_and_literal_headings_in_code(vault):
+    code = "# Notes\n\n```py\n# comment\n\nprint('**literal**')\n```"
+    sample = "~~~~\n~~~\n\n# Heading\n~~~~"
+    doc = await vault.ingest(CURATED_ID, "Notes.md", f"{code}\n\n{sample}\n\nAfter")
+    assert doc.unit_labels == ["Page 1", "Page 2", "Page 3"]
+    assert (await vault.page(CURATED_ID, doc.id, 1)).page_text == code
+    assert (await vault.page(CURATED_ID, doc.id, 2)).page_text == sample
 
 
 @pytest.fixture(scope="module")
@@ -523,3 +596,96 @@ async def test_unreadable_map_structure_never_creates_partial_nodes(vault, tmp_p
         with pytest.raises(InvalidMaterial):
             await vault.ingest(CURATED_ID, "map.mm", raw)
     assert await vault.documents(CURATED_ID) == []
+
+async def test_textbook_outline_routes_queries_before_rendering_bounded_pages(vault):
+    with pymupdf.open() as pdf:
+        for n in range(30):
+            pdf.new_page().insert_text((80, 80), f"Evidence {n + 1}")
+        pdf.set_toc([[1, "Intro", 1], [1, "Phototropism", 17], [1, "Appendix", 22]])
+        doc = await vault.ingest(CURATED_ID, "book.pdf", pdf.tobytes())
+    await vault.revise(CURATED_ID, doc.id, None, None, [18])
+    hits = await vault.search(CURATED_ID, "Phototropism", images=True)
+    assert [hit.page for hit in hits] == [17, 19, 20, 21]
+    assert hits[0].passage == "Evidence 17"
+    assert sum(bool(hit.page_image) for hit in hits) == 2
+    assert hits[0].page_image.startswith("data:image/png;base64,")
+    assert not any(hit.page_image for hit in await vault.search(CURATED_ID, "Phototropism"))
+    assert not await vault.search(CURATED_ID, "Phototropism", chapters=["other"])
+    await vault.delete_document(CURATED_ID, doc.id)
+    assert not await vault.search(CURATED_ID, "Phototropism")
+
+async def test_retrieval_report_tracks_worker_scores_and_recovery(tmp_path, monkeypatch, database_url):
+    import asyncio
+
+    monkeypatch.setenv("VERAFOLIO_RERANK_MODEL", str(tmp_path))
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    module = tmp_path / "sentence_transformers.py"
+    module.write_text("""
+from pathlib import Path
+class CrossEncoder:
+    def __init__(self, model, *, local_files_only):
+        assert local_files_only
+        if Path(model, "missing").exists():
+            raise SystemExit(1)
+    def predict(self, pairs):
+        if Path(__file__).with_name("crash").exists():
+            raise SystemExit(1)
+        return [float("second" in passage) for _, passage in pairs]
+""")
+    app = create_app(database_url)
+    async with app.router.lifespan_context(app):
+        vault = app.state.vault
+        doc = await vault.ingest(CURATED_ID, "reading", "Plants first\n\nPlants second")
+        kwargs = dict(space_id=CURATED_ID, cases=[("Plants", "", {f"{doc.id}:2"})], k=1)
+        report = await vault.retrieval_report(**kwargs)
+        result = report["queries"][0]
+        assert report["Recall@1"] == report["MRR"] == 1
+        assert result["rerank"] == "cross_encoder"
+        assert result["scores"] == [1, 0]
+        (tmp_path / "crash").touch()
+        failed = (await vault.retrieval_report(**kwargs))["queries"][0]
+        assert failed["rerank"] == "unavailable"
+        assert failed["scores"] == failed["original_scores"] == result["original_scores"]
+        (tmp_path / "crash").unlink()
+        vault.reranker.idle_seconds = 0.05
+        assert (await vault.retrieval_report(**kwargs))["queries"][0] == result
+        (tmp_path / "missing").touch()
+        await asyncio.sleep(0.2)
+        assert (await vault.retrieval_report(**kwargs))["queries"][0] == failed
+
+
+async def test_query_rewrite_timeout_and_failure_preserve_original_query(vault):
+    import asyncio
+
+    doc = await vault.ingest(CURATED_ID, "plants", "Water lilies\n\nIt rains")
+    cases = [("It", "lilies", {f"{doc.id}:1"})]
+    report = await vault.retrieval_report(CURATED_ID, cases)
+    assert report["queries"][0]["pages"] == [f"{doc.id}:1"]
+
+    async def stalled(*args):
+        await asyncio.sleep(10)
+
+    async def failed(*args):
+        raise ValueError
+
+    for rewrite, status in [(stalled, "timeout"), (failed, "invalid")]:
+        vault.query_rewrite = rewrite
+        async with asyncio.timeout(1):
+            result = (await vault.retrieval_report(CURATED_ID, cases))["queries"][0]
+        assert result["rewrite"] == status
+        assert result["pages"] == [f"{doc.id}:2"]
+        assert "lilies" not in json.dumps(result)
+
+
+async def test_retrieval_report_pairs_visible_pages_with_scores_even_when_no_terms_match(vault):
+    text = "\n\n".join(f"Ocean passage {page}" for page in range(1, 9))
+    doc = await vault.ingest(CURATED_ID, "Ocean", text)
+    relevant = {f"{doc.id}:1"}
+    report = await vault.retrieval_report(CURATED_ID, [("Ocean", "", relevant), ("?!", "", relevant)])
+    ranked, empty = report["queries"]
+    assert len(ranked["scores"]) == len(ranked["pages"]) == 5
+    assert ranked["original_pages"] == ranked["pages"]
+    assert ranked["original_scores"] == ranked["scores"]
+    assert empty["rerank"] == "no_candidates"
+    assert empty["pages"] == empty["scores"] == empty["original_pages"] == empty["original_scores"] == []
+    assert "Ocean" not in json.dumps(report)

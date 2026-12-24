@@ -1,42 +1,52 @@
-import { ListChecks } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 import { useState } from 'react'
 import type { QuizScope, Workbench } from './api'
 import { useLanguage } from './language'
-import { useDocuments } from './Materials'
 
-export function Generate({ space, pending, start }: {
+export function Generate({ space, active, close, pending, error, start }: {
+  active: boolean; close: () => void; error: Error | null
   space: Workbench; pending: boolean; start: (scope: QuizScope) => void
 }) {
   const { t, output } = useLanguage()
-  const [open, setOpen] = useState(false)
   const [excluded, setExcluded] = useState<string[]>([])
-  const { data } = useDocuments(space.id)
-  if (!data) return null
-  const active = Object.values(space.coverage).flat()
-  const docs = data.filter(d => active.includes(d.chapter) && d.unit_labels.some((_, i) =>
-    !d.excluded_pages.includes(i + 1) && !d.scan_pages.includes(i + 1)))
-  if (!docs.length) return null
-  const chapters = [...new Set(docs.map(d => d.chapter))]
-  const topics = [...new Set(docs.filter(d => !excluded.includes(d.chapter)).flatMap(d => d.topics.length ? d.topics : [d.chapter]))]
-  return <section className="om-custom-quiz">
-    <button className="om-study-action" aria-expanded={open} onClick={() => setOpen(!open)}><ListChecks aria-hidden /> {t('按需组卷', 'Custom quiz')}</button>
-    {open && <form className="grid gap-2" onSubmit={event => {
+  const [omitted, setOmitted] = useState<string[]>([])
+  const chapters = Object.keys(space.quiz_topics)
+  const selected = chapters.filter(c => !excluded.includes(c))
+  const topics = [...new Set(selected.flatMap(c => space.quiz_topics[c]))]
+  const chosen = topics.filter(tag => !omitted.includes(tag))
+  const title = t('按需组卷', 'Custom quiz')
+  const back = t('关闭组卷', 'Close custom quiz')
+  const available = error?.message.match(/^范围内只有 (\d+) 道题/)?.[1]
+  return <section className="study-task" id="custom-quiz" hidden={!active} tabIndex={-1} aria-label={title}>
+    <header>
+      <button aria-label={back} title={back} onClick={close}><ArrowLeft aria-hidden /></button>
+      <h1>{title}</h1>
+    </header>
+    <form className="quiz-scope" onSubmit={event => {
       event.preventDefault()
       const data = new FormData(event.currentTarget)
-      start({ chapters: chapters.filter(c => !excluded.includes(c)), topics: data.getAll('topic').map(String),
-        count: Number(data.get('count')), output_language: output })
+      start({ chapters: selected, topics: chosen, count: Number(data.get('count')), output_language: output })
     }}>
       <fieldset><legend>{t('章节', 'Chapters')}</legend>
-        {chapters.map(c => <label key={c} className="flex items-center gap-2 min-h-11">
+        <div>{chapters.map(c => <label key={c}>
           <input type="checkbox" checked={!excluded.includes(c)} onChange={e =>
             setExcluded(e.target.checked ? excluded.filter(x => x !== c) : [...excluded, c])} />{c}</label>)}
+        </div>
       </fieldset>
       <fieldset><legend>{t('考点', 'Topics')}</legend>
-        {topics.map(tag => <label key={tag} className="flex items-center gap-2 min-h-11">
-          <input type="checkbox" name="topic" value={tag} defaultChecked />{tag}</label>)}
+        <div>{topics.map(tag => <label key={tag}>
+          <input type="checkbox" checked={!omitted.includes(tag)} onChange={e =>
+            setOmitted(e.target.checked ? omitted.filter(x => x !== tag) : [...omitted, tag])} />{tag}</label>)}
+          {!topics.length && <p className="om-muted-note">{t('请选择章节。', 'Select a chapter.')}</p>}
+        </div>
       </fieldset>
-      <label>{t('题数', 'Questions')}<input className="w-full" type="number" name="count" min={1} max={30} required defaultValue={1} /></label>
-      <button className="primary" disabled={pending || !topics.length}>{t('生成测验', 'Generate quiz')}</button>
-    </form>}
+      <footer>
+        <label>{t('题数', 'Questions')}<input type="number" name="count" min={1} max={30} required defaultValue={1} /></label>
+        <button className="primary" disabled={pending || !chosen.length}>{t('生成测验', 'Generate quiz')}</button>
+      </footer>
+      {error && <p role="alert">{available
+        ? t(`范围内只有 ${available} 道题，请减少题数或扩大范围。`, `Only ${available} available. Ask for fewer questions or widen the scope.`)
+        : t('请核对章节、考点和题数后重试。', 'Check the chapters, topics and question count, then retry.')}</p>}
+    </form>
   </section>
 }

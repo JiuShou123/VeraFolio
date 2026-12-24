@@ -61,6 +61,10 @@ android {
     }
 }
 
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) {
+    it.packaging.jniLibs.useLegacyPackaging.set(true)
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.JVM_1_8

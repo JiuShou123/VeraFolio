@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import re
 import zlib
@@ -23,6 +24,7 @@ from .vectors import InvalidMaterial
 
 # PyMuPDF must never touch two documents concurrently in one process.
 _pdf_lock = Lock()
+MARKDOWN_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(?=\S)")
 
 
 @dataclass
@@ -38,9 +40,21 @@ def _pdf(content):
         with _pdf_lock, pymupdf.open(stream=content, filetype="pdf") as pdf:
             if not pdf.is_pdf or pdf.needs_pass:
                 raise InvalidMaterial("请上传未加密的 PDF")
+            headings = {}
+            path = []
+            for level, title, number in pdf.get_toc():
+                if 1 <= number <= len(pdf):
+                    path = path[:level-1] + [title.strip().replace("\x00", "")[:100]]
+                    headings[number] = " / ".join(path)[-320:]
+            title = ""
+            labels = []
+            for number in range(1, len(pdf) + 1):
+                if number in headings:
+                    title = headings[number]
+                labels.append(f"Page {number}" + (" · " + title if title else ""))
             return [
                 Unit(
-                    f"Page {page.number + 1}",
+                    labels[page.number],
                     page.get_text().replace("\x00", "").strip(),
                     [
                         block["image"]
@@ -54,6 +68,43 @@ def _pdf(content):
             ]
     except RuntimeError:
         raise InvalidMaterial("无法打开 PDF，请检查文件或粘贴文字") from None
+
+
+def page_image(data, number):
+    try:
+        with _pdf_lock, pymupdf.open(stream=data, filetype="pdf") as pdf:
+            page = pdf[number - 1]
+            if not 0 < page.rect.width * page.rect.height <= 1_500_000 or max(page.rect) > 4000:
+                return None
+            png = page.get_pixmap().tobytes()
+            if len(png) <= 1_000_000:
+                return "data:image/png;base64," + base64.b64encode(png).decode()
+    except (RuntimeError, ValueError, IndexError):
+        return None
+
+
+def pdf_crop(content: bytes, number: int, digest: str):
+    with _pdf_lock, pymupdf.open(stream=content, filetype="pdf") as pdf:
+        page = pdf[number - 1]
+        for block in page.get_text("dict", flags=pymupdf.TEXT_PRESERVE_IMAGES)["blocks"]:
+            if block["type"] != 1:
+                continue
+            _, figures = extract_figures([Unit("", images=[block["image"]])])
+            if digest not in figures:
+                continue
+            clip = pymupdf.Rect(block["bbox"]) * page.rotation_matrix & page.rect
+            if clip.is_empty:
+                break
+            width, height = page.rect.width, page.rect.height
+            box = [clip.x0 / width, clip.y0 / height, clip.x1 / width, clip.y1 / height]
+            if clip == page.rect:
+                return None
+            region = pymupdf.Rect(box) * pymupdf.Matrix(width, height)
+            scale = min(4096 / max(region.width, region.height), 2048 / min(region.width, region.height))
+            image = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), clip=region)
+            src = base64.b64encode(image.tobytes("png")).decode()
+            return {"box": box, "src": f"data:image/png;base64,{src}"}
+    raise InvalidMaterial("无法定位插图，请重新导入。")
 
 
 def _docx(stream):
@@ -181,6 +232,27 @@ def _xmind(archive):
     return _nodes(root.findall("{*}sheet/{*}topic"))
 
 
+def _text_pages(content: str, markdown: bool):
+    start = paragraph = 0
+    fence = ""
+    for boundary in re.finditer(r"\f|\r?\n[ \t]*\r?\n|\Z", content):
+        previous, paragraph = paragraph, boundary.end()
+        if markdown and boundary[0].endswith("\n"):
+            lines = content[previous : boundary.start()].split("\n")
+            for line in lines:
+                if marker := re.match(r" {0,3}(`{3,}|~{3,})(.*)", line):
+                    if not fence:
+                        fence = marker[1]
+                    elif marker[1].startswith(fence) and not marker[2].strip():
+                        fence = ""
+            if fence or all(not line.strip() or MARKDOWN_HEADING.match(line) for line in lines):
+                continue
+        fence = ""
+        if body := content[start : boundary.start()].strip():
+            yield body
+        start = paragraph
+
+
 def parse(name: str, content: str | bytes) -> list[Unit]:
     extension = PurePath(name).suffix.lower()
     if isinstance(content, bytes) and extension == ".md":
@@ -189,7 +261,7 @@ def parse(name: str, content: str | bytes) -> list[Unit]:
         except UnicodeDecodeError:
             raise InvalidMaterial("请将 Markdown 文件另存为 UTF-8 后重试") from None
     if isinstance(content, str):
-        pages = [p.strip() for p in re.split(r"\f|\r?\n[ \t]*\r?\n", content) if p.strip()]
+        pages = _text_pages(content, extension == ".md")
         units = [Unit(f"Page {n}", body) for n, body in enumerate(pages, 1)]
     elif extension == ".pdf" or (not extension and content.startswith(b"%PDF")):
         units = _pdf(content)

@@ -1,0 +1,15 @@
+Anthropic Sans Web Text（正体、斜体）、Anthropic Serif Web Text、Anthropic Mono Web
+
+Copyright 2025-2026 Anthropic PBC
+Designer: BSPK x Geist x Anthropic
+Manufacturer: BSPK LLC (bspk.xyz)
+Version 26.043.1
+
+四个 Anthropic WOFF2 文件均保留原样，版权归 Anthropic PBC。
+所提供的字体文件未附再分发许可。知隅不对这些字体授予额外权利。
+
+Noto Sans SC 2.004-H2 和 Noto Serif SC 2.003-H1
+
+两款字体版权归 Adobe。设计者、制作人员和 SIL 开放字体许可证 1.1 版全文见 OFL.txt。
+知隅将两款可变字体分别转换为两个 WOFF2 子集。带 -UI 的文件包含界面用字和标点，
+另一文件包含 GB 2312 中其余汉字。两份子集都保留原始字重范围和署名。

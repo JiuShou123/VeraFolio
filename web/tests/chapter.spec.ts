@@ -1,11 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
-import { openPane, openRightTab, openScope } from './nav'
+import { chooseStudyMode, openStudyActions, openPane, openRightTab, openScope } from './nav'
 
 test('first visit opens the 408 walkthrough with its full scope visible', async ({ page }) => {
   await page.goto('/')
   const scope = page.getByRole('banner')
   await expect(scope).toContainText('408')
   await expect(scope).toContainText('栈与队列')
+  await openStudyActions(page)
   await expect(scope.getByRole('button', { name: '先学后测', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await openScope(page)
   for (const course of ['数据结构', '计算机组成原理', '操作系统', '计算机网络']) {
@@ -40,7 +41,7 @@ test('citation opens the page with its exact passage marked and restores keyboar
   const trigger = article.getByRole('button', { name: '回到原文' })
   await expect(trigger).toBeVisible()
   await trigger.press('Enter')
-  const evidence = article.getByRole('region', { name: '原文证据' })
+  const evidence = article.getByRole('region', { name: '原文出处' })
   await expect(evidence).toContainText('VeraFolio 数据结构讲义 · 第 1 页')
   await expect(evidence).toContainText('线性表可以限制')
   await expect(evidence.locator('mark')).toHaveText(
@@ -55,7 +56,8 @@ test('circular queue walks 6 to 7 to 0, stops before rear, and changes no study 
   page,
 }) => {
   await page.goto('/')
-  await openRightTab(page, '证据与图示')
+  await openRightTab(page, 'AI 解析与图解')
+  await page.getByText('循环队列示例').click()
   const diagram = page.getByRole('figure', { name: '循环队列图解' })
   await expect(diagram).toBeVisible()
   await expect(diagram).toContainText('front = 6')
@@ -84,7 +86,8 @@ test('circular queue walks 6 to 7 to 0, stops before rear, and changes no study 
   await next.click()
   await page.reload()
   await expect(page.getByRole('heading', { level: 1 })).toContainText('栈与队列的输出顺序')
-  await openRightTab(page, '证据与图示')
+  await openRightTab(page, 'AI 解析与图解')
+  await page.getByText('循环队列示例').click()
   await expect(status).toContainText('当前下标 6 · 已计数 1 / 3')
 })
 
@@ -105,13 +108,14 @@ test('responsive panes and inline controls never obscure the chapter or scope', 
   await page.goto('/')
   const leftPane = page.getByRole('complementary', { name: '资料与目录' })
   const article = page.getByRole('article')
-  const rightPane = page.getByRole('complementary', { name: '证据与账本' })
+  const rightPane = page.getByRole('complementary', { name: '解析与进度' })
   const diagram = page.getByRole('figure')
   await expect(article.getByRole('heading', { level: 1 })).toBeVisible()
   await expect(page.getByRole('banner')).toBeVisible()
   if (page.viewportSize()!.width === 1440) {
     await expect(leftPane).toBeVisible()
     await expect(rightPane).toBeVisible()
+    await page.getByText('循环队列示例').click()
     await expect(diagram).toBeVisible()
     const [left, center, right] = await Promise.all(
       [leftPane, article, rightPane].map(async (pane) => (await pane.boundingBox())!),
@@ -132,7 +136,8 @@ test('responsive panes and inline controls never obscure the chapter or scope', 
     expect(switcherBox.y + switcherBox.height).toBeLessThanOrEqual(leftBox.y + 1)
     await expect(article).toBeHidden()
     await expect(rightPane).toBeHidden()
-    await openRightTab(page, '证据与图示')
+    await openRightTab(page, 'AI 解析与图解')
+    await page.getByText('循环队列示例').click()
     await expect(diagram).toBeVisible()
     const rightBox = (await rightPane.boundingBox())!
     expect(switcherBox.y + switcherBox.height).toBeLessThanOrEqual(rightBox.y + 1)
@@ -145,18 +150,20 @@ test('responsive panes and inline controls never obscure the chapter or scope', 
   await page.screenshot({ path: testInfo.outputPath('workbench.png') })
   await page.getByRole('button', { name: '回到原文' }).click()
   await checkFlow(page)
-  await openRightTab(page, '证据与图示')
+  await openRightTab(page, 'AI 解析与图解')
   await diagram.scrollIntoViewIfNeeded()
   await expect(page.getByRole('banner')).toBeInViewport({ ratio: 1 })
 })
 
 async function checkFlow(page: Page) {
+  await expect(page.locator('dialog[open]')).toHaveCount(0)
   const controls = page.locator('button, select, input, a')
   expect(
     await controls.evaluateAll((elements) =>
       elements
         .filter((element) => {
           for (let node: Element | null = element; node; node = node.parentElement) {
+            if (node instanceof HTMLDialogElement && getComputedStyle(node).display === 'none') continue
             if (['fixed', 'sticky', 'absolute'].includes(getComputedStyle(node).position)) return true
           }
           return element.getBoundingClientRect().right > innerWidth
@@ -220,7 +227,7 @@ test('wide math scrolls in place and long definitions wrap above quiz controls',
   const box = (await formula.boundingBox())!
   expect(box.y + box.height).toBeLessThan((await next.boundingBox())!.y)
   await page.screenshot({ path: info.outputPath('wide-formula.png') })
-  await page.getByRole('button', { name: '直接测' }).click()
+  await chooseStudyMode(page, '直接测')
   const group = page.getByRole('group', { name: /^1\./ })
   const option = group.getByText(definition, { exact: false })
   await option.click()

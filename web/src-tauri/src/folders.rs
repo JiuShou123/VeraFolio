@@ -15,7 +15,6 @@ fn grant(app: &AppHandle, space: &str) -> io::Result<PathBuf> {
         .app_local_data_dir()
         .map_err(io::Error::other)?
         .join("links");
-    fs::create_dir_all(&dir)?;
     Ok(dir.join(id.to_string()))
 }
 
@@ -46,8 +45,9 @@ pub async fn folder_link(
             if folder.parent().is_none() {
                 return Err("Choose a subdirectory".into());
             }
-            fs::write(&link, folder.to_str().ok_or("Invalid folder")?)
-                .map_err(|e| e.to_string())?;
+            let folder = folder.to_str().ok_or("Invalid folder")?;
+            fs::create_dir_all(link.parent().unwrap()).map_err(|e| e.to_string())?;
+            fs::write(&link, folder).map_err(|e| e.to_string())?;
         }
         "forget" => {
             if link.try_exists().map_err(|e| e.to_string())? {

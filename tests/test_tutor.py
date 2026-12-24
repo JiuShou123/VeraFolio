@@ -15,9 +15,10 @@ from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
 from httpx import AsyncClient, ConnectError, MockTransport, Response
 
-from verafolio.main import create_app
+from course import create_app
 from verafolio.sandbox import LocalDeterministicSandboxAdapter
-from verafolio.tutor import DeterministicFakeLLM, OpenAICompatibleLLM
+from verafolio.tutor import OpenAICompatibleLLM
+from fake_llm import DeterministicFakeLLM
 
 
 async def test_health_checks_the_connection_without_returning_personal_data(client):
@@ -36,13 +37,12 @@ async def restarted_server(database_url, **settings):
         **os.environ,
         "VERAFOLIO_DATABASE_URL": database_url,
         "VERAFOLIO_API_PORT": str(port),
-        "VERAFOLIO_FAKE_LLM": "1",
         "ACCESS_TOKEN": "",
         "VERAFOLIO_ACCESS_TOKEN": "",
         **settings,
     }
     with await asyncio.to_thread(
-        subprocess.Popen, [sys.executable, "-m", "verafolio"], env=env, stdout=subprocess.DEVNULL
+        subprocess.Popen, [sys.executable, "-m", "tests.hub"], env=env, stdout=subprocess.DEVNULL
     ) as server:
         try:
             async with AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False) as client:
@@ -1045,6 +1045,7 @@ async def test_middleware_probes_before_switching_and_binds_model_and_language_t
             "sandbox": "ready",
             "native": "blocked",
             "sync": "blocked",
+            "audio": "ready" if before["readiness"]["audio"] == "ready" else "local_fallback",
         }
         assert not calls
         options = {"main": "large", "task": "fast", "embedding": "embed"}

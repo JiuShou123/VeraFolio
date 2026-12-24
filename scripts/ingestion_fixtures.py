@@ -30,6 +30,11 @@ def generate(folder: Path):
     with pymupdf.open() as pdf:
         pdf.new_page().insert_text((40, 50), "潮汐", fontname="china-s")
         pdf.save(folder / "ocean.pdf")
+    with pymupdf.open() as pdf:
+        for number in range(8):
+            pdf.new_page().insert_text((40, 50), f"Reading {number + 1}")
+        pdf.set_toc([[1, "Preface", 1], [1, "Seagrass", 4], [1, "Index", 8]])
+        pdf.save(folder / "textbook.pdf")
     doc = Document()
     doc.add_paragraph(first)
     doc.add_picture(str(diagram))

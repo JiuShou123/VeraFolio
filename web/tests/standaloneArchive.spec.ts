@@ -1,3 +1,4 @@
+import { openSync } from './nav'
 import { expect, test, type Page } from '@playwright/test'
 import { unzipSync, zipSync } from 'fflate'
 import { createHash } from 'node:crypto'
@@ -59,17 +60,10 @@ test(format + ' archives isolate selected spaces, verify bytes and reject unconf
   await peer.close()
 })
 
-async function drawer(page: Page) {
-  await page.getByRole('button',{name:'设置',exact:true}).first().click()
-  const region = page.getByRole('region',{name:'个人设置'})
-  await region.getByText('同步',{exact:true}).click()
-  return region
-}
-
 test('Settings downloads a scoped .verafolio.zip and asks before merging into an existing space', async ({page,browser}) => {
   await seed(page)
   await page.reload()
-  const source = await drawer(page)
+  const source = await openSync(page, '离线归档')
   await source.getByLabel('Astronomy · Moon').check({timeout:2000})
   const download = page.waitForEvent('download')
   await source.getByRole('button',{name:'导出所选空间'}).click()
@@ -78,7 +72,7 @@ test('Settings downloads a scoped .verafolio.zip and asks before merging into an
   const buffer = await readFile(await zip.path())
   const peer = await browser.newPage({viewport:page.viewportSize()!})
   await peer.goto(page.url())
-  const upload = async (data:Buffer) => (await drawer(peer)).getByLabel('导入归档').setInputFiles({
+  const upload = async (data:Buffer) => (await openSync(peer, '离线归档')).getByLabel('导入归档').setInputFiles({
     name:'backup.verafolio.zip',mimeType:'application/zip',buffer:data,
   })
   await Promise.all([peer.waitForEvent('load'),upload(buffer)])

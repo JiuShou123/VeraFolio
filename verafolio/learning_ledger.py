@@ -86,7 +86,7 @@ def submit(
             else None,
             question["verification_status"],
             question.get("variant", False),
-            hints_used=hints_used,
+            hints_used=question["hints_used"] if "hints_used" in question else hints_used,
             solution_viewed=solution_viewed
             or question.get("solution_viewed", False)
             or question["verification_status"] == "user_confirmed",

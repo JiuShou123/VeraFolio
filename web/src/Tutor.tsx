@@ -1,13 +1,43 @@
-import { useLanguage } from './language'
+import { useLanguage, type Translate } from './language'
+import { Eye, Shield } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useContext, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { createPortal } from 'react-dom'
-import { request, tutorStream, type Citation, type TutorPreview, type Workbench } from './api'
+import { Clarifications, ModelConsent, QueuedMessages, TurnNavigator, useFollowups, useReply } from './Conversation'
+import { request, tutorStream, type AskUser, type Citation, type TutorPreview, type Workbench } from './api'
 import { Selectable } from './Selection'
 import { Widget } from './Widget'
-import { Figures, locator, Reading } from './Reading'
+import { Figures, locator, MarkdownText, Reading } from './Reading'
+import { markdown, widgetBlocks } from './markdown'
 import { useDocuments } from './Materials'
 import { Privacy } from './Privacy'
+import { server } from './storage'
+import './tutor.css'
+
+function tutorError(error: Error, t: Translate, action: 'preview' | 'generate') {
+  switch (error.message) {
+    case '请先交卷。': return t('请先交卷。', 'Submit the quiz first.')
+    case '请先选择可用原文。': return t('请先选择可用原文。', 'Select a source in the current scope first.')
+    case '请先核对教材约定。': return t('请先核对教材约定。', 'Check the textbook convention first.')
+    case '请重新核对资料大纲。': return t('请重新核对资料大纲。', 'Review the source outline again.')
+    case '请重新预览。':
+    case '对话已失效，请重新预览。':
+    case '资料或服务已变化，请重新预览。':
+      return t('请重新预览。', 'Review the request again before sending.')
+    case '推理已耗尽输出额度，未生成正文。':
+    case 'Reasoning used all output tokens. No answer was generated.':
+      return t('推理已耗尽输出额度，未生成正文。', 'Reasoning used all output tokens. No answer was generated.')
+    case '授权或资料已变化，生成已停止。':
+    case 'Consent or materials changed. Generation stopped.':
+      return t('授权或资料已变化，生成已停止。', 'Consent or materials changed. Generation stopped.')
+    case '模型服务中断，请重试。':
+    case 'Connection interrupted. Retry.':
+      return t('模型服务中断，请重试。', 'Connection interrupted. Retry.')
+    default: return action === 'preview'
+      ? t('请检查模型设置和连接，重新预览。', 'Check the model settings and connection, then preview again.')
+      : t('生成中断，请检查模型和连接后重试。', 'Generation stopped. Check the model and connection, then retry.')
+  }
+}
 
 export function Consent({ space }: { space: Workbench }) {
   const { t } = useLanguage()
@@ -19,17 +49,17 @@ export function Consent({ space }: { space: Workbench }) {
   })
   return (
     <div className="om-panel-card">
-      <div className="om-section-header">
-        <span className="om-section-title">{t('空间级外发授权', 'Sharing consent for this space')}</span>
+      <div className="om-section-header flex-wrap">
+        <span className="om-section-title"><Shield aria-hidden />{t('空间级外发授权', 'Sharing consent')}</span>
         <span
           aria-live="polite"
-          className={space.outbound_consent ? 'om-badge om-badge-ok' : 'om-badge om-badge-warn'}
+          className={space.outbound_consent ? 'om-badge om-badge-ok' : 'om-muted-note'}
         >
-          {space.outbound_consent ? t('本空间已授权外发', 'Sharing authorized') : t('本空间尚未授权外发', 'Sharing not authorized')}
+          {space.outbound_consent ? t('本空间已授权外发', 'Authorized') : t('本空间尚未授权外发', 'Not authorized')}
         </span>
       </div>
       <p className="om-muted-note">
-        {t('外发授权仅对当前空间生效。未授权时，本地检索与已核验练习仍可离线使用。', 'Consent applies only to this space. Local search and verified practice work offline without consent.')}
+        {t('授权仅对当前空间生效。本地检索与已核验练习可离线使用。', 'Consent applies only to this space. Local search and verified practice work offline.')}
       </p>
       {space.outbound_consent && (
         <button className="self-start" disabled={revoke.isPending} onClick={() => revoke.mutate()}>
@@ -66,6 +96,7 @@ function TutorSession({ space, task, prefill, doubt, topic, draft, setDraft }: T
 }) {
   const { t, output } = useLanguage()
   const [role, setRole] = useState('main')
+  const [backups, setBackups] = useState<number[]>([])
   const privacy = useContext(Privacy)
   const previewHost = privacy?.preview
   const input = useRef<HTMLInputElement>(null)
@@ -74,20 +105,37 @@ function TutorSession({ space, task, prefill, doubt, topic, draft, setDraft }: T
   const review = useRef<HTMLElement>(null)
   const reply = useRef<HTMLElement>(null)
   const client = useQueryClient()
-  const [progress, setProgress] = useState('')
-  const [answer, setAnswer] = useState('')
+  const chat = !task && !topic
+  const live = useReply()
+  const followups = useFollowups()
+  const [turns,setTurns] = useState<{
+    question: string; text: string; cards: AskUser[]; context?: string; citations: Citation[]
+  }[]>([])
+  const complete = useRef<HTMLElement>(null)
+  const focusReply = useRef(false)
+  useEffect(()=>{
+    if (focusReply.current) complete.current?.focus()
+    focusReply.current = false
+  },[turns])
   const controller = useRef<AbortController | null>(null)
   useEffect(() => () => controller.current?.abort(), [])
   const generate = useMutation({
     networkMode: 'always',
     gcTime: 0,
-    mutationFn: (token: string) => {
-      setProgress(t('正在连接模型…', 'Connecting to model…'))
-      setAnswer('')
+    mutationFn: async (token: string) => {
       controller.current = new AbortController()
-      return tutorStream(space.id, token, controller.current.signal, setProgress, (text) =>
-        setAnswer((value) => value + text),
-      )
+      const { signal } = controller.current
+      const stream = live.start(signal)
+      const result = await tutorStream(space.id, token, signal, stream.progress, stream.answer, stream.onAsk, backups)
+      signal.throwIfAborted()
+      return { ...result, ...stream.result() }
+    },
+    onSuccess: result=>{
+      if (!chat) return
+      focusReply.current = !!reply.current?.contains(document.activeElement)
+      const question = preview.variables!
+      setTurns(previous=>[...previous,{...result,question}])
+      setDraft('')
     },
     onSettled: () => {
       if (reply.current?.contains(document.activeElement)) reply.current.focus()
@@ -99,11 +147,12 @@ function TutorSession({ space, task, prefill, doubt, topic, draft, setDraft }: T
     gcTime: 0,
     // The server replaces the one token shared by all tutors in a space.
     scope: { id: 'preview/' + space.id },
-    onMutate: () => generate.reset(),
+    onMutate: () => { generate.reset(); setBackups([]) },
     mutationFn: (subject: string) => {
       privacy?.setPreviewToken()
       return request<TutorPreview>('/' + space.id + '/tutor/preview', 'POST', {
         ...(topic ? { topic } : { query: subject, task }),
+        context: turns.at(-1)?.context,
         model_role: role,
         output_language: output,
       })
@@ -122,11 +171,17 @@ function TutorSession({ space, task, prefill, doubt, topic, draft, setDraft }: T
     if (generate.isIdle) preview.reset()
     input.current!.focus()
   }
+  function resetConversation() {
+    preview.reset()
+    generate.reset()
+    setTurns([])
+    followups.clear()
+  }
   useImperativeHandle(prefill, () => ask)
   useEffect(() => {
     if (!space.outbound_consent) {
       controller.current?.abort()
-      preview.reset()
+      resetConversation()
     }
   }, [space.outbound_consent])
   useEffect(() => {
@@ -137,6 +192,12 @@ function TutorSession({ space, task, prefill, doubt, topic, draft, setDraft }: T
       <p>{t('服务提供方 ·', 'Provider ·')} {data.provider}</p>
       <p>{t('模型 ·', 'Model ·')} {data.model}</p>
       <p className="whitespace-pre-wrap">{topic ? t('生成变式', 'Generate variant') : t('问题', 'Question')} · {preview.variables}</p>
+      {data.history.length > 0 && <details>
+        <summary>{t('将一起发送的对话','Previous messages to share')} · {data.history.length}</summary>
+        {data.history.map(({role,content},i)=><p key={i} className="whitespace-pre-wrap">
+          <strong>{role === 'user' ? t('你','You') : t('回答','Assistant')} · </strong>{content}
+        </p>)}
+      </details>}
       {data.playbook && <pre className="whitespace-pre-wrap wrap-anywhere">{data.playbook}</pre>}
       <details>
         <summary>{t('资料清单', 'Source inventory')} · {data.manifest.count} · {data.manifest.index_health === 'ready'
@@ -155,48 +216,21 @@ function TutorSession({ space, task, prefill, doubt, topic, draft, setDraft }: T
   )
   return (
     <section className="tutor" aria-label={topic ? t('AI 出题', 'AI questions') : t('AI 辅导', 'AI tutor')}>
-      {!topic && (
-        <div className="flex flex-wrap items-end gap-2">
-          <label>
-            {t('使用模型', 'Use model')}
-            <select className="min-h-11 rounded-lg border px-2" disabled={pending} value={role}
-              onChange={event => {
-                setRole(event.target.value)
-                preview.reset()
-              }}>
-              <option value="main">{t('主模型', 'Main model')}</option>
-              <option value="task">{t('任务模型', 'Task model')}</option>
-            </select>
-          </label>
-          {!doubt && role === 'task' && [
-            t('为本页拟标题', 'Name this page'),
-            t('整理成闪卡', 'Format a flashcard'),
-            t('修正排版', 'Fix formatting'),
-          ].map(task => (
-            <button type="button" key={task} disabled={pending} onClick={() => {
-              setDraft(task)
-              input.current!.focus()
-              preview.reset()
-            }}>{task}</button>
-          ))}
-        </div>
-      )}
       <form
-        className={!doubt && !topic ? 'follow-up' : undefined}
+        className={topic ? undefined : 'tutor-compose'}
         onSubmit={(event) => {
           event.preventDefault()
           preview.mutate(topic ?? doubt ?? draft.trim())
         }}
       >
         {!doubt && !topic && (
-          <label>
+          <label className="tutor-question">
             {t('向 AI 追问', 'Ask the tutor')}
             <input
               ref={input}
               required
               maxLength={500}
               pattern=".*\S.*"
-              placeholder={t('输入问题', 'Enter a question')}
               readOnly={pending}
               value={draft}
               onChange={(event) => {
@@ -206,28 +240,64 @@ function TutorSession({ space, task, prefill, doubt, topic, draft, setDraft }: T
             />
           </label>
         )}
-        <button disabled={pending} ref={trigger}>
+        {!topic && (
+          <>
+            <label>
+              <span className="sr-only">{t('使用模型', 'Use model')}</span>
+              <select disabled={pending} value={role}
+                onChange={event => {
+                  setRole(event.target.value)
+                  resetConversation()
+                }}>
+                <option value="main">{t('主模型', 'Main model')}</option>
+                <option value="task">{t('任务模型', 'Task model')}</option>
+              </select>
+            </label>
+            {!!turns.length && <button type="button" disabled={pending} onClick={resetConversation}>
+              {t('清空对话上下文','Clear conversation context')}
+            </button>}
+            {!doubt && role === 'task' && [
+              t('为本页拟标题', 'Name this page'),
+              t('整理成闪卡', 'Format a flashcard'),
+              t('修正排版', 'Fix formatting'),
+            ].map(task => (
+              <button type="button" key={task} disabled={pending} onClick={() => {
+                setDraft(task)
+                input.current!.focus()
+                preview.reset()
+              }}>{task}</button>
+            ))}
+          </>
+        )}
+        <button type="submit" disabled={pending} ref={trigger}>
+          {!topic && <Eye aria-hidden />}
           {topic
             ? space.material_space && space.cards.length ? t('生成本页变式', 'Generate a variant for this page') : t('生成新变式 · ', 'Generate a new variant · ') + topic
             : doubt ? t('预览追问', 'Preview follow-up') : t('预览外发', 'Preview request')}
         </button>
       </form>
       {preview.error && (
-        <p role="alert">{preview.error instanceof TypeError ? t('连接失败，请重新预览。', 'Connection failed. Preview again.') : preview.error.message}</p>
+        <p role="alert">{tutorError(preview.error, t, 'preview')}</p>
       )}
       {passages && previewHost && createPortal(
         <section className="om-panel-card" aria-label={t('待外发片段', 'Passages to share')}>
           <h2>{t('待外发片段', 'Passages to share')}</h2>
           {passages}
-          <p className="om-muted-note">{t('请回到学习主区确认或取消外发。', 'Return to Study to confirm or cancel.')}</p>
+          <p className="om-muted-note">{t('请回到「学习」确认或取消外发。', 'Return to Study to confirm or cancel.')}</p>
         </section>,
         previewHost,
       )}
       {data && passages && (
-        <section className="detail" aria-label={t('外发预览', 'Request preview')} ref={review} tabIndex={-1}>
+        <section className="tutor-preview" aria-label={t('外发预览', 'Request preview')} ref={review} tabIndex={-1}>
           <h2>{t('外发预览', 'Request preview')}</h2>
           {passages}
-          <p>{t('确认后将发送以上', 'Confirm to send this ')}{topic ? t('出题要求', 'question request') : t('问题', 'Question')}{t('和原文片段。撤销授权可阻止后续外发，已发送的内容无法收回。', ' and the passages above. Revoking consent blocks future requests. Sent content cannot be recalled.')}</p>
+          <ModelConsent data={data} selected={backups} change={setBackups}/>
+          <p>
+            {data.passages.length
+              ? t('确认后将发送以上请求、资料清单和原文片段。', 'Confirm to send the request, source inventory and passages above. ')
+              : t('确认后将发送以上问题和资料清单。', 'Confirm to send the question and source inventory above. ')}
+            {t('撤销授权可阻止后续外发，已发送的内容无法收回。', 'Revoking consent blocks future requests. Sent content cannot be recalled.')}
+          </p>
           <div className="flex flex-wrap gap-x-2">
             <button
               onClick={() => {
@@ -244,12 +314,25 @@ function TutorSession({ space, task, prefill, doubt, topic, draft, setDraft }: T
           </div>
         </section>
       )}
+      {turns.length > 0 && <TurnNavigator questions={turns.map(turn=>turn.question)}>
+        {turns.map((turn,i)=>{
+          const latest = i===turns.length-1 && generate.isSuccess
+          return <section className="detail" key={i} tabIndex={-1} ref={latest ? complete : undefined}
+            aria-label={latest ? t('AI 回答','AI answer') : t('历史回答 ','Previous answer ') + (i+1)}>
+            <p data-question tabIndex={-1} className="vf-question">{turn.question}</p>
+            {latest && <p role="status">{t('回答完成','Answer complete')}</p>}
+            <WidgetText text={turn.text} space={space} onPrompt={doubt ? undefined : ask}/>
+            <Clarifications cards={turn.cards} draft={false} submit={followups.add}/>
+            <CitedPassages citations={turn.citations} />
+          </section>
+        })}
+      </TurnNavigator>}
       {data && generate.isError && controller.current?.signal.aborted ? (
         <p role="status">{t('已取消生成。', 'Generation cancelled. ')}{!topic && t('问题已保留。', 'Your question is saved.')}</p>
-      ) : data && !generate.isIdle && (
+      ) : data && !generate.isIdle && !(chat && generate.isSuccess) && (
         <section className="detail" aria-label={topic ? t('变式生成', 'Variant generation') : t('AI 回答', 'AI answer')} ref={reply} tabIndex={-1}>
           {!generate.error && (
-            <p role="status">{generate.isPending ? progress : topic ? t('生成完成，正在打开练习…', 'Ready. Opening practice…') : t('回答完成', 'Answer complete')}</p>
+            <p role="status">{generate.isPending ? live.progress : topic ? t('生成完成，正在打开练习…', 'Ready. Opening practice…') : t('回答完成', 'Answer complete')}</p>
           )}
           {generate.isPending && (
             <button
@@ -264,29 +347,35 @@ function TutorSession({ space, task, prefill, doubt, topic, draft, setDraft }: T
           )}
           {generate.error ? (
             <>
-              <p role="alert">
-                {generate.error instanceof TypeError || generate.error instanceof SyntaxError
-                  ? t('连接中断，请重试。', 'Connection interrupted. Retry.')
-                  : generate.error.message}
-              </p>
+              <p role="alert">{tutorError(generate.error, t, 'generate')}</p>
               <button onClick={() => generate.mutate(data.token)}>{t('重试生成', 'Retry generation')}</button>
             </>
           ) : !topic && (
             <>
-              <WidgetText text={answer} space={space} onPrompt={doubt ? undefined : ask} />
-              {generate.data?.citations.map((source, index) => (
-                <div key={index}>
-                  <h3>{source.document} · {locator(t, source)}</h3>
-                  <Figures citation={source} />
-                  <Reading citation={source} />
-                </div>
-              ))}
+              <WidgetText text={live.text} space={space} onPrompt={doubt ? undefined : ask} />
+              <Clarifications cards={generate.data?.cards ?? live.cards} draft={generate.isPending} submit={followups.add}/>
+              {generate.data && <CitedPassages citations={generate.data.citations}/>}
             </>
           )}
         </section>
       )}
+      {chat && <QueuedMessages busy={generate.isPending} followups={followups}
+        reviewing={preview.isPending || !!passages} review={text=>{
+          if (draft.trim() && draft !== text && !doubt) followups.add(draft)
+          setDraft(text)
+          preview.mutate(text)
+        }}/>}
     </section>
   )
+}
+
+function CitedPassages({ citations }: { citations: Citation[] }) {
+  const { t } = useLanguage()
+  return citations.map((source, index) => <div key={index}>
+    <h3>{source.document} · {locator(t, source)}</h3>
+    <Figures citation={source} />
+    <Reading citation={source} />
+  </div>)
 }
 
 export function WidgetText({ text, space, onPrompt, citation, offset, field }: {
@@ -297,29 +386,30 @@ export function WidgetText({ text, space, onPrompt, citation, offset, field }: {
   const [question, setQuestion] = useState<{ context: string; draft: string }>()
   const draft = question?.context === text ? question.draft : undefined
   const maxWidgets = 8
-  const fence = /^```(?:verafolio|openmind)-(\w+)[ \t]*\r?\n([\s\S]*?)^```[ \t]*\r?$/gm
-  const blocks = text.split(fence)
-  const starts = [0, ...Array.from(text.matchAll(fence), match => match.index + match[0].length)]
   return <>
-    {blocks.map((part, index) => {
-      if (index % 3 === 0 && part.trim()) {
-        const prose = <p key={index} className="whitespace-pre-wrap">{part}</p>
+    {widgetBlocks(text).map(({ text: part, kind, start }, index) => {
+      if (!kind) {
+        if (!part.trim()) return null
+        const prose = field === 'source' && citation && markdown.test(citation.document)
+          ? <MarkdownText text={part} first={index === 0} />
+          : <p key={index} className="reader-prose whitespace-pre-wrap">{part}</p>
         if (!citation) return prose
-        const start = (offset ?? 0) + Array.from(text.slice(0, starts[index / 3])).length
-        return <Selectable key={index} citation={citation} field={field} offset={start}>{prose}</Selectable>
+        const from = (offset ?? 0) + Array.from(text.slice(0, start)).length
+        return <Selectable key={index} citation={citation} field={field} offset={from}>{prose}</Selectable>
       }
-      if (index % 3 !== 1) return null
-      const ordinal = (index - 1) / 3
+      const ordinal = (index - 1) / 2
       if (ordinal > maxWidgets) return null
       if (ordinal === maxWidgets) return <p key={index} role="alert">
         {t('每段最多显示 8 个图示，请拆分资料。', 'Split this passage to display more than 8 diagrams.')}
       </p>
-      return <Widget key={index} kind={part} source={blocks[index + 1]}
+      return <Widget key={index} kind={kind} source={part}
         onPrompt={onPrompt ?? (draft => setQuestion({ context: text, draft }))} />
     })}
     {draft && (space.tutor_available && !space.quiz_pending
       ? <Tutor key={draft} initial={draft} space={space} />
       : <label>{t('向 AI 追问', 'Ask the tutor')}<input readOnly value={draft} className="max-w-full" />
-        {t('请在设置中配置模型，回到精读页后追问。', 'Configure a model in Settings and return to reading to ask this question.')}</label>)}
+        {space.quiz_pending ? t('交卷后可追问。', 'Submit the quiz before asking.')
+          : server ? t('请先在服务器配置模型。', 'Set up a model on the server first.')
+          : t('请在「设置」的「模型与检索」中连接模型，再回到精读页追问。', 'Open Models and retrieval in Settings, connect a model and return to reading.')}</label>)}
   </>
 }

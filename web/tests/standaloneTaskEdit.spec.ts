@@ -1,0 +1,26 @@
+import { expect, test } from '@playwright/test'
+import { openStudyTool } from './nav'
+
+test('editing a task in place keeps the new task draft separate offline', async ({ page }) => {
+  await page.goto('/')
+  await openStudyTool(page, '错题本与计划')
+  const plan = page.getByRole('region', { name: '复习与计划' })
+  await plan.getByRole('button', { name: '看板' }).click()
+  await page.context().setOffline(true)
+  const draft = plan.getByRole('form', { name: '新建任务' }).getByLabel('任务名称')
+  await draft.fill('复习栈')
+  await plan.getByRole('button', { name: '添加任务' }).click()
+  const card = plan.getByRole('group', { name: '复习栈' })
+  await expect(card).toBeVisible()
+  await draft.fill('复习队列')
+  await card.getByRole('button', { name: '编辑任务' }).click()
+  await expect(draft).toHaveValue('复习队列')
+  const title = card.getByLabel('任务名称')
+  await expect(title).toBeFocused()
+  await title.press('ArrowRight')
+  await title.fill('复习顺序栈')
+  await card.getByRole('button', { name: '保存' }).click()
+  const todo = plan.getByRole('region', { name: '待办' })
+  await expect(todo.getByRole('group', { name: '复习顺序栈' })).toBeFocused()
+  await expect(draft).toHaveValue('复习队列')
+})

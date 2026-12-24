@@ -150,6 +150,15 @@ export async function search(space: Space, query: string, approval: Approval): P
   const { version, active } = state(space)
   const units = eligible(space)
   if (!units.length) return []
+  const words = new Intl.Segmenter('zh-CN', { granularity: 'word' })
+  const terms = new Set([...words.segment(query)].filter(w => w.isWordLike && w.segment.length > 1).map(w => w.segment))
+  const titles = new Map<string, boolean>()
+  const outline = new Set(units.filter(unit => {
+    const title = unit.label.split(' · ').slice(1).join(' · ').toLowerCase()
+    if (!title) return false
+    if (!titles.has(title)) titles.set(title, title.includes(query) || [...words.segment(title)].some(w => terms.has(w.segment)))
+    return titles.get(title)
+  }))
   const points = units.flatMap(u => u.point?.version === version ? [u.point] : [])
   const scores = new Map<string,number>()
   if (points.length && (active.provider === 'local' || active.endpoint === externalEmbedding()?.endpoint)) {
@@ -160,7 +169,7 @@ export async function search(space: Space, query: string, approval: Approval): P
   return units.map(unit => {
     const score = unit.point && scores.get(unit.point.id)
     const match = unit.text.toLowerCase().includes(query.toLowerCase())
-    return { unit, score: (match ? 1 : 0) + (score ?? 0) }
+    return { unit, score: Number(outline.has(unit)) + (match ? 1 : 0) + (score ?? 0) }
   }).filter(hit => hit.score > 0).sort((a,b) => b.score - a.score).slice(0,5)
     .map(({ unit: { document_id, page, text, label, figure_hashes } }) => ({
       document_id, document: documents.get(document_id)!, page, label, figure_hashes, page_text: text, passage: text,

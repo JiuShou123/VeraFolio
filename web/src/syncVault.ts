@@ -1,44 +1,38 @@
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { Workspace } from './localVault'
+import type { LocalLink } from './sources'
 import type { LocalVaultPort } from './sqlite'
 import { indexDocument, purgeSlots, purgeDocument } from './retrieval'
 import { revoke } from './providers'
 import { forgetFolder } from './folders'
-import { tables, start, tick, mergeSync, project, type SyncEnvelope } from './syncEngine'
+import { tables, start, tick, mergeSync, compactDocuments, project, type SyncEnvelope } from './syncEngine'
 import { changed } from './syncStatus'
 
 type Writes = Record<string, Record<string, string | null>>
-type Edit = { id: string; subject: string; chapter: string; session: string; writes: Writes; replace?: boolean }
+type LinkUpdate = Pick<LocalLink,'id'|'manifest'|'due'>
+type Edit = { link?: LinkUpdate; id: string; subject: string; chapter: string; session: string; writes: Writes; replace?: boolean }
 type Blobs = Record<string, string>
 type Clock = SyncEnvelope['hlc']
 export type Archive = { events: SyncEnvelope[]; blobs: Blobs }
 
-export async function installSync(db: LocalVaultPort) {
+export async function installSync(db: LocalVaultPort, version:number, repair:Repair) {
   await db.execute('CREATE TABLE IF NOT EXISTS sync_device (id TEXT PRIMARY KEY, hlc TEXT NOT NULL)')
   await db.execute("INSERT INTO sync_device SELECT ?, '[0,0]' WHERE NOT EXISTS(SELECT * FROM sync_device)", [crypto.randomUUID()])
   await db.execute(`CREATE TABLE IF NOT EXISTS sync_envelopes (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT UNIQUE NOT NULL, space_id TEXT NOT NULL,
     tombstone INTEGER NOT NULL, body TEXT NOT NULL)`)
   await db.execute('CREATE INDEX IF NOT EXISTS sync_scope ON sync_envelopes(space_id)')
-  await db.execute('CREATE TABLE IF NOT EXISTS sync_blobs (hash TEXT PRIMARY KEY, data TEXT NOT NULL)')
+  if (!isTauri()) await db.execute('CREATE TABLE IF NOT EXISTS sync_blobs (hash TEXT PRIMARY KEY, data TEXT NOT NULL)')
   await db.execute('CREATE TABLE IF NOT EXISTS sync_cursor (endpoint TEXT PRIMARY KEY, cursor INTEGER NOT NULL, seq INTEGER NOT NULL)')
   await db.execute('CREATE TABLE IF NOT EXISTS sync_commit (data TEXT NOT NULL)')
   await db.execute('DROP TRIGGER IF EXISTS apply_writes')
   await db.execute('DROP TRIGGER IF EXISTS commit_sync')
-  // SQLx may route separate statements to different connections. The trigger commits the whole batch.
-  await db.execute(`CREATE TRIGGER commit_sync AFTER INSERT ON sync_commit BEGIN
+  const appendEvents = `
     UPDATE sync_device SET hlc=json_extract(NEW.data,'$.hlc');
-    DELETE FROM sync_envelopes WHERE event_id IN (SELECT value FROM json_each(NEW.data,'$.forgotten'));
-    DELETE FROM memory WHERE space_id IN
-      (SELECT value->>'space_id' FROM json_each(NEW.data,'$.events') WHERE value->>'entity_kind'='memory' AND value->>'op'='delete');
     INSERT INTO sync_envelopes(event_id, space_id, tombstone, body)
       SELECT value->>'event_id', value->>'space_id', value->>'entity_kind'='spaces' AND value->>'op'='delete', value
-      FROM json_each(NEW.data,'$.events');
-    INSERT OR IGNORE INTO sync_blobs SELECT key, value FROM json_each(NEW.data,'$.blobs');
-    INSERT INTO spaces(id,subject,chapter,session)
-      SELECT value->>'id',value->>'subject',value->>'chapter',value->>'session'
-      FROM json_each(NEW.data,'$.edits') WHERE true
-      ON CONFLICT(id) DO UPDATE SET session=excluded.session;
-    ${[...tables,'figures'].map(table => `
+      FROM json_each(NEW.data,'$.events');`
+  const updateRows = (table:string) => `
       DELETE FROM ${table} WHERE space_id IN
         (SELECT value->>'id' FROM json_each(NEW.data,'$.edits') WHERE value->>'replace');
       DELETE FROM ${table} WHERE (space_id,id) IN
@@ -47,20 +41,70 @@ export async function installSync(db: LocalVaultPort) {
       INSERT INTO ${table} (space_id,id,body)
         SELECT e.value->>'id', w.key, w.value FROM json_each(NEW.data,'$.edits') e,
           json_each(e.value, '$.writes.${table}') w WHERE w.value IS NOT NULL
-        ON CONFLICT(space_id,id) DO UPDATE SET body=excluded.body;`).join('')}
+        ON CONFLICT(space_id,id) DO UPDATE SET body=excluded.body;`
+  // Pen lifts can commit their HLC, log and strokes without opening every other table.
+  await db.execute('CREATE VIEW IF NOT EXISTS stroke_commit(data) AS SELECT NULL WHERE 0')
+  await db.execute('DROP TRIGGER IF EXISTS commit_strokes')
+  await db.execute(`CREATE TRIGGER commit_strokes INSTEAD OF INSERT ON stroke_commit BEGIN
+    ${appendEvents}
+    ${updateRows('strokes')}
+  END`)
+  // SQLx may route separate statements to different connections. The trigger commits the whole batch.
+  await db.execute(`CREATE TRIGGER commit_sync AFTER INSERT ON sync_commit BEGIN
+    DELETE FROM sync_envelopes WHERE event_id IN (SELECT value FROM json_each(NEW.data,'$.forgotten'));
+    DELETE FROM memory WHERE space_id IN
+      (SELECT value->>'space_id' FROM json_each(NEW.data,'$.events') WHERE value->>'entity_kind'='memory' AND value->>'op'='delete');
+    ${appendEvents}
+    INSERT OR IGNORE INTO sync_blobs SELECT key, value FROM json_each(NEW.data,'$.blobs');
+    INSERT INTO spaces(id,subject,chapter,session)
+      SELECT value->>'id',value->>'subject',value->>'chapter',value->>'session'
+      FROM json_each(NEW.data,'$.edits') WHERE true
+      ON CONFLICT(id) DO UPDATE SET session=excluded.session;
+    ${[...tables,'figures'].map(updateRows).join('')}
+    UPDATE linked_sources SET
+      manifest = e.value->>'$.link.manifest', due = e.value->>'$.link.due', failed = 0, pending_index_rebuild = 0
+      FROM json_each(NEW.data,'$.edits') AS e
+      WHERE linked_sources.space_id = e.value->>'id' AND linked_sources.id = e.value->>'$.link.id';
     DELETE FROM spaces WHERE id IN (SELECT space_id FROM sync_envelopes WHERE tombstone);
     DELETE FROM sync_envelopes WHERE NOT tombstone AND space_id IN (SELECT space_id FROM sync_envelopes WHERE tombstone);
     DELETE FROM sync_blobs WHERE json_extract(NEW.data,'$.purge') AND hash NOT IN
       (SELECT value FROM sync_envelopes,json_each(body,'$.blob_hashes'));
     INSERT OR REPLACE INTO sync_cursor SELECT value->>'endpoint', value->>'cursor',
-      (SELECT MAX(seq) FROM sync_envelopes) FROM json_each(NEW.data,'$.cursors');
+      (SELECT COALESCE(MAX(seq),0) FROM sync_envelopes) FROM json_each(NEW.data,'$.cursors');
     DELETE FROM sync_commit WHERE rowid=NEW.rowid;
   END`)
+  if (version === 3) {
+    const rows = await db.select<{body:string}>(`SELECT body FROM sync_envelopes WHERE space_id IN
+      (SELECT space_id FROM sync_envelopes WHERE body->>'entity_kind'='documents' AND body->>'op'='delete')`)
+    const prior:SyncEnvelope[] = rows.map(r => JSON.parse(r.body))
+    const forgotten = removedEvents(prior, compactDocuments(prior))
+    if (forgotten.length) {
+      const [device] = await db.select<{hlc:string}>('SELECT hlc FROM sync_device')
+      await write(db, {events:[],blobs:{}}, JSON.parse(device.hlc), [], [], forgotten)
+    }
+  }
+  if (version === 3 || version === 4) {
+    const affected = await db.select<{space_id:string}>(`SELECT DISTINCT space_id FROM attempts
+      JOIN spaces ON spaces.id=attempts.space_id
+      GROUP BY space_id, body->>'batch_token', body->>'question_id'
+      HAVING COUNT(*)>1 OR (session->>'$.batch.submitted'=0 AND session->>'$.batch.batch_token'=body->>'batch_token')`)
+    if (affected.length) await replaySpaces(db, repair, new Set(affected.map(row=>row.space_id)), [], {})
+  }
+}
+
+function removedEvents(prior:SyncEnvelope[], retained:SyncEnvelope[]) {
+  const ids = new Set(retained.map(e => e.event_id))
+  return prior.filter(e => !ids.has(e.event_id)).map(e => e.event_id)
 }
 
 async function write(db: LocalVaultPort, batch: Archive, hlc: Clock, edits: Edit[], cursors: object[] = [], forgotten:string[] = []) {
-  const purge = batch.events.some(e => e.entity_kind === 'spaces' && e.op === 'delete')
-  await db.execute('INSERT INTO sync_commit VALUES(?)', [JSON.stringify({ ...batch, hlc, edits, purge, cursors, forgotten })])
+  const purge = forgotten.length > 0 || batch.events.some(e => e.entity_kind === 'spaces' && e.op === 'delete')
+  const data = { ...batch, hlc, edits, purge, cursors, forgotten }
+  if (isTauri() && (purge || Object.keys(batch.blobs).length)) await invoke('commit_vault', {batch:data})
+  else if (edits.length === 1 && !edits[0].replace && !edits[0].link && batch.events.length &&
+           batch.events.every(event => event.entity_kind === 'strokes'))
+    await db.execute('INSERT INTO stroke_commit VALUES(?)', [JSON.stringify(data)])
+  else await db.execute('INSERT INTO sync_commit VALUES(?)', [JSON.stringify(data)])
   if (batch.events.length) changed()
 }
 
@@ -79,9 +123,16 @@ export async function encode(file: Blob) {
   return url.slice(url.indexOf(',') + 1)
 }
 
+export async function readBlob(db: LocalVaultPort, hash: string) {
+  if (isTauri()) return invoke<string>('read_blob', {hash})
+  const [row] = await db.select<{data:string}>('SELECT data FROM sync_blobs WHERE hash=?',[hash])
+  return row.data
+}
+
 export async function snapshot(db: LocalVaultPort): Promise<Archive> {
   const rows = await db.select<{ body: string }>('SELECT body FROM sync_envelopes ORDER BY seq')
   const blobs = await db.select<{ hash: string; data: string }>('SELECT hash,data FROM sync_blobs')
+  if (isTauri()) for (const blob of blobs) blob.data = await readBlob(db, blob.hash)
   return { events: rows.map(r => JSON.parse(r.body)), blobs: Object.fromEntries(blobs.map(b => [b.hash,b.data])) }
 }
 
@@ -123,7 +174,9 @@ export function editSpace(db: LocalVaultPort, space: Workspace, create = false, 
   const prior = new Map(tables.map(table => [table, new Map<string,string>(
     create ? [] : space[table].map(row => [row.id, JSON.stringify(row)] as const))]))
 
-  async function commit(figures: Writes[string] = {}, source?: Source, remove = false) {
+  async function commit({ figures = {}, source, remove, link }: {
+    figures?: Writes[string]; source?: Source; remove?: boolean; link?: LinkUpdate
+  } = {}) {
     const device = current ?? (await db.select<{id:string;hlc:string}>('SELECT * FROM sync_device'))[0]
     let hlc: Clock = JSON.parse(device.hlc)
     const events: SyncEnvelope[] = []
@@ -166,9 +219,15 @@ export function editSpace(db: LocalVaultPort, space: Workspace, create = false, 
         for (const key of before.keys()) changes[key] = null
         if (Object.keys(changes).length) writes[table] = changes
       }
-      edits.push({id,subject,chapter,session:JSON.stringify(space.session),writes})
+      edits.push({id,subject,chapter,session:JSON.stringify(space.session),writes,link})
     }
-    await write(db, {events,blobs}, hlc, edits)
+    let forgotten:string[] = []
+    if (events.some(e => e.entity_kind === 'documents' && e.op === 'delete')) {
+      const rows = await db.select<{body:string}>('SELECT body FROM sync_envelopes WHERE space_id=?',[id])
+      const prior:SyncEnvelope[] = rows.map(r => JSON.parse(r.body))
+      forgotten = removedEvents(prior, compactDocuments([...prior,...events]))
+    }
+    await write(db, {events,blobs}, hlc, edits, [], forgotten)
   }
   return {space, commit}
 }
@@ -189,26 +248,27 @@ export async function mergeArchive(db: LocalVaultPort, incoming: Archive, repair
   const stored = await db.select<{ hash: string }>('SELECT hash FROM sync_blobs')
   const present = new Set(stored.map(b => b.hash))
   for (const hash of hashes) if (!present.has(hash) && !Object.hasOwn(blobs,hash)) throw new Error('Missing blob')
+  const pending = mergeSync(events)
+  await replaySpaces(db, repair, new Set(pending.map(e=>e.space_id)), pending, blobs, cursor)
+}
 
+async function replaySpaces(db: LocalVaultPort, repair: Repair, ids:Set<string>, pending:SyncEnvelope[], blobs:Blobs, cursor?: Cursor) {
   const [device] = await db.select<{hlc:string}>('SELECT hlc FROM sync_device')
   let hlc: Clock = JSON.parse(device.hlc)
   const changes: SyncEnvelope[] = []
   const edits: Edit[] = []
   const deleted: string[] = []
   const forgotten:string[] = []
-  const pending = mergeSync(events)
-  for (const id of new Set(pending.map(e => e.space_id))) {
+  const projected: { space: Workspace; mime: Map<string,unknown> }[] = []
+  for (const id of ids) {
     const rows = await db.select<{body:string}>('SELECT body FROM sync_envelopes WHERE space_id=?',[id])
     const local: SyncEnvelope[] = rows.map(r => JSON.parse(r.body))
     const known = new Set(local.map(e => e.event_id))
-    const union = mergeSync([...local,...pending.filter(e => e.space_id === id)])
+    const union = compactDocuments(mergeSync([...local,...pending.filter(e => e.space_id === id)]))
     const added = union.filter(e => !known.has(e.event_id))
-    if (!added.length) continue
-    if (added.some(e => e.entity_kind === 'memory' && e.op === 'delete')) {
-      const retained = new Set(union.map(e => e.event_id))
-      for (const e of local) if (!retained.has(e.event_id)) forgotten.push(e.event_id)
-    }
-    const remote = added.at(-1)!.hlc
+    if (pending.length && !added.length) continue
+    forgotten.push(...removedEvents(local, union))
+    const remote = union.at(-1)!.hlc
     if (remote[0] > hlc[0] || (remote[0] === hlc[0] && remote[1] > hlc[1])) hlc = remote
     const space = project(union)
     if (!space) {
@@ -218,6 +278,12 @@ export async function mergeArchive(db: LocalVaultPort, incoming: Archive, repair
     }
     changes.push(...added)
     repair(space, union.at(-1)!.event_id)
+    const mime = new Map(union.filter(e => e.entity_kind === 'figures').map(e => [e.entity_id,e.payload.mime]))
+    projected.push({space,mime})
+  }
+  // Validate every merged space before removing any external index entries.
+  for (const {space,mime} of projected) {
+    const {id} = space
     const [previous] = await db.select<{session:string}>('SELECT session FROM spaces WHERE id=?',[id])
     if (previous) {
       space.session.index = JSON.parse(previous.session).index
@@ -236,9 +302,8 @@ export async function mergeArchive(db: LocalVaultPort, incoming: Archive, repair
       for (const doc of space.documents) await indexDocument(db,space,{},doc.id)
     }
     const figures: Writes[string] = {}
-    const mime = new Map(union.filter(e => e.entity_kind === 'figures').map(e => [e.entity_id,e.payload.mime]))
     for (const hash of new Set(space.units.flatMap(u => u.figure_hashes))) {
-      const data = blobs[hash] ?? (await db.select<{data:string}>('SELECT data FROM sync_blobs WHERE hash=?',[hash]))[0].data
+      const data = blobs[hash] ?? await readBlob(db, hash)
       if (!mime.has(hash)) throw new Error('Missing image type')
       figures[hash] = 'data:' + mime.get(hash) + ';base64,' + data
     }
@@ -298,12 +363,16 @@ export const fastApiSync: SyncTransportPort<Hub> = async (db, {endpoint,token}, 
   const result: Delta & {missing:string[];missing_blobs:string[]} = await pull.json()
   const deleted = new Set(result.events.filter(e => e.entity_kind === 'spaces' && e.op === 'delete').map(e => e.space_id))
   const missing = new Set(result.missing)
-  const outgoing = mergeSync([...local,...result.events]).filter(e => missing.has(e.event_id) && !deleted.has(e.space_id))
+  const pending = mergeSync([...local,...result.events])
+  const scopes = pending.filter(e => e.entity_kind === 'documents' && e.op === 'delete').map(e => e.space_id)
+  const prior = scopes.length ? await db.select<{body:string}>(`SELECT body FROM sync_envelopes
+    WHERE seq<=? AND space_id IN (SELECT value FROM json_each(?))`, [checkpoint?.seq ?? 0, JSON.stringify(scopes)]) : []
+  const history:SyncEnvelope[] = prior.map(r => JSON.parse(r.body))
+  const outgoing = compactDocuments([...history,...pending]).filter(e => missing.has(e.event_id) && !deleted.has(e.space_id))
   const hashes = new Set(outgoing.flatMap(e => e.blob_hashes))
   for (const hash of result.missing_blobs) {
     if (!hashes.has(hash)) continue
-    const [row] = await db.select<{data:string}>('SELECT data FROM sync_blobs WHERE hash=?',[hash])
-    await request('blobs/'+hash,'PUT',decode(row.data))
+    await request('blobs/'+hash,'PUT',decode(await readBlob(db, hash)))
   }
   let {cursor,events} = result
   if (outgoing.length) {
@@ -316,8 +385,9 @@ export const fastApiSync: SyncTransportPort<Hub> = async (db, {endpoint,token}, 
   for (const event of [...local,...events]) {
     if (event.entity_kind === 'spaces' && event.op === 'delete') deleted.add(event.space_id)
   }
-  const incoming = mergeSync(events).filter(e => !deleted.has(e.space_id) ||
-    (e.entity_kind === 'spaces' && e.op === 'delete'))
+  const received = new Set(events.map(e => e.event_id))
+  const incoming = compactDocuments(mergeSync([...history,...local,...events])).filter(e =>
+    received.has(e.event_id) && (!deleted.has(e.space_id) || e.entity_kind === 'spaces' && e.op === 'delete'))
   const present = new Set((await db.select<{hash:string}>('SELECT hash FROM sync_blobs')).map(b => b.hash))
   const blobs: Blobs = {}
   for (const hash of new Set(incoming.flatMap(e => e.blob_hashes))) {
