@@ -1,6 +1,7 @@
 import { useQueries } from '@tanstack/react-query'
 import { BookOpen, BookText, ClipboardCheck, FileText, FolderClosed, LayoutGrid, Plus, Route } from 'lucide-react'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from '@tanstack/react-router'
 import { request, type SourceDocument, type Space, type Workbench } from './api'
 import { useLanguage } from './language'
 
@@ -40,14 +41,29 @@ export function HomeLearning({ catalog, open, create, sources }: {
   catalog: Space[]; open: (id: string, source?: string) => void; create: () => void; sources: boolean
 }) {
   const { t } = useLanguage()
-  const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState('all')
+  const navigate = useNavigate()
+  const saved = useLocation({ select: location => location.state.catalogView })
+  const [query, setQuery] = useState(saved?.query ?? '')
+  const [filter, setFilter] = useState(saved?.filter ?? 'all')
+  const section = useRef<HTMLElement>(null)
+  const restore = useRef(saved?.top)
+  async function openEntry(item: Entry) {
+    const top = section.current!.closest('main')!.scrollTop
+    await navigate({ replace: true, resetScroll: false,
+      state: previous => ({ ...previous, catalogView: { query, filter, top } }) })
+    open(item.space, item.source)
+  }
   const results = useQueries({ queries: catalog.map(space => ({
     queryKey: ['learning', sources, space.id],
     queryFn: () => list(space, sources),
     gcTime: 0,
   })) })
   const pending = results.some(item => item.isPending)
+  useLayoutEffect(() => {
+    if (pending || restore.current === undefined) return
+    section.current!.closest('main')!.scrollTop = restore.current
+    restore.current = undefined
+  }, [pending])
   const failed = results.some(item => item.isError)
   const entries = results.flatMap(item => item.isSuccess ? item.data : [])
   const term = query.trim().toLowerCase()
@@ -64,7 +80,7 @@ export function HomeLearning({ catalog, open, create, sources }: {
       <span><LayoutGrid aria-hidden/>{title}</span>
       <button onClick={create} aria-haspopup="dialog"><Plus aria-hidden/>{t('创建空间', 'Create space')}</button>
     </header>
-    <section className="vf-catalog">
+    <section ref={section} className="vf-catalog">
       <div className="vf-filters">
         {!sources && <div role="group" aria-label={t('学习分类', 'Learning filters')}>
           {Object.entries(labels).map(([key, name]) =>
@@ -84,7 +100,7 @@ export function HomeLearning({ catalog, open, create, sources }: {
       <div className="vf-cards">
         {visible.map(item => {
           const Icon = icons[item.kind]
-          return <button key={item.space + ':' + (item.source ?? item.title)} onClick={() => open(item.space, item.source)}>
+          return <button key={item.space + ':' + (item.source ?? item.title)} onClick={() => openEntry(item)}>
             <span><Icon aria-hidden/></span>
             <span><strong>{item.title}</strong>{item.kind !== 'source' && labels[item.kind] + ' · '}{item.description}</span>
             {item.count !== undefined && <small>{t(item.count + ' 个单元', 'Units · ' + item.count)}</small>}

@@ -1,3 +1,4 @@
+import { useLocation, useNavigate } from '@tanstack/react-router'
 import { ArrowDownUp, ArrowUpDown, Circle, LayoutGrid, BookOpen, ChevronsLeft, ChevronsRight, FilePlus2, FolderClosed, House, Menu, MessageCircle, Search, SlidersHorizontal, SquarePen, X } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import type { Space } from './api'
@@ -6,6 +7,14 @@ import { HomeLearning } from './HomeLearning'
 import { useLanguage } from './language'
 import { useSettings } from './Settings'
 import './Home.css'
+
+type HomePage = 'home' | 'learn' | 'sources'
+declare module '@tanstack/react-router' {
+  interface HistoryState {
+    homePage?: HomePage
+    catalogView?: { query: string; filter: string; top: number }
+  }
+}
 
 export function Brand() {
   const { ui } = useLanguage()
@@ -25,7 +34,8 @@ export function Home({ catalog, open, form, desktop }: {
   const { t, ui } = useLanguage()
   const settings = useSettings(catalog)
   const chat = useHomeChat({ configure: settings.configure })
-  const [page, setPage] = useState<'home' | 'learn' | 'sources'>('home')
+  const navigate = useNavigate()
+  const page = useLocation({ select: location => location.state.homePage ?? 'home' })
   const [sidebar, setSidebar] = useState(desktop)
   const [filter, setFilter] = useState<string>()
   const searchButton = useRef<HTMLButtonElement>(null)
@@ -55,7 +65,7 @@ export function Home({ catalog, open, form, desktop }: {
   ] as const
 
   function visit(next: typeof page) {
-    setPage(next)
+    if (next !== page) void navigate({ to: '/', state: { homePage: next } })
     setFilter(undefined)
     setReverse(false)
     if (!desktop) setSidebar(false)
