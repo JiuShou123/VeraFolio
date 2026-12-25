@@ -1,5 +1,5 @@
 import { useLocation, useNavigate } from '@tanstack/react-router'
-import { ArrowDownUp, ArrowUpDown, Circle, LayoutGrid, BookOpen, ChevronsLeft, ChevronsRight, FilePlus2, FolderClosed, House, Menu, MessageCircle, Search, SlidersHorizontal, SquarePen, X } from 'lucide-react'
+import { ArrowDownUp, ArrowUpDown, Circle, Plus, BookOpen, ChevronsLeft, ChevronsRight, FilePlus2, FolderClosed, House, Menu, MessageCircle, Search, SlidersHorizontal, SquarePen, X } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import type { Space } from './api'
 import { useHomeChat } from './HomeChat'
@@ -43,12 +43,16 @@ export function Home({ catalog, open, form, desktop }: {
   const create = () => dialog.current!.showModal()
   const session = chat.sessions.find(item => item.id === chat.active)
   const [reverse, setReverse] = useState(false)
-  const search = page === 'home' ? t('搜索对话', 'Search conversations') : t('搜索空间', 'Search spaces')
-  const entries: { id: string; title: string; updated?: number; messages?: { content: string }[] }[] = page === 'home' ? chat.sessions :
-    catalog.map(({ id, chapter, subject }) => ({ id, title: subject + ' · ' + chapter }))
+  const [expanded, setExpanded] = useState(false)
+  const search = t('搜索空间和对话', 'Search spaces and conversations')
   const term = filter?.trim().toLowerCase()
-  const matches = entries.filter(item => !term || item.title.toLowerCase().includes(term)
-    || item.messages?.some(message => message.content.toLowerCase().includes(term)))
+  const spaces = catalog.map(({ id, chapter, subject }) => ({ id, title: subject + ' · ' + chapter }))
+    .filter(item => !term || item.title.toLowerCase().includes(term))
+  const recent = sessionStorage.getItem('vf-recent-spaces')?.split(',') ?? []
+  const rank = (id: string) => recent.includes(id) ? recent.indexOf(id) : recent.length
+  spaces.sort((a,b) => rank(a.id) - rank(b.id))
+  const matches = chat.sessions.filter(item => !term || item.title.toLowerCase().includes(term)
+    || item.messages.some(message => message.content.toLowerCase().includes(term)))
   if (reverse) matches.reverse()
   function closeSearch() {
     setFilter(undefined)
@@ -66,8 +70,6 @@ export function Home({ catalog, open, form, desktop }: {
 
   function visit(next: typeof page) {
     if (next !== page) void navigate({ to: '/', state: { homePage: next } })
-    setFilter(undefined)
-    setReverse(false)
     if (!desktop) setSidebar(false)
   }
   function select(id: string | null) {
@@ -77,7 +79,7 @@ export function Home({ catalog, open, form, desktop }: {
 
   const add = <button onClick={create} aria-haspopup="dialog"><FilePlus2 aria-hidden/>{t('新建空间', 'New space')}</button>
   const toggle = <button aria-label={sidebar ? t('折叠侧栏', 'Collapse sidebar') : t('展开侧栏', 'Expand sidebar')}
-    aria-expanded={sidebar} aria-controls="home-sidebar" onClick={() => { setFilter(undefined); setSidebar(!sidebar) }}>
+    aria-expanded={sidebar} aria-controls="home-sidebar" onClick={() => { if (sidebar) setFilter(undefined); setSidebar(!sidebar) }}>
     {sidebar ? <ChevronsLeft aria-hidden/> : desktop ? <ChevronsRight aria-hidden/> : <Menu aria-hidden/>}
   </button>
 
@@ -102,39 +104,41 @@ export function Home({ catalog, open, form, desktop }: {
             onKeyDown={event => {
               if (event.nativeEvent.isComposing) return
               if (event.key === 'Escape') { event.preventDefault(); closeSearch() }
-              if (event.key === 'Enter' && matches.length === 1)
-                page === 'home' ? select(matches[0].id) : open(matches[0].id)
+              if (event.key === 'Enter' && matches.length + spaces.length === 1)
+                matches.length ? select(matches[0].id) : open(spaces[0].id)
             }} onChange={event => setFilter(event.target.value)} />
           <button aria-label={t('关闭搜索', 'Close search')} onClick={closeSearch}><X aria-hidden/></button>
         </div>}
-        <div className="vf-home-links" key={filter === undefined ? page : 'search'}>
-          {filter === undefined && (page === 'home' ? <>
-          <button aria-current="page" onClick={() => visit('home')}>
+        <div className="vf-home-links">
+          <button aria-current={page === 'home' && !session ? 'page' : undefined} onClick={() => visit('home')}>
             <MessageCircle aria-hidden/>{t('对话', 'Chat')}
           </button>
-          <h2>{t('工作区', 'Workspace')}</h2>
-          {add}
-          <button onClick={() => visit('learn')}><BookOpen aria-hidden/>{t('学习空间', 'Study spaces')}</button>
-          <button onClick={() => visit('sources')}><FolderClosed aria-hidden/>{t('我的资料', 'My sources')}</button>
-          </> : <>
-            {add}
-            <button aria-current="page" onClick={() => visit(page)}>
-              <LayoutGrid aria-hidden/>{page === 'learn' ? t('全部学习', 'All learning') : t('全部资料', 'All sources')}
+          <h2><span>{t('学习空间','Study spaces')}</span>
+            <button className="vf-sort" onClick={create} aria-haspopup="dialog" aria-label={t('新建空间','New space')}>
+              <Plus aria-hidden/>{t('新建','New')}
             </button>
-          </>)}
+          </h2>
+          {spaces.slice(0, expanded || term ? spaces.length : 3).map(item =>
+            <button key={item.id} onClick={() => open(item.id)}>
+              <BookOpen aria-hidden/><span className="vf-entry-title">{item.title}</span>
+            </button>)}
+          {!term && spaces.length > 3 && <button className="vf-more" aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}>{expanded ? t('收起','Show less') : t('展开更多','Show more')}</button>}
+          {!term && !spaces.length && <p>{t('暂无学习空间','No spaces yet')}</p>}
           <h2>
-            {page === 'home' ? t('历史对话', 'Conversations') : t('我的学习', 'Your learning')} <span>{matches.length}</span>
+            {t('历史对话', 'Conversations')} <span>{matches.length}</span>
             <button className="vf-sort" aria-label={t('反向排序', 'Reverse order')} aria-pressed={reverse} onClick={() => setReverse(!reverse)}>
               {reverse ? <ArrowDownUp aria-hidden/> : <ArrowUpDown aria-hidden/>}
             </button>
           </h2>
-          {matches.map(item => <button key={item.id} aria-label={item.title} aria-current={page === 'home' && item.id === chat.active ? 'page' : undefined}
-            onClick={() => page === 'home' ? select(item.id) : open(item.id)}>
-            {page === 'home' ? <Circle aria-hidden style={{ width: 7, height: 7 }}/> : <BookOpen aria-hidden/>}
+          {matches.map(item => <button key={'chat-' + item.id} aria-label={item.title} aria-current={page === 'home' && item.id === chat.active ? 'page' : undefined}
+            onClick={() => select(item.id)}>
+            <Circle aria-hidden style={{ width: 7, height: 7 }}/>
             <span className="vf-entry-title">{item.title}</span>
             {item.updated !== undefined && <time dateTime={new Date(item.updated).toISOString()}>{new Date(item.updated).toLocaleDateString(ui, { month: 'short', day: 'numeric' })}</time>}
           </button>)}
-          {!matches.length && <p>{filter ? t('未找到匹配项', 'No matches') : page === 'home' ? t('暂无对话', 'No conversations yet') : t('暂无学习空间', 'No spaces yet')}</p>}
+          {!matches.length && !term && <p>{t('暂无对话', 'No conversations yet')}</p>}
+          {term && !spaces.length && !matches.length && <p>{t('未找到匹配项','No matches')}</p>}
         </div>
         <footer>
           {settings.trigger}

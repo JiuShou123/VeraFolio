@@ -136,3 +136,37 @@ test('learning filters the actual chapter and opens its imported source', async 
   await page.reload()
   await expect(page.getByRole('navigation', { name: '讲解卡' })).toBeVisible()
 })
+
+test('shared sidebar keeps recent spaces, expansion and search across tabs', async ({page}, info) => {
+  const button = (name:string) => page.getByRole('button',{name,exact:true})
+  const sidebar = page.getByRole('complementary',{name:'工作台'})
+  async function reveal() {
+    if (info.project.name === 'mobile') await button('展开侧栏').click()
+  }
+  await page.goto('/')
+  for (const title of ['甲','乙','丙','丁']) {
+    await button('新建空间').click()
+    await page.getByLabel('学科名称').fill(title)
+    await page.getByLabel('当前章节').fill('测试')
+    await button('创建并进入').click()
+    await page.getByRole('link',{name:'返回首页'}).click()
+  }
+  await reveal()
+  await expect(button('甲 · 测试')).toHaveCount(0)
+  await expect(button('丁 · 测试')).toBeVisible()
+  await button('展开更多').click()
+  for (const tab of ['学习','资料','首页']) {
+    await button(tab).click()
+    await reveal()
+    await expect(button('甲 · 测试')).toBeVisible()
+    await expect(sidebar.getByText(/历史对话/)).toBeVisible()
+  }
+  await button('搜索空间和对话').click()
+  await sidebar.getByRole('searchbox').fill('乙')
+  await button('学习').click()
+  await reveal()
+  await expect(button('乙 · 测试')).toBeVisible()
+  await expect(button('丁 · 测试')).toHaveCount(0)
+  await sidebar.getByRole('searchbox').press('Escape')
+  await page.screenshot({path:info.outputPath('shared.png')})
+})

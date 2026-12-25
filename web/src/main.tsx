@@ -283,6 +283,11 @@ function Chapter({
   const lesson = lessonText(space.id, ui)
   const navigate = route.useNavigate()
   const isDesktop = useIsDesktop()
+  useEffect(() => {
+    const key = 'vf-recent-spaces'
+    const previous = sessionStorage.getItem(key)?.split(',') ?? []
+    sessionStorage.setItem(key, [space.id, ...previous.filter(id => id !== space.id)].slice(0, 3).join(','))
+  }, [space.id])
   const settings = useSettings(catalog, { space, refreshHistory: () => refreshWorkspace('history') })
   const settingsOpen = !!settings.drawer
   const modes = [

@@ -159,3 +159,6 @@
   .vf-filters button { padding-inline: 8px; font-size: 13px; }
   .vf-filters input { width: 100%; font-size: 16px; }
 }
+.vf-home-links h2 { display: flex; align-items: center; }
+#home-sidebar .vf-more { justify-content: center; color: var(--ink-muted); }
+#home-sidebar .vf-sort { gap: 3px; }
